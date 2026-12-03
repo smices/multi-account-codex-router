@@ -1,6 +1,6 @@
 ---
 name: webauto
-description: Automate web browsing with Lightpanda or ego-lite using numbered single-page spaces. Supports ordinary browsing and defines an isolated ephemeral mode with separate session data and disposal on exit, subject to runtime capability.
+description: Automate web browsing with Lightpanda or ego-lite in numbered single-page spaces. Use a supported isolated runtime for temporary sessions with independent browser state and disposal on exit.
 ---
 
 # Webauto
@@ -30,6 +30,8 @@ Navigate ordinary links in the existing page when that preserves their behavior.
 - On completion, cancellation, or final failure, destroy the entire owned context and discard its browser state. Closing the webpage alone is insufficient. Do not keep a result page, export authentication state, or retain credentials in logs or files. Retain downloaded or exported task results only when requested.
 
 Select this mode only with a runtime that can create, operate, and destroy such contexts. A different name, an ordinary TaskSpace, or a persistent Profile does not establish these guarantees. Do not invent API options, repeatedly probe a known unsupported path, or replace the mode with shared browsing. If a selected runtime lacks the capability, report that this mode is unavailable there; do not introduce a manual verification loop or apply that limitation to default-mode tasks. Read [the ego compatibility record](references/ego/runtime-compatibility.md) for the tested ego support boundary.
+
+On supported macOS hosts, read [CloakBrowser with local Chrome](references/cloak/ephemeral.md) for an isolated ephemeral space. Use it when the task calls for isolated ephemeral mode and the local readiness checks pass.
 
 ## ego-lite requirements
 
