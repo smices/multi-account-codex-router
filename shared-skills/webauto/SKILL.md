@@ -1,13 +1,15 @@
 ---
 name: webauto
-description: Automate web browsing with Lightpanda or ego-lite in numbered single-page spaces. Use a supported isolated runtime for temporary sessions with independent browser state and disposal on exit.
+description: Automate web browsing with Lightpanda, Obscura, or ego-lite in numbered single-page spaces. Use a supported isolated runtime for temporary sessions with independent browser state and disposal on exit.
 ---
 
 # Webauto
 
 Honor an explicitly selected browser tool. For non-browser work, use a purpose-built connector when it directly serves the task. Otherwise select one browser engine per task based on its requirements; do not run both on every URL.
 
-Use Lightpanda for ordinary public pages and bounded extraction of HTML, Markdown, links, tables, JavaScript-provided data, and simple DOM forms. Use ego-lite directly when the task needs full Chromium fidelity, authenticated workflows, screenshots or visual/layout QA, canvas or media, downloads/uploads that Lightpanda does not support, complex modern-app behavior or APIs Lightpanda lacks, or a manual browser handoff. Basic JavaScript and simple forms alone do not require ego-lite.
+- Use Lightpanda for ordinary public pages and bounded extraction of HTML, Markdown, links, tables, JavaScript-provided data, and simple DOM forms.
+- Use Obscura for a one-shot PNG preview of a public page when full Chromium fidelity is unnecessary, or when explicitly chosen for a compatible public-page read. Resolve its latest stable release on demand using the Obscura instructions below.
+- Use ego-lite directly for full Chromium fidelity, authenticated workflows, visual/layout QA, canvas or media, unsupported downloads/uploads, complex apps or unsupported Web APIs, and manual browser handoff. Basic JavaScript and simple forms alone do not require ego-lite.
 
 Upgrade only the affected URL or step to ego-lite when evidence shows unsupported APIs or content missing because of engine compatibility. A genuine HTTP error is not an engine failure. For a login wall, use ego-lite only when authenticated access is within the user's requested scope; otherwise report the blocker. Keep diagnostics bounded and explain the engine switch.
 
@@ -55,4 +57,6 @@ After verified completion, call `task.finish({ keep: [] })` in the separate fina
 
 For Lightpanda tasks, read [references/lightpanda.md](references/lightpanda.md) and use its CLI/PandaScript interfaces. Do not treat PandaScript as Node.js or as the ego-lite API.
 
-If `lightpanda` is missing, read [references/lightpanda-install.md](references/lightpanda-install.md). If `ego-browser` is missing or its `skill` command is unavailable, read [references/ego/install.md](references/ego/install.md). Installing a missing selected runtime is part of this skill’s setup. Detect the OS and architecture, follow the matching installation reference, and install only what this task needs. Reuse existing working installations; do not upgrade or replace them routinely. Respect platform permission prompts. After installation, verify the command and a real page read or interaction before resuming the task. If ego-lite needs first-run GUI onboarding, hand that step to the user and continue after it finishes. Do not report a downloaded app as a usable browser.
+For Obscura tasks, read [references/obscura.md](references/obscura.md). Run the installer once when you select Obscura, then use the returned executable for the task. Other engine selections skip this check.
+
+If `lightpanda` is missing, read [references/lightpanda-install.md](references/lightpanda-install.md). If `ego-browser` is missing or its `skill` command is unavailable, read [references/ego/install.md](references/ego/install.md). Installing a missing selected runtime is part of this skill’s setup. Detect the OS and architecture, follow the matching installation reference, and install only what this task needs. Reuse working Lightpanda and ego-lite installations. Respect platform permission prompts. After installation, verify the command and a real page read or interaction before resuming the task. If ego-lite needs first-run GUI onboarding, hand that step to the user and continue after it finishes. Do not report a downloaded app as a usable browser.
