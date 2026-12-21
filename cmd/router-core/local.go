@@ -27,6 +27,10 @@ type capacity struct {
 }
 
 func currentAccounts(live bool) ([]capacity, error) {
+	return accountCapacities(live, false)
+}
+
+func accountCapacities(live, requireAuth bool) ([]capacity, error) {
 	cfg, e := readMap(dataPath("config.json"))
 	if os.IsNotExist(e) {
 		return nil, nil
@@ -51,6 +55,9 @@ func currentAccounts(live bool) ([]capacity, error) {
 			defer wg.Done()
 			rec := capacity{id, str(v["name"]), -1, false}
 			st, e := os.Stat(filepath.Join(path, "auth.json"))
+			if requireAuth && (e != nil || !st.Mode().IsRegular()) {
+				return
+			}
 			rec.priority = auth != nil && e == nil && os.SameFile(auth, st)
 			if live {
 				limit <- struct{}{}
@@ -400,7 +407,7 @@ func accountLabel(v any) string {
 	return "自动"
 }
 func localOverview(live bool) (board, error) {
-	all, e := currentAccounts(live)
+	all, e := accountCapacities(live, true)
 	if e != nil {
 		return board{}, e
 	}
@@ -472,7 +479,7 @@ func localOverview(live bool) (board, error) {
 			prefix = filepath.Base(j.file)[:6]
 			title = filepath.Base(j.root) + " · " + title
 		}
-		report.Jobs = append(report.Jobs, taskRow{ID: prefix + "-" + j.key, Title: title, Phase: phase, Developer: accountLabel(m["account"]), Auditor: accountLabel(m["review_account"]), Error: str(m["reason"]), Sha: str(m["base"])})
+		report.Jobs = append(report.Jobs, taskRow{localRoot: j.root, localKey: j.key, accept: str(m["accept"]), background: m["background"] == true, ID: prefix + "-" + j.key, Title: title, Phase: phase, Developer: accountLabel(m["account"]), Auditor: accountLabel(m["review_account"]), Error: str(m["reason"]), Sha: str(m["base"])})
 	}
 	if n.Busy && held(privatePath("scheduler.lock")) {
 		service = "常驻 · 运行中"

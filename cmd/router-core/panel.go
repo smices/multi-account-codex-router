@@ -44,64 +44,37 @@ func (c chooser) View() string {
 	if c.w < 36 || c.h < 10 {
 		return "  请扩大终端 · Esc 返回"
 	}
-	color := ansiEnabled()
-	w := c.w - 4
+	w, color := c.w-2, ansiEnabled()
 	items := c.filtered()
-	count := fmt.Sprintf("%d / %d", min(c.index+1, len(items)), len(items))
-	heading := glyph("🧭", "◆") + "  " + c.title
-	rows := []string{paint(color, cyan, cell(heading, w-len(count))) + paint(color, muted, count)}
+	title := glyph("🧭 ", "") + c.title
+	var rows []string
 	if c.page > 0 {
 		rows = append(rows, tabs(w, c.page, color))
 	}
-	if c.h >= 15 {
-		rows = append(rows, "")
-	}
 	if c.search || c.filter != "" {
-		rows = append(rows, paint(color, orange, "/ "+trimCells(c.filter, w-2)))
-	}
-	visible := max(1, c.h-len(rows)-5)
-	start := max(0, min(c.index-visible/2, len(items)-visible))
-	for i := start; i < min(len(items), start+visible); i++ {
-		it := items[i]
-		line := " " + it.label
-		if w >= 82 && it.hint != "" {
-			left := min(38, w/2)
-			line = cell(line, left) + trimCells(it.hint, w-4-left)
-		}
-		if c.index == i {
-			rows = append(rows, paint(color, highlight, cell(" ▸ "+line, w)))
-		} else {
-			if w >= 82 && it.hint != "" {
-				left := min(38, w/2)
-				rows = append(rows, "   "+cell(" "+it.label, left)+paint(color, muted, trimCells(it.hint, w-4-left)))
-			} else {
-				rows = append(rows, "   "+trimCells(line, w-3))
-			}
-		}
-	}
-	if len(items) == 0 {
-		rows = append(rows, paint(color, orange, "  没有匹配项，按 Esc 清除筛选"))
-	}
-	for len(rows) < c.h-4 {
-		rows = append(rows, "")
+		rows = append(rows, paint(color, orange, trimCells("/ "+c.filter+"▏", w)))
 	}
 	hint := ""
 	if c.index < len(items) {
 		hint = items[c.index].hint
 	}
-	rows = append(rows, paint(color, orange, trimCells(hint, w)))
-	help := "↑↓ 选择   ↵ 确认   / 筛选   Esc 返回"
-	if c.page > 0 && w >= 60 {
+	if len(items) == 0 {
+		hint = "没有匹配项，按 Esc 清除筛选"
+	}
+	h := c.h - 3 - len(rows)
+	rows = append(rows, actionBox(title, items, c.index, w, h, true, color)...)
+	help := "↑↓ 选择  ↵ 确认  / 筛选  Esc 返回"
+	if c.page > 0 && w >= 55 {
 		help += "   ←→ 切换分组"
 	}
-	if c.page > 0 && w >= 89 {
+	if c.page > 0 && w >= 88 {
 		help += "   P 项目   A 账号   T 任务"
 	}
 	if c.search {
-		help = "输入关键词   ↵ 应用筛选   Esc 清除"
+		help = "↵ 应用筛选  Esc 清除"
 	}
-	rows = append(rows, paint(color, muted, trimCells(help, w)))
-	return "  " + strings.Join(rows, "\n  ")
+	rows = append(rows, paint(color, orange, trimCells(hint, w)), paint(color, muted, trimCells(help, w)))
+	return " " + strings.Join(rows, "\n ")
 }
 func (c chooser) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch v := msg.(type) {
@@ -121,8 +94,7 @@ func (c chooser) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				c.search = false
 			case "backspace":
 				if c.filter != "" {
-					_, size := utf8.DecodeLastRuneInString(c.filter)
-					c.filter = c.filter[:len(c.filter)-size]
+					c.filter = eraseLast(c.filter)
 				}
 			default:
 				if len(v.Runes) > 0 && len(c.filter) < 240 {
@@ -233,6 +205,9 @@ func validGoal(v string) bool {
 	return strings.TrimSpace(v) != "" && utf8.RuneCountInString(v) <= 500 && strings.IndexFunc(v, func(r rune) bool { return !unicode.IsPrint(r) }) < 0
 }
 func askText(label string) string {
+	if term.IsTerminal(int(os.Stdin.Fd())) && label != "按回车返回" {
+		return interactiveText(label, false)
+	}
 	fmt.Print(paint(ansiEnabled(), cyan, "  › "+cleanUI(label)) + "  ")
 	var b strings.Builder
 	var buf [1]byte
@@ -249,7 +224,12 @@ func askText(label string) string {
 	}
 	return strings.TrimSpace(b.String())
 }
-func confirmUI(label string) bool { return strings.EqualFold(askText(label+" [y/N]"), "y") }
+func confirmUI(label string) bool {
+	if term.IsTerminal(int(os.Stdin.Fd())) {
+		return strings.EqualFold(interactiveText(label, true), "y")
+	}
+	return strings.EqualFold(askText(label+" [y/N]"), "y")
+}
 func uiExec(args ...string) error {
 	cmd := exec.Command(selfPath(), args...)
 	cmd.Stdin = os.Stdin
@@ -317,6 +297,9 @@ func selectAccount(title string, auto, paused bool) (string, error) {
 			hint = "已暂停"
 		}
 		if !regular(filepath.Join(a.Home, "auth.json")) {
+			if !paused {
+				continue
+			}
 			hint += " · 缺少授权文件"
 		}
 		options = append(options, option{fmt.Sprintf("#%d   %s", a.ID, a.Name), strconv.Itoa(a.ID), hint})
@@ -353,11 +336,7 @@ func selectProject() error {
 		}
 		root = expandUser(root)
 	}
-	if e = os.Chdir(root); e != nil {
-		return e
-	}
-	_, e = repoTop()
-	return e
+	return openProject(root)
 }
 func expandUser(s string) string {
 	if s == "~" {

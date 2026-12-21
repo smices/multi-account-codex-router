@@ -1,0 +1,321 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1160 632" width="1160" height="632" role="img" aria-label="Codex Router 中文终端工作台，模拟项目与任务">
+<rect width="100%" height="100%" fill="#101723"/>
+<g font-family="Menlo, Consolas, monospace" font-size="16" xml:space="preserve">
+<text x="10" y="27" fill="#5fd7ff" font-weight="bold" textLength="20" lengthAdjust="spacingAndGlyphs">🚀</text>
+<text x="40" y="27" fill="#5fd7ff" font-weight="bold" textLength="50" lengthAdjust="spacingAndGlyphs">CODEX</text>
+<text x="100" y="27" fill="#5fd7ff" font-weight="bold" textLength="60" lengthAdjust="spacingAndGlyphs">ROUTER</text>
+<text x="180" y="27" fill="#ffaf5f" font-weight="bold" textLength="40" lengthAdjust="spacingAndGlyphs">本机</text>
+<text x="230" y="27" fill="#ffaf5f" font-weight="bold" textLength="10" lengthAdjust="spacingAndGlyphs">·</text>
+<text x="250" y="27" fill="#ffaf5f" font-weight="bold" textLength="80" lengthAdjust="spacingAndGlyphs">前台可用</text>
+<text x="340" y="27" fill="#ffaf5f" font-weight="bold" textLength="10" lengthAdjust="spacingAndGlyphs">·</text>
+<text x="360" y="27" fill="#ffaf5f" font-weight="bold" textLength="100" lengthAdjust="spacingAndGlyphs">未启用加密</text>
+<text x="1070" y="27" fill="#b2b2b2" textLength="80" lengthAdjust="spacingAndGlyphs">18:24:37</text>
+<g fill="none" stroke="#5f87af" stroke-linecap="square"><path transform="translate(10 43)" d="M5 11V5Q5 0 10 0"/><path transform="translate(20 43)" d="M0 0H10"/></g>
+<text x="40" y="49" fill="#afd7ff" font-weight="bold" textLength="40" lengthAdjust="spacingAndGlyphs">导航</text>
+<path stroke="#5f87af" d="M90 43h70"/>
+<text x="170" y="49" fill="#b2b2b2" textLength="30" lengthAdjust="spacingAndGlyphs">1–7</text>
+<g fill="none" stroke="#5f87af" stroke-linecap="square"><path transform="translate(210 43)" d="M0 0H10"/><path transform="translate(220 43)" d="M0 0Q5 0 5 5V11"/></g>
+<g fill="none" stroke="#5f87af" stroke-linecap="square"><path transform="translate(240 43)" d="M5 11V5Q5 0 10 0"/><path transform="translate(250 43)" d="M0 0H10"/></g>
+<text x="270" y="49" fill="#afd7ff" font-weight="bold" textLength="40" lengthAdjust="spacingAndGlyphs">设备</text>
+<path stroke="#5f87af" d="M320 43h710"/>
+<text x="1040" y="49" fill="#b2b2b2" textLength="30" lengthAdjust="spacingAndGlyphs">1/1</text>
+<text x="1080" y="49" fill="#b2b2b2" textLength="40" lengthAdjust="spacingAndGlyphs">在线</text>
+<g fill="none" stroke="#5f87af" stroke-linecap="square"><path transform="translate(1130 43)" d="M0 0H10"/><path transform="translate(1140 43)" d="M0 0Q5 0 5 5V11"/></g>
+<g fill="none" stroke="#5f87af" stroke-linecap="square"><path transform="translate(10 65)" d="M5 -11V11"/></g>
+<rect x="30" y="54" width="180" height="22" fill="#005f87"/><text x="30" y="71" fill="#ffffd7" font-weight="bold" textLength="20" lengthAdjust="spacingAndGlyphs">▸1</text>
+<text x="70" y="71" fill="#ffffd7" font-weight="bold" textLength="20" lengthAdjust="spacingAndGlyphs">🏠</text>
+<text x="100" y="71" fill="#ffffd7" font-weight="bold" textLength="60" lengthAdjust="spacingAndGlyphs">工作台</text>
+<g fill="none" stroke="#5f87af" stroke-linecap="square"><path transform="translate(220 65)" d="M5 -11V11"/></g>
+<g fill="none" stroke="#5f87af" stroke-linecap="square"><path transform="translate(240 65)" d="M5 -11V11"/></g>
+<text x="280" y="71" fill="#afd7ff" font-weight="bold" textLength="40" lengthAdjust="spacingAndGlyphs">设备</text>
+<text x="670" y="71" fill="#afd7ff" font-weight="bold" textLength="40" lengthAdjust="spacingAndGlyphs">状态</text>
+<text x="790" y="71" fill="#afd7ff" font-weight="bold" textLength="40" lengthAdjust="spacingAndGlyphs">负载</text>
+<text x="830" y="71" fill="#afd7ff" font-weight="bold" textLength="10" lengthAdjust="spacingAndGlyphs">/</text>
+<text x="840" y="71" fill="#afd7ff" font-weight="bold" textLength="20" lengthAdjust="spacingAndGlyphs">核</text>
+<text x="900" y="71" fill="#afd7ff" font-weight="bold" textLength="40" lengthAdjust="spacingAndGlyphs">额度</text>
+<text x="960" y="71" fill="#afd7ff" font-weight="bold" textLength="40" lengthAdjust="spacingAndGlyphs">账号</text>
+<g fill="none" stroke="#5f87af" stroke-linecap="square"><path transform="translate(1140 65)" d="M5 -11V11"/></g>
+<g fill="none" stroke="#5f87af" stroke-linecap="square"><path transform="translate(10 87)" d="M5 -11V11"/></g>
+<text x="40" y="93" fill="#e2e8f0" textLength="10" lengthAdjust="spacingAndGlyphs">2</text>
+<text x="70" y="93" fill="#e2e8f0" textLength="20" lengthAdjust="spacingAndGlyphs">📋</text>
+<text x="100" y="93" fill="#e2e8f0" textLength="40" lengthAdjust="spacingAndGlyphs">任务</text>
+<g fill="none" stroke="#5f87af" stroke-linecap="square"><path transform="translate(220 87)" d="M5 -11V11"/></g>
+<g fill="none" stroke="#5f87af" stroke-linecap="square"><path transform="translate(240 87)" d="M5 -11V11"/></g>
+<path stroke="#5f87af" d="M260 87h870"/>
+<g fill="none" stroke="#5f87af" stroke-linecap="square"><path transform="translate(1140 87)" d="M5 -11V11"/></g>
+<g fill="none" stroke="#5f87af" stroke-linecap="square"><path transform="translate(10 109)" d="M5 -11V11"/></g>
+<text x="40" y="115" fill="#e2e8f0" textLength="10" lengthAdjust="spacingAndGlyphs">3</text>
+<text x="70" y="115" fill="#e2e8f0" textLength="20" lengthAdjust="spacingAndGlyphs">✅</text>
+<text x="100" y="115" fill="#e2e8f0" textLength="40" lengthAdjust="spacingAndGlyphs">质量</text>
+<g fill="none" stroke="#5f87af" stroke-linecap="square"><path transform="translate(220 109)" d="M5 -11V11"/></g>
+<g fill="none" stroke="#5f87af" stroke-linecap="square"><path transform="translate(240 109)" d="M5 -11V11"/></g>
+<text x="280" y="115" fill="#e2e8f0" textLength="40" lengthAdjust="spacingAndGlyphs">本机</text>
+<text x="670" y="115" fill="#5fd787" font-weight="bold" textLength="10" lengthAdjust="spacingAndGlyphs">●</text>
+<text x="690" y="115" fill="#5fd787" font-weight="bold" textLength="40" lengthAdjust="spacingAndGlyphs">空闲</text>
+<text x="820" y="115" fill="#5fd7ff" font-weight="bold" textLength="40" lengthAdjust="spacingAndGlyphs">0.47</text>
+<text x="930" y="115" fill="#5fd7ff" font-weight="bold" textLength="10" lengthAdjust="spacingAndGlyphs">—</text>
+<text x="960" y="115" fill="#b2b2b2" textLength="60" lengthAdjust="spacingAndGlyphs">可路由</text>
+<text x="1030" y="115" fill="#b2b2b2" textLength="10" lengthAdjust="spacingAndGlyphs">2</text>
+<text x="1050" y="115" fill="#b2b2b2" textLength="60" lengthAdjust="spacingAndGlyphs">个账号</text>
+<g fill="none" stroke="#5f87af" stroke-linecap="square"><path transform="translate(1140 109)" d="M5 -11V11"/></g>
+<g fill="none" stroke="#5f87af" stroke-linecap="square"><path transform="translate(10 131)" d="M5 -11V11"/></g>
+<text x="40" y="137" fill="#e2e8f0" textLength="10" lengthAdjust="spacingAndGlyphs">4</text>
+<text x="70" y="137" fill="#e2e8f0" textLength="20" lengthAdjust="spacingAndGlyphs">🔧</text>
+<text x="100" y="137" fill="#e2e8f0" textLength="40" lengthAdjust="spacingAndGlyphs">环境</text>
+<g fill="none" stroke="#5f87af" stroke-linecap="square"><path transform="translate(220 131)" d="M5 -11V11"/></g>
+<g fill="none" stroke="#5f87af" stroke-linecap="square"><path transform="translate(240 131)" d="M5 -11V-5Q5 0 10 0"/><path transform="translate(250 131)" d="M0 0H10"/><path transform="translate(260 131)" d="M0 0H10"/><path transform="translate(270 131)" d="M0 0H10"/><path transform="translate(280 131)" d="M0 0H10"/><path transform="translate(290 131)" d="M0 0H10"/><path transform="translate(300 131)" d="M0 0H10"/><path transform="translate(310 131)" d="M0 0H10"/><path transform="translate(320 131)" d="M0 0H10"/><path transform="translate(330 131)" d="M0 0H10"/><path transform="translate(340 131)" d="M0 0H10"/><path transform="translate(350 131)" d="M0 0H10"/><path transform="translate(360 131)" d="M0 0H10"/><path transform="translate(370 131)" d="M0 0H10"/><path transform="translate(380 131)" d="M0 0H10"/><path transform="translate(390 131)" d="M0 0H10"/><path transform="translate(400 131)" d="M0 0H10"/><path transform="translate(410 131)" d="M0 0H10"/><path transform="translate(420 131)" d="M0 0H10"/><path transform="translate(430 131)" d="M0 0H10"/><path transform="translate(440 131)" d="M0 0H10"/><path transform="translate(450 131)" d="M0 0H10"/><path transform="translate(460 131)" d="M0 0H10"/><path transform="translate(470 131)" d="M0 0H10"/><path transform="translate(480 131)" d="M0 0H10"/><path transform="translate(490 131)" d="M0 0H10"/><path transform="translate(500 131)" d="M0 0H10"/><path transform="translate(510 131)" d="M0 0H10"/><path transform="translate(520 131)" d="M0 0H10"/><path transform="translate(530 131)" d="M0 0H10"/><path transform="translate(540 131)" d="M0 0H10"/><path transform="translate(550 131)" d="M0 0H10"/><path transform="translate(560 131)" d="M0 0H10"/><path transform="translate(570 131)" d="M0 0H10"/><path transform="translate(580 131)" d="M0 0H10"/><path transform="translate(590 131)" d="M0 0H10"/><path transform="translate(600 131)" d="M0 0H10"/><path transform="translate(610 131)" d="M0 0H10"/><path transform="translate(620 131)" d="M0 0H10"/><path transform="translate(630 131)" d="M0 0H10"/><path transform="translate(640 131)" d="M0 0H10"/><path transform="translate(650 131)" d="M0 0H10"/><path transform="translate(660 131)" d="M0 0H10"/><path transform="translate(670 131)" d="M0 0H10"/><path transform="translate(680 131)" d="M0 0H10"/><path transform="translate(690 131)" d="M0 0H10"/><path transform="translate(700 131)" d="M0 0H10"/><path transform="translate(710 131)" d="M0 0H10"/><path transform="translate(720 131)" d="M0 0H10"/><path transform="translate(730 131)" d="M0 0H10"/><path transform="translate(740 131)" d="M0 0H10"/><path transform="translate(750 131)" d="M0 0H10"/><path transform="translate(760 131)" d="M0 0H10"/><path transform="translate(770 131)" d="M0 0H10"/><path transform="translate(780 131)" d="M0 0H10"/><path transform="translate(790 131)" d="M0 0H10"/><path transform="translate(800 131)" d="M0 0H10"/><path transform="translate(810 131)" d="M0 0H10"/><path transform="translate(820 131)" d="M0 0H10"/><path transform="translate(830 131)" d="M0 0H10"/><path transform="translate(840 131)" d="M0 0H10"/><path transform="translate(850 131)" d="M0 0H10"/><path transform="translate(860 131)" d="M0 0H10"/><path transform="translate(870 131)" d="M0 0H10"/><path transform="translate(880 131)" d="M0 0H10"/><path transform="translate(890 131)" d="M0 0H10"/><path transform="translate(900 131)" d="M0 0H10"/><path transform="translate(910 131)" d="M0 0H10"/><path transform="translate(920 131)" d="M0 0H10"/><path transform="translate(930 131)" d="M0 0H10"/><path transform="translate(940 131)" d="M0 0H10"/><path transform="translate(950 131)" d="M0 0H10"/><path transform="translate(960 131)" d="M0 0H10"/><path transform="translate(970 131)" d="M0 0H10"/><path transform="translate(980 131)" d="M0 0H10"/><path transform="translate(990 131)" d="M0 0H10"/><path transform="translate(1000 131)" d="M0 0H10"/><path transform="translate(1010 131)" d="M0 0H10"/><path transform="translate(1020 131)" d="M0 0H10"/><path transform="translate(1030 131)" d="M0 0H10"/><path transform="translate(1040 131)" d="M0 0H10"/><path transform="translate(1050 131)" d="M0 0H10"/><path transform="translate(1060 131)" d="M0 0H10"/><path transform="translate(1070 131)" d="M0 0H10"/><path transform="translate(1080 131)" d="M0 0H10"/><path transform="translate(1090 131)" d="M0 0H10"/><path transform="translate(1100 131)" d="M0 0H10"/><path transform="translate(1110 131)" d="M0 0H10"/><path transform="translate(1120 131)" d="M0 0H10"/><path transform="translate(1130 131)" d="M0 0H10"/><path transform="translate(1140 131)" d="M0 0Q5 0 5 -5V-11"/></g>
+<g fill="none" stroke="#5f87af" stroke-linecap="square"><path transform="translate(10 153)" d="M5 -11V11"/></g>
+<text x="40" y="159" fill="#e2e8f0" textLength="10" lengthAdjust="spacingAndGlyphs">5</text>
+<text x="70" y="159" fill="#e2e8f0" textLength="20" lengthAdjust="spacingAndGlyphs">🌐</text>
+<text x="100" y="159" fill="#e2e8f0" textLength="40" lengthAdjust="spacingAndGlyphs">多机</text>
+<g fill="none" stroke="#5f87af" stroke-linecap="square"><path transform="translate(220 153)" d="M5 -11V11"/></g>
+<g fill="none" stroke="#5fd7ff" stroke-linecap="square"><path transform="translate(240 153)" d="M5 11V5Q5 0 10 0"/><path transform="translate(250 153)" d="M0 0H10"/></g>
+<text x="270" y="159" fill="#5fd7ff" font-weight="bold" textLength="80" lengthAdjust="spacingAndGlyphs">任务队列</text>
+<text x="370" y="159" fill="#5fd7ff" font-weight="bold" textLength="10" lengthAdjust="spacingAndGlyphs">·</text>
+<text x="400" y="159" fill="#5fd7ff" font-weight="bold" textLength="10" lengthAdjust="spacingAndGlyphs">1</text>
+<text x="420" y="159" fill="#5fd7ff" font-weight="bold" textLength="60" lengthAdjust="spacingAndGlyphs">进行中</text>
+<text x="490" y="159" fill="#5fd7ff" font-weight="bold" textLength="10" lengthAdjust="spacingAndGlyphs">·</text>
+<text x="510" y="159" fill="#5fd7ff" font-weight="bold" textLength="10" lengthAdjust="spacingAndGlyphs">2</text>
+<text x="530" y="159" fill="#5fd7ff" font-weight="bold" textLength="40" lengthAdjust="spacingAndGlyphs">异常</text>
+<path stroke="#5fd7ff" d="M580 153h500"/>
+<text x="1090" y="159" fill="#b2b2b2" textLength="30" lengthAdjust="spacingAndGlyphs">1/9</text>
+<g fill="none" stroke="#5fd7ff" stroke-linecap="square"><path transform="translate(1130 153)" d="M0 0H10"/><path transform="translate(1140 153)" d="M0 0Q5 0 5 5V11"/></g>
+<g fill="none" stroke="#5f87af" stroke-linecap="square"><path transform="translate(10 175)" d="M5 -11V11"/></g>
+<text x="40" y="181" fill="#e2e8f0" textLength="10" lengthAdjust="spacingAndGlyphs">6</text>
+<text x="70" y="181" fill="#e2e8f0" textLength="20" lengthAdjust="spacingAndGlyphs">👤</text>
+<text x="100" y="181" fill="#e2e8f0" textLength="40" lengthAdjust="spacingAndGlyphs">账号</text>
+<g fill="none" stroke="#5f87af" stroke-linecap="square"><path transform="translate(220 175)" d="M5 -11V11"/></g>
+<g fill="none" stroke="#5fd7ff" stroke-linecap="square"><path transform="translate(240 175)" d="M5 -11V11"/></g>
+<text x="280" y="181" fill="#afd7ff" font-weight="bold" textLength="40" lengthAdjust="spacingAndGlyphs">编号</text>
+<text x="400" y="181" fill="#afd7ff" font-weight="bold" textLength="40" lengthAdjust="spacingAndGlyphs">状态</text>
+<text x="510" y="181" fill="#afd7ff" font-weight="bold" textLength="40" lengthAdjust="spacingAndGlyphs">任务</text>
+<text x="820" y="181" fill="#afd7ff" font-weight="bold" textLength="40" lengthAdjust="spacingAndGlyphs">开发</text>
+<text x="870" y="181" fill="#afd7ff" font-weight="bold" textLength="10" lengthAdjust="spacingAndGlyphs">→</text>
+<text x="890" y="181" fill="#afd7ff" font-weight="bold" textLength="40" lengthAdjust="spacingAndGlyphs">审核</text>
+<text x="1030" y="181" fill="#afd7ff" font-weight="bold" textLength="40" lengthAdjust="spacingAndGlyphs">版本</text>
+<g fill="none" stroke="#5fd7ff" stroke-linecap="square"><path transform="translate(1140 175)" d="M5 -11V11"/></g>
+<g fill="none" stroke="#5f87af" stroke-linecap="square"><path transform="translate(10 197)" d="M5 -11V11"/></g>
+<text x="40" y="203" fill="#e2e8f0" textLength="10" lengthAdjust="spacingAndGlyphs">7</text>
+<text x="70" y="203" fill="#e2e8f0" textLength="20" lengthAdjust="spacingAndGlyphs">🧩</text>
+<text x="100" y="203" fill="#e2e8f0" textLength="60" lengthAdjust="spacingAndGlyphs">Skills</text>
+<g fill="none" stroke="#5f87af" stroke-linecap="square"><path transform="translate(220 197)" d="M5 -11V11"/></g>
+<g fill="none" stroke="#5fd7ff" stroke-linecap="square"><path transform="translate(240 197)" d="M5 -11V11"/></g>
+<path stroke="#5f87af" d="M260 197h870"/>
+<g fill="none" stroke="#5fd7ff" stroke-linecap="square"><path transform="translate(1140 197)" d="M5 -11V11"/></g>
+<g fill="none" stroke="#5f87af" stroke-linecap="square"><path transform="translate(10 219)" d="M5 -11V-5Q5 0 10 0"/><path transform="translate(20 219)" d="M0 0H10"/><path transform="translate(30 219)" d="M0 0H10"/><path transform="translate(40 219)" d="M0 0H10"/><path transform="translate(50 219)" d="M0 0H10"/><path transform="translate(60 219)" d="M0 0H10"/><path transform="translate(70 219)" d="M0 0H10"/><path transform="translate(80 219)" d="M0 0H10"/><path transform="translate(90 219)" d="M0 0H10"/><path transform="translate(100 219)" d="M0 0H10"/><path transform="translate(110 219)" d="M0 0H10"/><path transform="translate(120 219)" d="M0 0H10"/><path transform="translate(130 219)" d="M0 0H10"/><path transform="translate(140 219)" d="M0 0H10"/><path transform="translate(150 219)" d="M0 0H10"/><path transform="translate(160 219)" d="M0 0H10"/><path transform="translate(170 219)" d="M0 0H10"/><path transform="translate(180 219)" d="M0 0H10"/><path transform="translate(190 219)" d="M0 0H10"/><path transform="translate(200 219)" d="M0 0H10"/><path transform="translate(210 219)" d="M0 0H10"/><path transform="translate(220 219)" d="M0 0Q5 0 5 -5V-11"/></g>
+<g fill="none" stroke="#5fd7ff" stroke-linecap="square"><path transform="translate(240 219)" d="M5 -11V11"/></g>
+<rect x="260" y="208" width="870" height="22" fill="#005f87"/><text x="260" y="225" fill="#ffffd7" font-weight="bold" textLength="10" lengthAdjust="spacingAndGlyphs">▸</text>
+<text x="280" y="225" fill="#ffffd7" font-weight="bold" textLength="20" lengthAdjust="spacingAndGlyphs">#9</text>
+<text x="400" y="225" fill="#ffffd7" font-weight="bold" textLength="10" lengthAdjust="spacingAndGlyphs">●</text>
+<text x="420" y="225" fill="#ffffd7" font-weight="bold" textLength="60" lengthAdjust="spacingAndGlyphs">待执行</text>
+<text x="510" y="225" fill="#ffffd7" font-weight="bold" textLength="220" lengthAdjust="spacingAndGlyphs">补充中文文件名导出测试</text>
+<text x="820" y="225" fill="#ffffd7" font-weight="bold" textLength="40" lengthAdjust="spacingAndGlyphs">自动</text>
+<text x="870" y="225" fill="#ffffd7" font-weight="bold" textLength="10" lengthAdjust="spacingAndGlyphs">→</text>
+<text x="890" y="225" fill="#ffffd7" font-weight="bold" textLength="40" lengthAdjust="spacingAndGlyphs">自动</text>
+<text x="1030" y="225" fill="#ffffd7" font-weight="bold" textLength="100" lengthAdjust="spacingAndGlyphs">f710a92bc3</text>
+<g fill="none" stroke="#5fd7ff" stroke-linecap="square"><path transform="translate(1140 219)" d="M5 -11V11"/></g>
+<g fill="none" stroke="#5f87af" stroke-linecap="square"><path transform="translate(10 241)" d="M5 11V5Q5 0 10 0"/><path transform="translate(20 241)" d="M0 0H10"/></g>
+<text x="40" y="247" fill="#afd7ff" font-weight="bold" textLength="100" lengthAdjust="spacingAndGlyphs">当前上下文</text>
+<g fill="none" stroke="#5f87af" stroke-linecap="square"><path transform="translate(150 241)" d="M0 0H10"/><path transform="translate(160 241)" d="M0 0H10"/><path transform="translate(170 241)" d="M0 0H10"/><path transform="translate(180 241)" d="M0 0H10"/><path transform="translate(190 241)" d="M0 0H10"/><path transform="translate(200 241)" d="M0 0H10"/><path transform="translate(210 241)" d="M0 0H10"/><path transform="translate(220 241)" d="M0 0Q5 0 5 5V11"/></g>
+<g fill="none" stroke="#5fd7ff" stroke-linecap="square"><path transform="translate(240 241)" d="M5 -11V11"/></g>
+<text x="280" y="247" fill="#b2b2b2" textLength="20" lengthAdjust="spacingAndGlyphs">#8</text>
+<text x="400" y="247" fill="#5fd7ff" font-weight="bold" textLength="10" lengthAdjust="spacingAndGlyphs">●</text>
+<text x="420" y="247" fill="#5fd7ff" font-weight="bold" textLength="60" lengthAdjust="spacingAndGlyphs">待执行</text>
+<text x="510" y="247" fill="#e2e8f0" textLength="200" lengthAdjust="spacingAndGlyphs">修复翻页后的选中状态</text>
+<text x="820" y="247" fill="#b2b2b2" textLength="40" lengthAdjust="spacingAndGlyphs">自动</text>
+<text x="870" y="247" fill="#b2b2b2" textLength="10" lengthAdjust="spacingAndGlyphs">→</text>
+<text x="890" y="247" fill="#b2b2b2" textLength="40" lengthAdjust="spacingAndGlyphs">自动</text>
+<text x="1030" y="247" fill="#b2b2b2" textLength="100" lengthAdjust="spacingAndGlyphs">f710a92bc3</text>
+<g fill="none" stroke="#5fd7ff" stroke-linecap="square"><path transform="translate(1140 241)" d="M5 -11V11"/></g>
+<g fill="none" stroke="#5f87af" stroke-linecap="square"><path transform="translate(10 263)" d="M5 -11V11"/></g>
+<text x="30" y="269" fill="#b2b2b2" textLength="40" lengthAdjust="spacingAndGlyphs">项目</text>
+<text x="90" y="269" fill="#b2b2b2" textLength="10" lengthAdjust="spacingAndGlyphs">P</text>
+<g fill="none" stroke="#5f87af" stroke-linecap="square"><path transform="translate(220 263)" d="M5 -11V11"/></g>
+<g fill="none" stroke="#5fd7ff" stroke-linecap="square"><path transform="translate(240 263)" d="M5 -11V11"/></g>
+<text x="280" y="269" fill="#b2b2b2" textLength="20" lengthAdjust="spacingAndGlyphs">#7</text>
+<text x="400" y="269" fill="#5fd7ff" font-weight="bold" textLength="10" lengthAdjust="spacingAndGlyphs">●</text>
+<text x="420" y="269" fill="#5fd7ff" font-weight="bold" textLength="60" lengthAdjust="spacingAndGlyphs">待执行</text>
+<text x="510" y="269" fill="#e2e8f0" textLength="120" lengthAdjust="spacingAndGlyphs">更新应用导航</text>
+<text x="820" y="269" fill="#b2b2b2" textLength="20" lengthAdjust="spacingAndGlyphs">#1</text>
+<text x="850" y="269" fill="#b2b2b2" textLength="10" lengthAdjust="spacingAndGlyphs">→</text>
+<text x="870" y="269" fill="#b2b2b2" textLength="20" lengthAdjust="spacingAndGlyphs">#3</text>
+<text x="1030" y="269" fill="#b2b2b2" textLength="100" lengthAdjust="spacingAndGlyphs">f710a92bc3</text>
+<g fill="none" stroke="#5fd7ff" stroke-linecap="square"><path transform="translate(1140 263)" d="M5 -11V11"/></g>
+<g fill="none" stroke="#5f87af" stroke-linecap="square"><path transform="translate(10 285)" d="M5 -11V11"/></g>
+<text x="30" y="291" fill="#e2e8f0" font-weight="bold" textLength="50" lengthAdjust="spacingAndGlyphs">orbit</text>
+<g fill="none" stroke="#5f87af" stroke-linecap="square"><path transform="translate(220 285)" d="M5 -11V11"/></g>
+<g fill="none" stroke="#5fd7ff" stroke-linecap="square"><path transform="translate(240 285)" d="M5 -11V11"/></g>
+<text x="280" y="291" fill="#b2b2b2" textLength="20" lengthAdjust="spacingAndGlyphs">#6</text>
+<text x="400" y="291" fill="#ffaf5f" font-weight="bold" textLength="10" lengthAdjust="spacingAndGlyphs">●</text>
+<text x="420" y="291" fill="#ffaf5f" font-weight="bold" textLength="40" lengthAdjust="spacingAndGlyphs">暂停</text>
+<text x="510" y="291" fill="#e2e8f0" textLength="40" lengthAdjust="spacingAndGlyphs">检查</text>
+<text x="560" y="291" fill="#e2e8f0" textLength="30" lengthAdjust="spacingAndGlyphs">Git</text>
+<text x="600" y="291" fill="#e2e8f0" textLength="60" lengthAdjust="spacingAndGlyphs">工作区</text>
+<text x="820" y="291" fill="#b2b2b2" textLength="20" lengthAdjust="spacingAndGlyphs">#1</text>
+<text x="850" y="291" fill="#b2b2b2" textLength="10" lengthAdjust="spacingAndGlyphs">→</text>
+<text x="870" y="291" fill="#b2b2b2" textLength="20" lengthAdjust="spacingAndGlyphs">#3</text>
+<text x="1030" y="291" fill="#b2b2b2" textLength="100" lengthAdjust="spacingAndGlyphs">f710a92bc3</text>
+<g fill="none" stroke="#5fd7ff" stroke-linecap="square"><path transform="translate(1140 285)" d="M5 -11V11"/></g>
+<g fill="none" stroke="#5f87af" stroke-linecap="square"><path transform="translate(10 307)" d="M5 -11V11"/></g>
+<g fill="none" stroke="#5f87af" stroke-linecap="square"><path transform="translate(220 307)" d="M5 -11V11"/></g>
+<g fill="none" stroke="#5fd7ff" stroke-linecap="square"><path transform="translate(240 307)" d="M5 -11V11"/></g>
+<text x="280" y="313" fill="#b2b2b2" textLength="20" lengthAdjust="spacingAndGlyphs">#5</text>
+<text x="400" y="313" fill="#ff8787" font-weight="bold" textLength="10" lengthAdjust="spacingAndGlyphs">●</text>
+<text x="420" y="313" fill="#ff8787" font-weight="bold" textLength="40" lengthAdjust="spacingAndGlyphs">阻塞</text>
+<text x="510" y="313" fill="#e2e8f0" textLength="120" lengthAdjust="spacingAndGlyphs">修复回归用例</text>
+<text x="640" y="313" fill="#e2e8f0" textLength="20" lengthAdjust="spacingAndGlyphs">🔧</text>
+<text x="820" y="313" fill="#b2b2b2" textLength="20" lengthAdjust="spacingAndGlyphs">#1</text>
+<text x="850" y="313" fill="#b2b2b2" textLength="10" lengthAdjust="spacingAndGlyphs">→</text>
+<text x="870" y="313" fill="#b2b2b2" textLength="20" lengthAdjust="spacingAndGlyphs">#3</text>
+<text x="1030" y="313" fill="#b2b2b2" textLength="100" lengthAdjust="spacingAndGlyphs">f710a92bc3</text>
+<g fill="none" stroke="#5fd7ff" stroke-linecap="square"><path transform="translate(1140 307)" d="M5 -11V11"/></g>
+<g fill="none" stroke="#5f87af" stroke-linecap="square"><path transform="translate(10 329)" d="M5 -11V11"/></g>
+<text x="30" y="335" fill="#b2b2b2" textLength="80" lengthAdjust="spacingAndGlyphs">临时账号</text>
+<text x="130" y="335" fill="#b2b2b2" textLength="10" lengthAdjust="spacingAndGlyphs">A</text>
+<g fill="none" stroke="#5f87af" stroke-linecap="square"><path transform="translate(220 329)" d="M5 -11V11"/></g>
+<g fill="none" stroke="#5fd7ff" stroke-linecap="square"><path transform="translate(240 329)" d="M5 -11V11"/></g>
+<text x="280" y="335" fill="#b2b2b2" textLength="20" lengthAdjust="spacingAndGlyphs">#4</text>
+<text x="400" y="335" fill="#5fd787" font-weight="bold" textLength="10" lengthAdjust="spacingAndGlyphs">●</text>
+<text x="420" y="335" fill="#5fd787" font-weight="bold" textLength="60" lengthAdjust="spacingAndGlyphs">已验收</text>
+<text x="510" y="335" fill="#e2e8f0" textLength="50" lengthAdjust="spacingAndGlyphs">Build</text>
+<text x="570" y="335" fill="#e2e8f0" textLength="50" lengthAdjust="spacingAndGlyphs">arm64</text>
+<text x="630" y="335" fill="#e2e8f0" textLength="70" lengthAdjust="spacingAndGlyphs">package</text>
+<text x="820" y="335" fill="#b2b2b2" textLength="20" lengthAdjust="spacingAndGlyphs">#1</text>
+<text x="850" y="335" fill="#b2b2b2" textLength="10" lengthAdjust="spacingAndGlyphs">→</text>
+<text x="870" y="335" fill="#b2b2b2" textLength="20" lengthAdjust="spacingAndGlyphs">#3</text>
+<text x="1030" y="335" fill="#b2b2b2" textLength="100" lengthAdjust="spacingAndGlyphs">f710a92bc3</text>
+<g fill="none" stroke="#5fd7ff" stroke-linecap="square"><path transform="translate(1140 329)" d="M5 -11V11"/></g>
+<g fill="none" stroke="#5f87af" stroke-linecap="square"><path transform="translate(10 351)" d="M5 -11V11"/></g>
+<text x="30" y="357" fill="#e2e8f0" textLength="80" lengthAdjust="spacingAndGlyphs">自动路由</text>
+<g fill="none" stroke="#5f87af" stroke-linecap="square"><path transform="translate(220 351)" d="M5 -11V11"/></g>
+<g fill="none" stroke="#5fd7ff" stroke-linecap="square"><path transform="translate(240 351)" d="M5 -11V11"/></g>
+<text x="280" y="357" fill="#b2b2b2" textLength="20" lengthAdjust="spacingAndGlyphs">#3</text>
+<text x="400" y="357" fill="#ff8787" font-weight="bold" textLength="10" lengthAdjust="spacingAndGlyphs">●</text>
+<text x="420" y="357" fill="#ff8787" font-weight="bold" textLength="40" lengthAdjust="spacingAndGlyphs">失败</text>
+<text x="510" y="357" fill="#e2e8f0" textLength="80" lengthAdjust="spacingAndGlyphs">导出测试</text>
+<text x="600" y="357" fill="#e2e8f0" textLength="10" lengthAdjust="spacingAndGlyphs">·</text>
+<text x="620" y="357" fill="#e2e8f0" textLength="30" lengthAdjust="spacingAndGlyphs">CSV</text>
+<text x="660" y="357" fill="#e2e8f0" textLength="40" lengthAdjust="spacingAndGlyphs">编码</text>
+<text x="820" y="357" fill="#b2b2b2" textLength="20" lengthAdjust="spacingAndGlyphs">#1</text>
+<text x="850" y="357" fill="#b2b2b2" textLength="10" lengthAdjust="spacingAndGlyphs">→</text>
+<text x="870" y="357" fill="#b2b2b2" textLength="20" lengthAdjust="spacingAndGlyphs">#3</text>
+<text x="1030" y="357" fill="#b2b2b2" textLength="100" lengthAdjust="spacingAndGlyphs">f710a92bc3</text>
+<g fill="none" stroke="#5fd7ff" stroke-linecap="square"><path transform="translate(1140 351)" d="M5 -11V11"/></g>
+<g fill="none" stroke="#5f87af" stroke-linecap="square"><path transform="translate(10 373)" d="M5 -11V11"/></g>
+<g fill="none" stroke="#5f87af" stroke-linecap="square"><path transform="translate(220 373)" d="M5 -11V11"/></g>
+<g fill="none" stroke="#5fd7ff" stroke-linecap="square"><path transform="translate(240 373)" d="M5 -11V11"/></g>
+<text x="280" y="379" fill="#b2b2b2" textLength="20" lengthAdjust="spacingAndGlyphs">#2</text>
+<text x="400" y="379" fill="#5fd7ff" font-weight="bold" textLength="10" lengthAdjust="spacingAndGlyphs">●</text>
+<text x="420" y="379" fill="#5fd7ff" font-weight="bold" textLength="40" lengthAdjust="spacingAndGlyphs">排队</text>
+<text x="510" y="379" fill="#e2e8f0" textLength="160" lengthAdjust="spacingAndGlyphs">收集发布验收证据</text>
+<text x="820" y="379" fill="#b2b2b2" textLength="20" lengthAdjust="spacingAndGlyphs">#1</text>
+<text x="850" y="379" fill="#b2b2b2" textLength="10" lengthAdjust="spacingAndGlyphs">→</text>
+<text x="870" y="379" fill="#b2b2b2" textLength="20" lengthAdjust="spacingAndGlyphs">#3</text>
+<text x="1030" y="379" fill="#b2b2b2" textLength="100" lengthAdjust="spacingAndGlyphs">f710a92bc3</text>
+<g fill="none" stroke="#5fd7ff" stroke-linecap="square"><path transform="translate(1140 373)" d="M5 -11V11"/></g>
+<g fill="none" stroke="#5f87af" stroke-linecap="square"><path transform="translate(10 395)" d="M5 -11V11"/></g>
+<text x="30" y="401" fill="#b2b2b2" textLength="80" lengthAdjust="spacingAndGlyphs">调度范围</text>
+<text x="130" y="401" fill="#b2b2b2" textLength="10" lengthAdjust="spacingAndGlyphs">F</text>
+<g fill="none" stroke="#5f87af" stroke-linecap="square"><path transform="translate(220 395)" d="M5 -11V11"/></g>
+<g fill="none" stroke="#5fd7ff" stroke-linecap="square"><path transform="translate(240 395)" d="M5 -11V11"/></g>
+<text x="280" y="401" fill="#b2b2b2" textLength="20" lengthAdjust="spacingAndGlyphs">#1</text>
+<text x="400" y="401" fill="#5fd7ff" font-weight="bold" textLength="10" lengthAdjust="spacingAndGlyphs">●</text>
+<text x="420" y="401" fill="#5fd7ff" font-weight="bold" textLength="60" lengthAdjust="spacingAndGlyphs">待执行</text>
+<text x="510" y="401" fill="#e2e8f0" textLength="160" lengthAdjust="spacingAndGlyphs">修复报表列表分页</text>
+<text x="820" y="401" fill="#b2b2b2" textLength="40" lengthAdjust="spacingAndGlyphs">自动</text>
+<text x="870" y="401" fill="#b2b2b2" textLength="10" lengthAdjust="spacingAndGlyphs">→</text>
+<text x="890" y="401" fill="#b2b2b2" textLength="40" lengthAdjust="spacingAndGlyphs">自动</text>
+<text x="1030" y="401" fill="#b2b2b2" textLength="100" lengthAdjust="spacingAndGlyphs">f710a92bc3</text>
+<g fill="none" stroke="#5fd7ff" stroke-linecap="square"><path transform="translate(1140 395)" d="M5 -11V11"/></g>
+<g fill="none" stroke="#5f87af" stroke-linecap="square"><path transform="translate(10 417)" d="M5 -11V11"/></g>
+<text x="30" y="423" fill="#e2e8f0" textLength="40" lengthAdjust="spacingAndGlyphs">本机</text>
+<g fill="none" stroke="#5f87af" stroke-linecap="square"><path transform="translate(220 417)" d="M5 -11V11"/></g>
+<g fill="none" stroke="#5fd7ff" stroke-linecap="square"><path transform="translate(240 417)" d="M5 -11V-5Q5 0 10 0"/><path transform="translate(250 417)" d="M0 0H10"/><path transform="translate(260 417)" d="M0 0H10"/><path transform="translate(270 417)" d="M0 0H10"/><path transform="translate(280 417)" d="M0 0H10"/><path transform="translate(290 417)" d="M0 0H10"/><path transform="translate(300 417)" d="M0 0H10"/><path transform="translate(310 417)" d="M0 0H10"/><path transform="translate(320 417)" d="M0 0H10"/><path transform="translate(330 417)" d="M0 0H10"/><path transform="translate(340 417)" d="M0 0H10"/><path transform="translate(350 417)" d="M0 0H10"/><path transform="translate(360 417)" d="M0 0H10"/><path transform="translate(370 417)" d="M0 0H10"/><path transform="translate(380 417)" d="M0 0H10"/><path transform="translate(390 417)" d="M0 0H10"/><path transform="translate(400 417)" d="M0 0H10"/><path transform="translate(410 417)" d="M0 0H10"/><path transform="translate(420 417)" d="M0 0H10"/><path transform="translate(430 417)" d="M0 0H10"/><path transform="translate(440 417)" d="M0 0H10"/><path transform="translate(450 417)" d="M0 0H10"/><path transform="translate(460 417)" d="M0 0H10"/><path transform="translate(470 417)" d="M0 0H10"/><path transform="translate(480 417)" d="M0 0H10"/><path transform="translate(490 417)" d="M0 0H10"/><path transform="translate(500 417)" d="M0 0H10"/><path transform="translate(510 417)" d="M0 0H10"/><path transform="translate(520 417)" d="M0 0H10"/><path transform="translate(530 417)" d="M0 0H10"/><path transform="translate(540 417)" d="M0 0H10"/><path transform="translate(550 417)" d="M0 0H10"/><path transform="translate(560 417)" d="M0 0H10"/><path transform="translate(570 417)" d="M0 0H10"/><path transform="translate(580 417)" d="M0 0H10"/><path transform="translate(590 417)" d="M0 0H10"/><path transform="translate(600 417)" d="M0 0H10"/><path transform="translate(610 417)" d="M0 0H10"/><path transform="translate(620 417)" d="M0 0H10"/><path transform="translate(630 417)" d="M0 0H10"/><path transform="translate(640 417)" d="M0 0H10"/><path transform="translate(650 417)" d="M0 0H10"/><path transform="translate(660 417)" d="M0 0H10"/><path transform="translate(670 417)" d="M0 0H10"/><path transform="translate(680 417)" d="M0 0H10"/><path transform="translate(690 417)" d="M0 0H10"/><path transform="translate(700 417)" d="M0 0H10"/><path transform="translate(710 417)" d="M0 0H10"/><path transform="translate(720 417)" d="M0 0H10"/><path transform="translate(730 417)" d="M0 0H10"/><path transform="translate(740 417)" d="M0 0H10"/><path transform="translate(750 417)" d="M0 0H10"/><path transform="translate(760 417)" d="M0 0H10"/><path transform="translate(770 417)" d="M0 0H10"/><path transform="translate(780 417)" d="M0 0H10"/><path transform="translate(790 417)" d="M0 0H10"/><path transform="translate(800 417)" d="M0 0H10"/><path transform="translate(810 417)" d="M0 0H10"/><path transform="translate(820 417)" d="M0 0H10"/><path transform="translate(830 417)" d="M0 0H10"/><path transform="translate(840 417)" d="M0 0H10"/><path transform="translate(850 417)" d="M0 0H10"/><path transform="translate(860 417)" d="M0 0H10"/><path transform="translate(870 417)" d="M0 0H10"/><path transform="translate(880 417)" d="M0 0H10"/><path transform="translate(890 417)" d="M0 0H10"/><path transform="translate(900 417)" d="M0 0H10"/><path transform="translate(910 417)" d="M0 0H10"/><path transform="translate(920 417)" d="M0 0H10"/><path transform="translate(930 417)" d="M0 0H10"/><path transform="translate(940 417)" d="M0 0H10"/><path transform="translate(950 417)" d="M0 0H10"/><path transform="translate(960 417)" d="M0 0H10"/><path transform="translate(970 417)" d="M0 0H10"/><path transform="translate(980 417)" d="M0 0H10"/><path transform="translate(990 417)" d="M0 0H10"/><path transform="translate(1000 417)" d="M0 0H10"/><path transform="translate(1010 417)" d="M0 0H10"/><path transform="translate(1020 417)" d="M0 0H10"/><path transform="translate(1030 417)" d="M0 0H10"/><path transform="translate(1040 417)" d="M0 0H10"/><path transform="translate(1050 417)" d="M0 0H10"/><path transform="translate(1060 417)" d="M0 0H10"/><path transform="translate(1070 417)" d="M0 0H10"/><path transform="translate(1080 417)" d="M0 0H10"/><path transform="translate(1090 417)" d="M0 0H10"/><path transform="translate(1100 417)" d="M0 0H10"/><path transform="translate(1110 417)" d="M0 0H10"/><path transform="translate(1120 417)" d="M0 0H10"/><path transform="translate(1130 417)" d="M0 0H10"/><path transform="translate(1140 417)" d="M0 0Q5 0 5 -5V-11"/></g>
+<g fill="none" stroke="#5f87af" stroke-linecap="square"><path transform="translate(10 439)" d="M5 -11V11"/></g>
+<g fill="none" stroke="#5f87af" stroke-linecap="square"><path transform="translate(220 439)" d="M5 -11V11"/></g>
+<g fill="none" stroke="#5f87af" stroke-linecap="square"><path transform="translate(240 439)" d="M5 11V5Q5 0 10 0"/><path transform="translate(250 439)" d="M0 0H10"/></g>
+<text x="270" y="445" fill="#afd7ff" font-weight="bold" textLength="40" lengthAdjust="spacingAndGlyphs">详情</text>
+<text x="320" y="445" fill="#afd7ff" font-weight="bold" textLength="10" lengthAdjust="spacingAndGlyphs">·</text>
+<text x="340" y="445" fill="#afd7ff" font-weight="bold" textLength="60" lengthAdjust="spacingAndGlyphs">待执行</text>
+<path stroke="#5f87af" d="M410 439h330"/>
+<text x="750" y="445" fill="#b2b2b2" textLength="10" lengthAdjust="spacingAndGlyphs">↵</text>
+<text x="770" y="445" fill="#b2b2b2" textLength="40" lengthAdjust="spacingAndGlyphs">展开</text>
+<g fill="none" stroke="#5f87af" stroke-linecap="square"><path transform="translate(820 439)" d="M0 0H10"/><path transform="translate(830 439)" d="M0 0Q5 0 5 5V11"/></g>
+<g fill="none" stroke="#5f87af" stroke-linecap="square"><path transform="translate(850 439)" d="M5 11V5Q5 0 10 0"/><path transform="translate(860 439)" d="M0 0H10"/></g>
+<text x="880" y="445" fill="#afd7ff" font-weight="bold" textLength="40" lengthAdjust="spacingAndGlyphs">操作</text>
+<path stroke="#5f87af" d="M930 439h150"/>
+<text x="1090" y="445" fill="#b2b2b2" textLength="30" lengthAdjust="spacingAndGlyphs">1/8</text>
+<g fill="none" stroke="#5f87af" stroke-linecap="square"><path transform="translate(1130 439)" d="M0 0H10"/><path transform="translate(1140 439)" d="M0 0Q5 0 5 5V11"/></g>
+<g fill="none" stroke="#5f87af" stroke-linecap="square"><path transform="translate(10 461)" d="M5 -11V11"/></g>
+<g fill="none" stroke="#5f87af" stroke-linecap="square"><path transform="translate(220 461)" d="M5 -11V11"/></g>
+<g fill="none" stroke="#5f87af" stroke-linecap="square"><path transform="translate(240 461)" d="M5 -11V11"/></g>
+<text x="260" y="467" fill="#e2e8f0" font-weight="bold" textLength="220" lengthAdjust="spacingAndGlyphs">补充中文文件名导出测试</text>
+<g fill="none" stroke="#5f87af" stroke-linecap="square"><path transform="translate(830 461)" d="M5 -11V11"/></g>
+<g fill="none" stroke="#5f87af" stroke-linecap="square"><path transform="translate(850 461)" d="M5 -11V11"/></g>
+<text x="890" y="467" fill="#e2e8f0" textLength="120" lengthAdjust="spacingAndGlyphs">预览执行计划</text>
+<g fill="none" stroke="#5f87af" stroke-linecap="square"><path transform="translate(1140 461)" d="M5 -11V11"/></g>
+<g fill="none" stroke="#5f87af" stroke-linecap="square"><path transform="translate(10 483)" d="M5 -11V11"/></g>
+<g fill="none" stroke="#5f87af" stroke-linecap="square"><path transform="translate(220 483)" d="M5 -11V11"/></g>
+<g fill="none" stroke="#5f87af" stroke-linecap="square"><path transform="translate(240 483)" d="M5 -11V11"/></g>
+<text x="260" y="489" fill="#b2b2b2" textLength="40" lengthAdjust="spacingAndGlyphs">分工</text>
+<text x="320" y="489" fill="#b2b2b2" textLength="40" lengthAdjust="spacingAndGlyphs">自动</text>
+<text x="370" y="489" fill="#b2b2b2" textLength="10" lengthAdjust="spacingAndGlyphs">→</text>
+<text x="390" y="489" fill="#b2b2b2" textLength="40" lengthAdjust="spacingAndGlyphs">自动</text>
+<g fill="none" stroke="#5f87af" stroke-linecap="square"><path transform="translate(830 483)" d="M5 -11V11"/></g>
+<g fill="none" stroke="#5f87af" stroke-linecap="square"><path transform="translate(850 483)" d="M5 -11V11"/></g>
+<text x="890" y="489" fill="#e2e8f0" textLength="80" lengthAdjust="spacingAndGlyphs">编辑任务</text>
+<g fill="none" stroke="#5f87af" stroke-linecap="square"><path transform="translate(1140 483)" d="M5 -11V11"/></g>
+<g fill="none" stroke="#5f87af" stroke-linecap="square"><path transform="translate(10 505)" d="M5 -11V11"/></g>
+<g fill="none" stroke="#5f87af" stroke-linecap="square"><path transform="translate(220 505)" d="M5 -11V11"/></g>
+<g fill="none" stroke="#5f87af" stroke-linecap="square"><path transform="translate(240 505)" d="M5 -11V11"/></g>
+<text x="260" y="511" fill="#b2b2b2" textLength="40" lengthAdjust="spacingAndGlyphs">验收</text>
+<text x="320" y="511" fill="#b2b2b2" textLength="200" lengthAdjust="spacingAndGlyphs">下载后保留完整文件名</text>
+<g fill="none" stroke="#5f87af" stroke-linecap="square"><path transform="translate(830 505)" d="M5 -11V11"/></g>
+<g fill="none" stroke="#5f87af" stroke-linecap="square"><path transform="translate(850 505)" d="M5 -11V11"/></g>
+<text x="890" y="511" fill="#e2e8f0" textLength="160" lengthAdjust="spacingAndGlyphs">加入本机后台队列</text>
+<g fill="none" stroke="#5f87af" stroke-linecap="square"><path transform="translate(1140 505)" d="M5 -11V11"/></g>
+<g fill="none" stroke="#5f87af" stroke-linecap="square"><path transform="translate(10 527)" d="M5 -11V11"/></g>
+<g fill="none" stroke="#5f87af" stroke-linecap="square"><path transform="translate(220 527)" d="M5 -11V11"/></g>
+<g fill="none" stroke="#5f87af" stroke-linecap="square"><path transform="translate(240 527)" d="M5 -11V11"/></g>
+<text x="260" y="533" fill="#b2b2b2" textLength="40" lengthAdjust="spacingAndGlyphs">基准</text>
+<text x="320" y="533" fill="#b2b2b2" textLength="400" lengthAdjust="spacingAndGlyphs">f710a92bc34657affb9b2418cdb3734c3aba89c2</text>
+<g fill="none" stroke="#5f87af" stroke-linecap="square"><path transform="translate(830 527)" d="M5 -11V11"/></g>
+<g fill="none" stroke="#5f87af" stroke-linecap="square"><path transform="translate(850 527)" d="M5 -11V11"/></g>
+<text x="890" y="533" fill="#e2e8f0" textLength="80" lengthAdjust="spacingAndGlyphs">前台执行</text>
+<g fill="none" stroke="#5f87af" stroke-linecap="square"><path transform="translate(1140 527)" d="M5 -11V11"/></g>
+<g fill="none" stroke="#5f87af" stroke-linecap="square"><path transform="translate(10 549)" d="M5 -11V-5Q5 0 10 0"/><path transform="translate(20 549)" d="M0 0H10"/><path transform="translate(30 549)" d="M0 0H10"/><path transform="translate(40 549)" d="M0 0H10"/><path transform="translate(50 549)" d="M0 0H10"/><path transform="translate(60 549)" d="M0 0H10"/><path transform="translate(70 549)" d="M0 0H10"/><path transform="translate(80 549)" d="M0 0H10"/><path transform="translate(90 549)" d="M0 0H10"/><path transform="translate(100 549)" d="M0 0H10"/><path transform="translate(110 549)" d="M0 0H10"/><path transform="translate(120 549)" d="M0 0H10"/><path transform="translate(130 549)" d="M0 0H10"/><path transform="translate(140 549)" d="M0 0H10"/><path transform="translate(150 549)" d="M0 0H10"/><path transform="translate(160 549)" d="M0 0H10"/><path transform="translate(170 549)" d="M0 0H10"/><path transform="translate(180 549)" d="M0 0H10"/><path transform="translate(190 549)" d="M0 0H10"/><path transform="translate(200 549)" d="M0 0H10"/><path transform="translate(210 549)" d="M0 0H10"/><path transform="translate(220 549)" d="M0 0Q5 0 5 -5V-11"/></g>
+<g fill="none" stroke="#5f87af" stroke-linecap="square"><path transform="translate(240 549)" d="M5 -11V-5Q5 0 10 0"/><path transform="translate(250 549)" d="M0 0H10"/><path transform="translate(260 549)" d="M0 0H10"/><path transform="translate(270 549)" d="M0 0H10"/><path transform="translate(280 549)" d="M0 0H10"/><path transform="translate(290 549)" d="M0 0H10"/><path transform="translate(300 549)" d="M0 0H10"/><path transform="translate(310 549)" d="M0 0H10"/><path transform="translate(320 549)" d="M0 0H10"/><path transform="translate(330 549)" d="M0 0H10"/><path transform="translate(340 549)" d="M0 0H10"/><path transform="translate(350 549)" d="M0 0H10"/><path transform="translate(360 549)" d="M0 0H10"/><path transform="translate(370 549)" d="M0 0H10"/><path transform="translate(380 549)" d="M0 0H10"/><path transform="translate(390 549)" d="M0 0H10"/><path transform="translate(400 549)" d="M0 0H10"/><path transform="translate(410 549)" d="M0 0H10"/><path transform="translate(420 549)" d="M0 0H10"/><path transform="translate(430 549)" d="M0 0H10"/><path transform="translate(440 549)" d="M0 0H10"/><path transform="translate(450 549)" d="M0 0H10"/><path transform="translate(460 549)" d="M0 0H10"/><path transform="translate(470 549)" d="M0 0H10"/><path transform="translate(480 549)" d="M0 0H10"/><path transform="translate(490 549)" d="M0 0H10"/><path transform="translate(500 549)" d="M0 0H10"/><path transform="translate(510 549)" d="M0 0H10"/><path transform="translate(520 549)" d="M0 0H10"/><path transform="translate(530 549)" d="M0 0H10"/><path transform="translate(540 549)" d="M0 0H10"/><path transform="translate(550 549)" d="M0 0H10"/><path transform="translate(560 549)" d="M0 0H10"/><path transform="translate(570 549)" d="M0 0H10"/><path transform="translate(580 549)" d="M0 0H10"/><path transform="translate(590 549)" d="M0 0H10"/><path transform="translate(600 549)" d="M0 0H10"/><path transform="translate(610 549)" d="M0 0H10"/><path transform="translate(620 549)" d="M0 0H10"/><path transform="translate(630 549)" d="M0 0H10"/><path transform="translate(640 549)" d="M0 0H10"/><path transform="translate(650 549)" d="M0 0H10"/><path transform="translate(660 549)" d="M0 0H10"/><path transform="translate(670 549)" d="M0 0H10"/><path transform="translate(680 549)" d="M0 0H10"/><path transform="translate(690 549)" d="M0 0H10"/><path transform="translate(700 549)" d="M0 0H10"/><path transform="translate(710 549)" d="M0 0H10"/><path transform="translate(720 549)" d="M0 0H10"/><path transform="translate(730 549)" d="M0 0H10"/><path transform="translate(740 549)" d="M0 0H10"/><path transform="translate(750 549)" d="M0 0H10"/><path transform="translate(760 549)" d="M0 0H10"/><path transform="translate(770 549)" d="M0 0H10"/><path transform="translate(780 549)" d="M0 0H10"/><path transform="translate(790 549)" d="M0 0H10"/><path transform="translate(800 549)" d="M0 0H10"/><path transform="translate(810 549)" d="M0 0H10"/><path transform="translate(820 549)" d="M0 0H10"/><path transform="translate(830 549)" d="M0 0Q5 0 5 -5V-11"/></g>
+<g fill="none" stroke="#5f87af" stroke-linecap="square"><path transform="translate(850 549)" d="M5 -11V-5Q5 0 10 0"/><path transform="translate(860 549)" d="M0 0H10"/><path transform="translate(870 549)" d="M0 0H10"/><path transform="translate(880 549)" d="M0 0H10"/><path transform="translate(890 549)" d="M0 0H10"/><path transform="translate(900 549)" d="M0 0H10"/><path transform="translate(910 549)" d="M0 0H10"/><path transform="translate(920 549)" d="M0 0H10"/><path transform="translate(930 549)" d="M0 0H10"/><path transform="translate(940 549)" d="M0 0H10"/><path transform="translate(950 549)" d="M0 0H10"/><path transform="translate(960 549)" d="M0 0H10"/><path transform="translate(970 549)" d="M0 0H10"/><path transform="translate(980 549)" d="M0 0H10"/><path transform="translate(990 549)" d="M0 0H10"/><path transform="translate(1000 549)" d="M0 0H10"/><path transform="translate(1010 549)" d="M0 0H10"/><path transform="translate(1020 549)" d="M0 0H10"/><path transform="translate(1030 549)" d="M0 0H10"/><path transform="translate(1040 549)" d="M0 0H10"/><path transform="translate(1050 549)" d="M0 0H10"/><path transform="translate(1060 549)" d="M0 0H10"/><path transform="translate(1070 549)" d="M0 0H10"/><path transform="translate(1080 549)" d="M0 0H10"/><path transform="translate(1090 549)" d="M0 0H10"/><path transform="translate(1100 549)" d="M0 0H10"/><path transform="translate(1110 549)" d="M0 0H10"/><path transform="translate(1120 549)" d="M0 0H10"/><path transform="translate(1130 549)" d="M0 0H10"/><path transform="translate(1140 549)" d="M0 0Q5 0 5 -5V-11"/></g>
+<text x="10" y="577" fill="#5fd7ff" font-weight="bold" textLength="20" lengthAdjust="spacingAndGlyphs">↑↓</text>
+<text x="40" y="577" fill="#5fd7ff" font-weight="bold" textLength="40" lengthAdjust="spacingAndGlyphs">选择</text>
+<text x="110" y="577" fill="#5fd7ff" font-weight="bold" textLength="10" lengthAdjust="spacingAndGlyphs">↵</text>
+<text x="130" y="577" fill="#5fd7ff" font-weight="bold" textLength="40" lengthAdjust="spacingAndGlyphs">详情</text>
+<text x="200" y="577" fill="#5fd7ff" font-weight="bold" textLength="30" lengthAdjust="spacingAndGlyphs">Tab</text>
+<text x="240" y="577" fill="#5fd7ff" font-weight="bold" textLength="40" lengthAdjust="spacingAndGlyphs">操作</text>
+<text x="310" y="577" fill="#5fd7ff" font-weight="bold" textLength="10" lengthAdjust="spacingAndGlyphs">/</text>
+<text x="330" y="577" fill="#5fd7ff" font-weight="bold" textLength="40" lengthAdjust="spacingAndGlyphs">筛选</text>
+<text x="400" y="577" fill="#5fd7ff" font-weight="bold" textLength="10" lengthAdjust="spacingAndGlyphs">s</text>
+<text x="420" y="577" fill="#5fd7ff" font-weight="bold" textLength="40" lengthAdjust="spacingAndGlyphs">排序</text>
+<text x="490" y="577" fill="#5fd7ff" font-weight="bold" textLength="10" lengthAdjust="spacingAndGlyphs">:</text>
+<text x="510" y="577" fill="#5fd7ff" font-weight="bold" textLength="40" lengthAdjust="spacingAndGlyphs">命令</text>
+<text x="580" y="577" fill="#5fd7ff" font-weight="bold" textLength="10" lengthAdjust="spacingAndGlyphs">?</text>
+<text x="600" y="577" fill="#5fd7ff" font-weight="bold" textLength="40" lengthAdjust="spacingAndGlyphs">帮助</text>
+<text x="670" y="577" fill="#5fd7ff" font-weight="bold" textLength="60" lengthAdjust="spacingAndGlyphs">Ctrl+P</text>
+<text x="740" y="577" fill="#5fd7ff" font-weight="bold" textLength="80" lengthAdjust="spacingAndGlyphs">全部命令</text>
+<text x="10" y="599" fill="#b2b2b2" textLength="10" lengthAdjust="spacingAndGlyphs">N</text>
+<text x="30" y="599" fill="#b2b2b2" textLength="40" lengthAdjust="spacingAndGlyphs">新建</text>
+<text x="100" y="599" fill="#b2b2b2" textLength="10" lengthAdjust="spacingAndGlyphs">M</text>
+<text x="120" y="599" fill="#b2b2b2" textLength="40" lengthAdjust="spacingAndGlyphs">设备</text>
+<text x="190" y="599" fill="#b2b2b2" textLength="10" lengthAdjust="spacingAndGlyphs">F</text>
+<text x="210" y="599" fill="#b2b2b2" textLength="40" lengthAdjust="spacingAndGlyphs">看板</text>
+<text x="280" y="599" fill="#b2b2b2" textLength="10" lengthAdjust="spacingAndGlyphs">L</text>
+<text x="300" y="599" fill="#b2b2b2" textLength="40" lengthAdjust="spacingAndGlyphs">额度</text>
+<text x="370" y="599" fill="#b2b2b2" textLength="10" lengthAdjust="spacingAndGlyphs">R</text>
+<text x="390" y="599" fill="#b2b2b2" textLength="40" lengthAdjust="spacingAndGlyphs">刷新</text>
+<text x="460" y="599" fill="#b2b2b2" textLength="10" lengthAdjust="spacingAndGlyphs">P</text>
+<text x="480" y="599" fill="#b2b2b2" textLength="40" lengthAdjust="spacingAndGlyphs">项目</text>
+<text x="550" y="599" fill="#b2b2b2" textLength="10" lengthAdjust="spacingAndGlyphs">A</text>
+<text x="570" y="599" fill="#b2b2b2" textLength="40" lengthAdjust="spacingAndGlyphs">账号</text>
+<text x="1090" y="599" fill="#af87ff" font-weight="bold" textLength="10" lengthAdjust="spacingAndGlyphs">Q</text>
+<text x="1110" y="599" fill="#af87ff" font-weight="bold" textLength="40" lengthAdjust="spacingAndGlyphs">退出</text>
+</g></svg>

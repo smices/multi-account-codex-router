@@ -46,12 +46,21 @@ func menuItems(page int) []option {
 			{"账号列表与管理", "@accounts", "选择账号后管理状态和登录"}, {"实时可用性与额度", "status", "调用账号服务，不修改默认账号"}, {"临时选择或恢复自动路由", "@pick", "仅在本面板生效"}, {"设为默认账号", "@default", change}, {"修改别名", "@rename", change}, {"暂停路由", "@pause", change}, {"恢复路由", "@enable", change}, {"添加账号", "account add", "启动官方登录"}, {"重新登录", "@retry", "启动官方登录"}, {"移除登记", "@remove", "保留登录凭据及历史"}, {"同步共享项", "account sync-shared", change},
 		},
 		{
-			{"浏览和管理 Skills", "@skills", "按 / 筛选，回车查看可用操作"}, {"共享状态", "skills check", "检查各账号共享链接"}, {"补齐缺失共享链接", "skills link", change}, {"来源与版本", "skills sources", "检查来源仓库"}, {"修复失效链接", "@broken", "选择失效项和正确目录"}, {"批量修复预览", "@repair-all", "先预览，核对后应用"},
+			{"浏览和管理 Skills", "@skills", "按 / 筛选，Tab 查看可用操作"}, {"共享状态", "skills check", "检查各账号共享链接"}, {"补齐缺失共享链接", "skills link", change}, {"来源与版本", "skills sources", "检查来源仓库"}, {"修复失效链接", "@broken", "选择失效项和正确目录"}, {"批量修复预览", "@repair-all", "先预览，核对后应用"},
 		},
 	}
 	return pages[page-1]
 }
 func runMenu(it option, account string) error {
+	return runBound(it, account, "")
+}
+func runBound(it option, account, target string) error {
+	task := func() (string, error) {
+		if target != "" {
+			return target, nil
+		}
+		return chooseTask()
+	}
 	key := it.value
 	if strings.HasPrefix(key, "@") {
 		switch key {
@@ -62,6 +71,9 @@ func runMenu(it option, account string) error {
 		case "@machines":
 			return machineSelector()
 		case "@codex":
+			if !confirmUI("启动 Codex？后续对话会发送到配置的模型服务。") {
+				return uiCancel
+			}
 			a := []string{}
 			if account != "" {
 				a = append(a, "-a", account)
@@ -70,7 +82,7 @@ func runMenu(it option, account string) error {
 		case "@add", "@edit":
 			a := []string{"tasks", "add"}
 			if key == "@edit" {
-				id, e := chooseTask()
+				id, e := task()
 				if e != nil {
 					return e
 				}
@@ -155,7 +167,11 @@ func runMenu(it option, account string) error {
 		case "@machines-list", "@sync", "@pair", "@enroll", "@dispatch", "@rehearse", "@integrate", "@resume", "@receive":
 			return multiWizard(key)
 		default:
-			id, e := selectAccount(it.label, false, true)
+			id := target
+			var e error
+			if id == "" {
+				id, e = selectAccount(it.label, false, true)
+			}
 			if e != nil {
 				return e
 			}
@@ -177,7 +193,11 @@ func runMenu(it option, account string) error {
 				}
 				a = append(a, name)
 			}
-			if !confirmUI("确认对账号 #" + id + " 执行 " + key[1:] + "？") {
+			name := map[string]string{"@default": "设为默认账号", "@pause": "暂停路由", "@enable": "恢复路由", "@rename": "修改别名", "@retry": "重新登录", "@remove": "移除登记，保留认证与历史"}[key]
+			if name == "" {
+				return errors.New("未知账号操作")
+			}
+			if !confirmUI("账号 #" + id + " · " + name + "？") {
 				return uiCancel
 			}
 			return uiExec(a...)
@@ -186,7 +206,7 @@ func runMenu(it option, account string) error {
 	args := strings.Fields(key)
 	for i, a := range args {
 		if a == "ID" {
-			id, e := chooseTask()
+			id, e := task()
 			if e != nil {
 				return e
 			}
@@ -197,7 +217,11 @@ func runMenu(it option, account string) error {
 		args = append([]string{"-a", account}, args...)
 	}
 	if strings.Contains(key, "--execute") || strings.Contains(key, "--run") || strings.HasPrefix(key, "verify") || strings.HasPrefix(key, "gate") || strings.HasPrefix(key, "review") || key == "acceptance full" || strings.Contains(key, "--confirm") || strings.Contains(it.hint, "执行前确认") || key == "account add" || key == "fleet rehearse" || key == "tasks done ID" || key == "tasks cancel ID" || key == "tasks checkpoint ID" || key == "worktree create ID" {
-		if !confirmUI(it.label + " · " + it.hint + "？") {
+		label := it.label
+		if target != "" {
+			label += " #" + target
+		}
+		if !confirmUI(label + " · " + it.hint + "？") {
 			return uiCancel
 		}
 	}

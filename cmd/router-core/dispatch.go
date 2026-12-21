@@ -15,7 +15,8 @@ import (
 //go:embed usage.txt
 var usage string
 
-func run(args []string) error {
+func run(args []string) (err error) {
+	defer catchCancel(&err)
 	p, e := parseAccountRouterArgs(args)
 	if e != nil {
 		return e
