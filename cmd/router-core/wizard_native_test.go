@@ -1,0 +1,151 @@
+package main
+
+import (
+	"bytes"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"testing"
+)
+
+func TestWizardArgumentOrder(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	if e := writeMap(clusterRegistryPath(), M{"one": "test@one", "two": "test@two"}); e != nil {
+		t.Fatal(e)
+	}
+	if e := clusterCommand([]string{"dispatch", "--mode", "parallel", "--nodes", "one", "two", "--reviewer", "codex", "--", "test 1", "--literal"}); e != nil {
+		t.Fatal(e)
+	}
+	for _, args := range [][]string{{"resume", "invalid", "--execute"}, {"integrate", "invalid", "--execute"}, {"enroll", "bad name", "invalid", "--apply"}} {
+		if e := clusterCommand(args); e == nil || strings.Contains(e.Error(), "用法") || strings.Contains(e.Error(), "请增加") {
+			t.Fatalf("confirmation parse: %v", e)
+		}
+	}
+}
+
+func TestBootstrapIsolatedNode(t *testing.T) {
+	if runtime.GOOS != "darwin" {
+		t.Skip("macOS signed worker")
+	}
+	home := t.TempDir()
+	if err := os.Mkdir(filepath.Join(home, "HAPI-Work"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	b, err := os.ReadFile(selfPath())
+	if err != nil {
+		t.Fatal(err)
+	}
+	script := enrollmentScript("ssh-ed25519 mock-pubkey router-minis", clusterChecksum(b))
+	run := func(data []byte) error {
+		cmd := exec.Command("/bin/sh", "-c", script)
+		cmd.Env = []string{"HOME=" + home, "PATH=/usr/bin:/bin"}
+		cmd.Stdin = bytes.NewReader(data)
+		return cmd.Run()
+	}
+	if run([]byte("bad")) == nil {
+		t.Fatal("corrupt installer accepted")
+	}
+	for i := 0; i < 2; i++ {
+		if e := run(b); e != nil {
+			t.Fatal(e)
+		}
+	}
+	rows, e := os.ReadFile(filepath.Join(home, ".ssh", "authorized_keys"))
+	if e != nil || strings.Count(string(rows), "restrict,command=") != 1 || !strings.Contains(string(rows), "current/router node") {
+		t.Fatal("invalid restricted entry")
+	}
+	exe, e := os.ReadFile(filepath.Join(home, ".local/share/router-cluster/current/router"))
+	if e != nil || !bytes.Equal(b, exe) {
+		t.Fatal("wrong program installed")
+	}
+}
+
+func TestTerminalPreferences(t *testing.T) {
+	t.Setenv("NO_COLOR", "1")
+	t.Setenv("CODEX_ROUTER_COLOR", "")
+	t.Setenv("CODEX_ROUTER_EMOJI", "0")
+	if ansiEnabled() || strings.Contains(tabs(100, 1, false), "🏠") {
+		t.Fatal("terminal preferences ignored")
+	}
+	t.Setenv("CODEX_ROUTER_COLOR", "always")
+	if !ansiEnabled() || !strings.Contains(tabs(100, 1, true), "\x1b[") {
+		t.Fatal("color override ignored")
+	}
+	if !deckCommand.MatchString(deckStandalone+" -a 3") || deckCommand.MatchString(deckStandalone+"; exit") {
+		t.Fatal("standalone command filter")
+	}
+}
+
+func TestLocalWorkerRefresh(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	source := filepath.Join(home, "program")
+	for _, v := range []string{"first", "second", "second"} {
+		if err := os.WriteFile(source, []byte(v), 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := stageLocalWorker(source); err != nil {
+			t.Fatal(err)
+		}
+	}
+	current, e := os.ReadFile(localWorker())
+	prior, err := os.ReadFile(privatePath("worker.previous"))
+	if err != nil || e != nil || string(current) != "second" || string(prior) != "first" {
+		t.Fatal("worker replacement or rollback failed")
+	}
+	if err := os.Remove(localWorker()); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(source, localWorker()); err != nil {
+		t.Fatal(err)
+	}
+	if stageLocalWorker(source) == nil {
+		t.Fatal("followed symlink")
+	}
+}
+
+func TestCompatibilityLauncherThroughBinary(t *testing.T) {
+	home, first, third := setupRoutedAccounts(t)
+	install := filepath.Join(home, "install")
+	if err := os.Mkdir(install, 0700); err != nil {
+		t.Fatal(err)
+	}
+	script, err := os.ReadFile("../../codex.sh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = os.WriteFile(filepath.Join(install, "codex.sh"), script, 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err = os.Symlink(selfPath(), filepath.Join(install, ".router-core")); err != nil {
+		t.Fatal(err)
+	}
+	launcher := filepath.Join(home, "codex.sh")
+	if err = os.Symlink("install/codex.sh", launcher); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", filepath.Join(home, "bin")+":/usr/bin:/bin")
+	t.Setenv("CODEX_ROUTER_DISABLE_SHARED", "1")
+	t.Setenv("CODEX_STUB_EXIT", "37")
+	t.Setenv("ROUTER_STUB_CLI", "1")
+	for _, test := range []struct {
+		args        []string
+		want, extra string
+	}{
+		{nil, first, ""}, {[]string{"-a", "3"}, third, ""}, {[]string{"-a", "3", "--", "-a", "never", "a b"}, third, "-a\nnever\na b\n"},
+	} {
+		cmd := exec.Command(launcher, test.args...)
+		cmd.Dir = home
+		err = cmd.Run()
+		if err == nil || cmd.ProcessState.ExitCode() != 37 {
+			t.Fatalf("lost exit status %v", err)
+		}
+		selected, e := os.ReadFile(filepath.Join(home, "selected-home"))
+		args, e2 := os.ReadFile(filepath.Join(home, "codex-args"))
+		if e != nil || e2 != nil || string(selected) != test.want+"\n" || string(args) != "-c\ncli_auth_credentials_store=\"file\"\n"+test.extra {
+			t.Fatal("account or argv changed")
+		}
+	}
+}

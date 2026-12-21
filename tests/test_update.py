@@ -61,7 +61,8 @@ class UpdateTests(unittest.TestCase):
         self.git("config", "user.name", "Update Test", cwd=clone)
         (clone / "version").write_text("two\n")
         (clone / "install.sh").write_text(
-            '#!/usr/bin/env bash\nprintf "install-v2:%s\\n" "$*" >> "$TRACE"\n'
+            '#!/usr/bin/env bash\ncd "$(dirname "$0")"\nprintf "install-v2:%s\\n" "$*" >> "$TRACE"\n'
+            'printf "#!/bin/sh\\nexit 0\\n" > .router-core\nchmod +x .router-core\n'
         )
         self.git("add", "version", "install.sh", cwd=clone)
         self.git("commit", "-m", "new installer version", cwd=clone)

@@ -21,10 +21,11 @@ import (
 // Agent Deck owns terminal persistence. Keep routing, credentials and model
 // selection in the existing launcher, even when the upstream binary changes.
 const deckProfile = "codex-router"
+const deckStandalone = `"$HOME/.local/bin/codex-router"`
 const deckLauncher = `bash "$HOME/codex.sh"`
 
 var deckID = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_-]{0,95}$`)
-var deckCommand = regexp.MustCompile("^" + regexp.QuoteMeta(deckLauncher) + `(?: -a ([1-9][0-9]*))?$`)
+var deckCommand = regexp.MustCompile("^(?:" + regexp.QuoteMeta(deckLauncher) + "|" + regexp.QuoteMeta(deckStandalone) + ")" + `(?: -a ([1-9][0-9]*))?$`)
 
 type session struct {
 	ID      string `json:"id"`
@@ -88,7 +89,18 @@ func queryDeck(args ...string) ([]byte, error) {
 	return out, nil
 }
 
+func standaloneLauncher() bool {
+	exe, err := os.Stat(selfPath())
+	if err != nil {
+		return false
+	}
+	link, err := os.Stat(filepath.Join(homeDir(), ".local", "bin", "codex-router"))
+	return err == nil && link.Mode().IsRegular() && os.SameFile(link, exe)
+}
 func checkLauncher() error {
+	if standaloneLauncher() {
+		return nil
+	}
 	home, err := os.UserHomeDir()
 	if err != nil {
 		return err
@@ -208,6 +220,9 @@ func newSession(args []string) error {
 	}
 	title := strings.TrimSpace(flags.Arg(0))
 	command := deckLauncher
+	if standaloneLauncher() {
+		command = deckStandalone
+	}
 	if *account != "" {
 		id, err := strconv.Atoi(*account)
 		if err != nil || id < 1 || strconv.Itoa(id) != *account {

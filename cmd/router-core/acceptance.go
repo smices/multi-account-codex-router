@@ -67,9 +67,6 @@ func verifyAction(repo, home, name, mode string) error {
 	cmd := exec.CommandContext(ctx, filepath.Join(repo, "scripts", name), args...)
 	cmd.Dir = repo
 	cmd.Env = []string{"HOME=" + home, "PATH=" + os.Getenv("PATH"), "LANG=en_US.UTF-8", "CI=1", "GIT_TERMINAL_PROMPT=0", "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL=/dev/null", "GOTOOLCHAIN=local"}
-	if py := os.Getenv("CODEX_ROUTER_PYTHON"); filepath.IsAbs(py) {
-		cmd.Env = append(cmd.Env, "CODEX_ROUTER_PYTHON="+py)
-	}
 	cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }

@@ -3,7 +3,8 @@
 set -euo pipefail
 
 PROJECT_DIR="$(cd -P "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-VENV_DIR="$PROJECT_DIR/.venv"
+CORE_BINARY="$PROJECT_DIR/.router-core"
+BUILD_TMP=""
 HOME_LAUNCHER="$HOME/codex.sh"
 PROJECT_LAUNCHER="$PROJECT_DIR/codex.sh"
 SHARED_HOME="$HOME/.codex-router/shared"
@@ -19,11 +20,20 @@ usage() {
   cat <<'EOF'
 Usage: ./install.sh [--force|-f|--program-only|--help|-h]
 
-  --force, -f  Install missing required tools and replace the launcher after backup. Preserve existing presets.
-  --program-only  Update runtime only. Leave personal files and launcher intact.
-  --help, -h   Show this help.
+  --force, -f     Install missing required tools and replace the launcher after backup. Preserve existing presets.
+  --program-only  Build and atomically update the Go runtime. Leave personal files and launcher intact.
+  --help, -h      Show this help.
+
+The runtime is built from this checkout with Go 1.24+ and CGO disabled.
 EOF
 }
+
+cleanup_build() {
+  if [[ -n "$BUILD_TMP" ]]; then
+    rm -f "$BUILD_TMP"
+  fi
+}
+trap cleanup_build EXIT
 
 if (( $# > 1 )); then usage >&2; die "Only one install option is supported."; fi
 case "${1:-}" in
@@ -99,19 +109,10 @@ ensure_rtk() {
 
 for required in \
   "$PROJECT_LAUNCHER" \
-  "$PROJECT_DIR/router_diagnostics.py" \
-  "$PROJECT_DIR/router_local.py" \
-  "$PROJECT_DIR/router_vault.py" \
-  "$PROJECT_DIR/router_flow.py" \
-  "$PROJECT_DIR/router_fleet.py" \
-  "$PROJECT_DIR/router_cluster.py" \
-  "$PROJECT_DIR/router_node.py" \
-  "$PROJECT_DIR/router_wizard.py" \
-  "$PROJECT_DIR/router_tui.py" \
-  "$PROJECT_DIR/router_ops.py" \
-  "$PROJECT_DIR/_codex.py" \
-  "$PROJECT_DIR/pyproject.toml" \
-  "$PROJECT_DIR/uv.lock" \
+  "$PROJECT_DIR/go.mod" \
+  "$PROJECT_DIR/cmd/router-core/main.go" \
+  "$PROJECT_DIR/cmd/router-core/dispatch.go" \
+  "$PROJECT_DIR/cmd/router-core/common.go" \
   "$PROJECT_DIR/presets/sol-luna/AGENTS.md" \
   "$PROJECT_DIR/presets/sol-luna/RTK.md" \
   "$PROJECT_DIR/presets/sol-luna/config.toml" \
@@ -122,16 +123,24 @@ for required in \
   [[ -f "$required" ]] || die "Incomplete checkout; missing repository preset component: ${required#$PROJECT_DIR/}"
 done
 
-command -v uv >/dev/null 2>&1 || die "uv is required. Install it using the official instructions: https://docs.astral.sh/uv/getting-started/installation/"
+command -v go >/dev/null 2>&1 || die "Go 1.24 or newer is required to build the Router runtime."
 
 ensure_codex
 ensure_rtk
 
-UV_PROJECT_ENVIRONMENT="$VENV_DIR" uv sync --locked --project "$PROJECT_DIR"
-"$VENV_DIR/bin/python" -c 'import tomllib' || die "The uv environment does not provide Python 3.11+ with tomllib."
+[[ ! -d "$CORE_BINARY" || -L "$CORE_BINARY" ]] || die "Cannot replace .router-core because it is a directory."
+BUILD_TMP="$(mktemp "$PROJECT_DIR/.router-core.tmp.XXXXXX")" || die "Cannot create a temporary Go runtime file."
+if ! (cd "$PROJECT_DIR" && CGO_ENABLED=0 GOTOOLCHAIN=local go build -trimpath -buildvcs=false -ldflags="-s -w" -o "$BUILD_TMP" ./cmd/router-core); then
+  die "Go runtime build failed; the current runtime and launcher were preserved."
+fi
+chmod 0755 "$BUILD_TMP" || die "Cannot set the Go runtime executable mode."
+[[ -x "$BUILD_TMP" ]] || die "Go build did not create an executable runtime."
+mv -f "$BUILD_TMP" "$CORE_BINARY" || die "Cannot atomically replace the Go runtime."
+BUILD_TMP=""
+printf 'Built Go runtime: %s\n' "${CORE_BINARY#$PROJECT_DIR/}"
 
-if [[ -f "$PROJECT_DIR/go.mod" ]] && command -v go >/dev/null; then
-  (cd "$PROJECT_DIR" && GOTOOLCHAIN=local go build -trimpath -o .router-core ./cmd/router-core)
+if [[ -f "$HOME/.codex-router/private/worker" ]]; then
+  "$CORE_BINARY" local refresh
 fi
 if (( PROGRAM_ONLY )); then exit 0; fi
 
@@ -147,7 +156,7 @@ done
 
 PRESET_APPLIED=0
 if (( PRESET_EXISTS == 0 )); then
-  "$VENV_DIR/bin/python" "$PROJECT_DIR/_codex.py" config apply
+  "$CORE_BINARY" config apply
   PRESET_APPLIED=1
 else
   printf 'Preserved local configuration. Use codex.sh config preview to compare.\n'
@@ -172,7 +181,6 @@ fi
 if [[ -L "$HOME_LAUNCHER" && "$(readlink "$HOME_LAUNCHER")" == "$PROJECT_LAUNCHER" ]]; then
   printf 'Installed launcher: %s -> %s\n' "$HOME_LAUNCHER" "$PROJECT_LAUNCHER"
 fi
-printf 'Python environment: %s\n' "$VENV_DIR"
 if (( PRESET_APPLIED == 1 )); then
   printf 'Applied the portable Codex/Astra/Sol/Luna preset.\n'
 fi

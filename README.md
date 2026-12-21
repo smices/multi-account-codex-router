@@ -6,7 +6,7 @@
 
 ## 安装
 
-前置条件：[uv](https://docs.astral.sh/uv/getting-started/installation/)。Python 3.11 或更高版本由 uv 按 `pyproject.toml` 选择，缺少时可自动下载；Codex CLI 和 RTK 的缺失组件处理见下文。
+可直接运行适合当前系统和架构的 `codex-router` 单文件程序。执行 `codex-router tui` 打开工作台，执行 `codex-router -a 3` 指定账号。运行 Router 无需 Go、Python、uv 或虚拟环境。启动模型仍需要 Codex CLI。源码安装需要 Git 和 Go 1.24 或更新版本。
 
 ```bash
 git clone https://github.com/smices/multi-account-codex-router.git
@@ -16,7 +16,7 @@ cd multi-account-codex-router
 
 安装器会：
 
-- 使用 `uv sync --locked`，按 `pyproject.toml` 和 `uv.lock` 创建或同步仓库内的 `.venv` Python 环境；当前只使用标准库，没有第三方 Python 依赖。
+- 使用 Go 构建 `.router-core`，编译成功后原子替换程序。共享预设与随附 Skills 编译进同一文件。
 - 将 `~/codex.sh` 链接到仓库中的启动脚本。
 - 如果 `~/codex.sh` 已存在且不是本仓库的链接，先询问是否替换；确认后备份为 `~/codex.sh.pre-router-backup.<timestamp>`。
 
@@ -24,7 +24,7 @@ cd multi-account-codex-router
 
 首次安装且没有共享预设时才初始化。重新安装保留已有共享配置和个人规则。程序更新使用 `--program-only`，不替换启动链接和本机配置。
 
-安装时如有 Go 1.24 或更新版本，会编译本地命令 `.router-core`。它提供 `dashboard`、`project`，并加速 `skills list`。无 Go 构建时，Skills 列表继续使用 Python。账号路由、交互面板和 SSH 节点仍使用 Python。
+`codex.sh` 只负责兼容现有的 Bash、Zsh 启动方式。账号、TUI、任务、加密存储、调度器和 SSH 执行节点使用同一个 Go 程序。单文件安装可将程序放到 `~/.local/bin/codex-router`，升级时替换该文件。`update` 适用于源码安装。Git 工作区、远程调度、持久会话及项目验证仍需相应外部工具。
 
 工作台的「本地运行概览」按真实任务和演练分别汇总。质量页的「项目接入向导」识别根目录和常用子项目中的测试、构建入口。也可在 Git 根目录执行 `codex.sh project`，检查建议脚本后使用预览生成的确认命令。只新建 `scripts/verify`，不覆盖现有入口。自动识别可能遗漏自定义步骤，请核对测试发现数量、依赖安装和离线运行条件。复杂工程需要提供项目专用 `scripts/agent-setup`。
 
@@ -52,7 +52,7 @@ Global options
 | `-q` | 启动 Codex 时隐藏路由提示；管理命令无效 |
 | `-v` / `--verbose` | 启动 Codex 时输出路由诊断；管理命令无效 |
 | `-h` / `--help` | 显示帮助 |
-| `--` | 结束路由器选项解析；保留管理命令的分发 |
+| `--` | 后续参数交给原生 Codex，例如 `codex.sh -- review` |
 
 Account management
 
@@ -106,7 +106,7 @@ Codex 原生的 `-a` 表示审批策略。交互启动时可用 `codex.sh -- -a 
 
 ### 中文终端面板
 
-在项目目录执行 `~/codex.sh tui`。已构建 Go 模块时，默认打开调度看板，至少需要 60 列、17 行。首页只读取本机任务，无需 SSH、HAPI 或其他电脑。切换到多机看板后才会定期连接登记节点，在线额度按需查询。按 1–7 进入原有的中文管理页，按 Q 返回。直接执行 `~/codex.sh` 仍进入 Codex。
+在项目目录执行 `~/codex.sh tui`。默认只显示本机任务。按 F 后才定期连接已登记设备，额度按需查询。直接执行 `~/codex.sh` 仍进入 Codex。按 `1–7` 进入工作台、任务、质量、环境、多机、账号和 Skills。按 `?` 查看快捷键，按 `Q` 返回。
 
 | 看板操作 | 按键或命令 |
 |---|---|
@@ -121,7 +121,9 @@ Codex 原生的 `-a` 表示审批策略。交互启动时可用 `codex.sh -- -a 
 | 导入常驻队列的已通过候选分支 | I |
 | 输出一次看板 | `codex.sh console --once` |
 
-使用 `codex.sh tui --classic` 可以直接打开原有的 curses 面板。没有 Go 模块时自动回退。以下按键适用于原有面板。
+面板随窗口缩放，最小看板尺寸为 46 列、13 行。宽屏展示设备、分工与任务详情，窄屏优先保留任务状态和快捷键。青色标记操作，紫色标记审核，绿色表示正常或通过，橙色提示等待，红色提示失败。状态也用文字表示。终端字体显示异常时可设置 `CODEX_ROUTER_EMOJI=0`。设置 `NO_COLOR=1` 或 `CODEX_ROUTER_COLOR=never` 可关闭颜色，`CODEX_ROUTER_COLOR=always` 可显式开启颜色。
+
+执行 `codex.sh tui --classic` 可直接进入功能菜单。
 
 | 按键 | 功能 |
 |---|---|
@@ -138,7 +140,7 @@ Codex 原生的 `-a` 表示审批策略。交互启动时可用 `codex.sh -- -a 
 在工作台选「新建持久会话」，选择自动路由或可用账号、工作目录，填写一个简短标题。标题保存在本机，避免填写凭据。用 Ctrl+Q 脱离会话，从「查看 / 接回持久会话」回到原终端。关闭终端窗口后 tmux 可以继续运行。电脑休眠时执行会暂停，重启后不保证进程还在。结束工作时在 Codex 内退出。
 
 - 「当前目录」共享已有文件。并行修改不同功能建议选择「独立 Git 工作区」，由 [Agent Deck 工作区功能](https://github.com/asheshgoplani/agent-deck/blob/main/docs/guide/worktrees.md) 创建分支和目录。未提交内容不会随 Git 提交检出。请仅在可信仓库使用，初始化脚本、文件复制规则和 Git 钩子可能执行。创建后会校验仓库和基准，失败时保留现场。
-- 从「环境」检查、安装或升级 [Agent Deck](https://github.com/asheshgoplani/agent-deck)。依赖本机构建的 Go 模块、tmux 和 Router 启动链接。安装和升级使用 [Homebrew](https://formulae.brew.sh/formula/agent-deck)，完成后检查版本、参数和启动链接。无需在执行节点安装额外会话工具。
+- 从「环境」检查、安装或升级 [Agent Deck](https://github.com/asheshgoplani/agent-deck)。需要 tmux 和 Router 启动链接或单文件安装入口。安装和升级使用 [Homebrew](https://formulae.brew.sh/formula/agent-deck)，完成后检查版本、参数和启动链接。无需在执行节点安装额外会话工具。
 - Router 通过上游 CLI 的独立配置档调用本机启动脚本，保留账号选择与暂停规则。列表只返回匹配该启动命令的会话摘要。此入口禁用 Agent Deck 使用遥测，不开启 Web 服务，也不接管 HAPI 会话。Codex 的模型请求仍受所选账号和供应商的数据处理方式约束。
 
 ```bash
@@ -176,7 +178,7 @@ codex.sh deck upgrade --apply
 新建的本机任务和本机保存的新多机批次状态使用 SQLite 存放密文。Go 进程通过 PBKDF2-HMAC-SHA256、随机盐和 60 万次迭代派生 AES-256-GCM 密钥，每次写入使用随机 nonce，记录标识参与认证。`codex.sh vault status` 查看状态，`codex.sh vault check` 校验数据库及记录。SQLite 结构、记录数量和大小仍可见。已解锁期间，同一系统用户启动的程序可以访问任务。旧任务、账号及节点登记、SSH 和 Codex 凭据、工作区文件、Git 包、远端队列和终端历史不在此保护范围内。
 
 - 在带有可执行 `scripts/verify` 的 Git 项目按 N，后台模式可连续添加多项。每项有独立工作区，依序执行。按 2 可暂停、取消、检查和重新入队。旧任务沿用原流程。
-- `codex.sh local install` 安装用户级 macOS 调度器，登录后自动运行，锁定时等待解锁。也可运行 `local serve` 或 `local once`。用 `local status` 查看任务，用 `local enqueue ID --execute` 授权本机执行。
+- `codex.sh local install` 安装用户级 macOS 调度器。服务从用户主目录启动同一程序的私有副本，避免启动依赖外接卷。源码更新会同步这个副本。登录后自动运行，锁定时等待解锁。也可运行 `local serve` 或 `local once`。用 `local status` 查看任务，用 `local enqueue ID --execute` 授权本机执行。
 - 自动分配会检查本机负载、内存压力和账号额度，跳过暂停及已耗尽的账号。优先让另一个账号独立只读审核。单账号时以独立进程复审。执行会将任务上下文发送到已有模型服务。保存草稿和普通看板不会调用模型。
 - 中断后仅对已明确入队、检查点仍匹配的任务自动重试一次。执行可能重新调用模型。工作区发生未确认变更时需要人工核对。任务运行期间防止空闲休眠，合盖、强制睡眠或关机期间仍会暂停。本机任务不会自动转交其他机器。
 
@@ -200,9 +202,9 @@ codex.sh deck upgrade --apply
 
 运行 `codex.sh cluster wizard`，或在面板按 **5**。调度运行在控制端前台，必须保持该终端和 SSH 网络可用。HAPI 继续提供远程会话和目录浏览。批次走专用 SSH 连接，不通过 HAPI Relay 传送任务。两套登录状态相互独立。
 
-1. **多机健康检查** 对照控制端的 Router 文件摘要和 Git、Python、Node.js、npm、uv、RTK、Codex、OpenCode、HAPI 版本。登录标志仅做预检，不能保证额度或服务可用。
-2. **新增执行节点** 适用于已有 Git、Homebrew Python 3.11+、HAPI 工作目录和 SSH 登录的 Apple Silicon Mac。核对主机指纹后登记专用公钥。仅信任自己控制的节点和控制端。强制入口禁止普通交互式 Shell 和转发，但允许安装调度代码、运行项目脚本和启动模型，必须像保护远程执行权限一样保护私钥。
-3. **同步依赖向导** 选择一台或全部节点，核对版本后确认。使用独立的调度安装目录。可同步 Router 和同平台已签名的 RTK、OpenCode、HAPI、uv 单文件程序。不会覆盖原有系统程序、全局配置、账号或凭据。Git、Python、Node.js、npm、Codex 等基础工具版本不匹配时停止，防止无意改变系统运行环境。不同节点独立更新，若局部失败可修复后重跑。
+1. **多机健康检查** 对照控制端的 Router 文件摘要和 Git、Node.js、npm 和 Codex 版本。RTK、OpenCode、HAPI、uv 按需同步。登录标志仅做预检，不能保证额度或服务可用。
+2. **新增执行节点** 适用于已有 Git、Node.js、npm、Codex、HAPI 工作目录和 SSH 登录的 Apple Silicon Mac。核对主机指纹后登记专用公钥。仅信任自己控制的节点和控制端。强制入口禁止普通交互式 Shell 和转发，但允许安装调度代码、运行项目脚本和启动模型，必须像保护远程执行权限一样保护私钥。
+3. **同步依赖向导** 选择一台或全部节点，核对版本后确认。使用独立的调度安装目录。可同步 Router 和同平台已签名的 RTK、OpenCode、HAPI、uv 单文件程序。不会覆盖原有系统程序、全局配置、账号或凭据。Git、Node.js、npm、Codex 等基础工具版本不匹配时停止，防止无意改变系统运行环境。不同节点独立更新，若局部失败可修复后重跑。
 4. **双机离线演练** 使用合成仓库和固定断言检查传输、检出、候选提交、审核与测试流程。需要两台节点在线，不向模型发送内容。
 5. **新建多机任务** 选择开发机、审核机和模式，填写各项要求与验收条件，每项回车，留空结束，最后逐项确认。串行固定角色、依次执行。并行最多同时两项、交替开发与审核，每台设备一次只处理一个阶段。串行和并行都从同一提交独立检出。选择「顺序依赖」或命令行 `--mode chain` 可逐项继承上一项已通过的提交，前项未通过时停止后续任务。
 6. **查看批次进度** 查看本地记录。**导入已审核候选** 只接收通过完整验证及独立审查的版本，核对摘要与父提交后创建本地分支，不切换、合并或推送。中断和失败后保留记录及任务目录。每个批次由文件锁防止重复启动，控制端每 15 秒更新心跳。仅在原控制端版本和基准未变时使用「恢复中断批次」。恢复会复用完整候选包，缺少结果的阶段可能重新调用模型。已通过或已驳回的项不会重派。
@@ -312,7 +314,7 @@ codex.sh config apply
 codex.sh config status
 ```
 
-仓库随附完整的 `AGENTS.md`、`RTK.md`、两个推理 Profile、模型配置和两个 Agent 定义：负责常规任务与 Luna 失败接管的 `sol-general`，以及负责边界清楚的实现与检查的 `luna-worker`。安装器会检查 uv、Codex CLI 和正确的 RTK Token Killer，再同步 uv 环境并验证 Python 3.11+ 的 `tomllib`；uv 缺失时提示官方安装指引。Codex 或 RTK 缺失时会提示是否使用各自官方安装器自动安装，默认选择安装。非交互环境必须显式使用 `--force` 才会自动安装缺失组件。
+程序内置共享指令、RTK 说明、两个推理 Profile、模型配置和两份 Agent 定义。安装器检查 Go、Codex CLI 和 RTK Token Killer。缺少 Codex 或 RTK 时可选择使用对应的官方安装器。非交互环境需要显式传入 `--force` 才会自动安装缺失组件。
 
 已有共享预设会保留。以下选项允许安装缺失工具并备份替换已有启动链接，仍保留共享预设。
 
@@ -373,11 +375,14 @@ codex
 ## 开发与验证
 
 ```bash
-uv sync --locked
-uv run --locked python -m unittest discover -s tests
+./scripts/verify quick
+./scripts/verify full
+mkdir -p dist
+CGO_ENABLED=0 go build -trimpath -buildvcs=false -ldflags="-s -w" -o dist/codex-router ./cmd/router-core
+dist/codex-router --help
 ```
 
-新增 Python 依赖使用 `uv add <package>`，移除使用 `uv remove <package>`，并一并提交 `pyproject.toml` 和 `uv.lock`。启动脚本直接使用 uv 管理的 `.venv/bin/python`。
+`quick` 运行脚本语法检查、差异检查及 Go 测试。`full` 另检查 `go vet` 和格式。项目自带的验证脚本或可选 Skill 可能需要自己的语言运行时。历史版本回归见 `tests/legacy/README.md`。
 
 ## 卸载
 
@@ -385,4 +390,4 @@ uv run --locked python -m unittest discover -s tests
 rm ~/codex.sh
 ```
 
-卸载只移除启动链接。`.venv`、`~/.codex` 和 `~/.codex-router` 不会被删除。
+此命令只移除启动链接，保留程序、用户数据和已安装的常驻服务。

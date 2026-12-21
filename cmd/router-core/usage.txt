@@ -1,0 +1,108 @@
+Codex Router
+
+Usage
+  codex.sh [router options] [codex command/options/prompt...]
+
+Global options
+  -a <id>            强制指定本次运行账号（绕过默认/轮换）
+  -q                 启动 Codex 时隐藏路由提示（管理命令无效）
+  -v, --verbose      启动 Codex 时输出路由诊断（管理命令无效）
+  -h, --help         显示帮助
+  --                 结束路由器选项解析
+  路由器选项必须放在第一个 Codex 参数之前；之后的参数原样转发。
+  原生 Codex 的 -a 表示审批策略，可用 codex.sh -- -a never 传入。
+
+Account management
+  account list                 查看账号列表
+  account add                  添加新的 Codex 账号（使用 codex login --device-auth）
+  account rename <id> <name>   为账号设置本地识别名称
+  account pause|enable <id>    暂停或恢复该账号的 Router 路由
+  skills list|check|enable|disable|install|link|repair|repair-all
+  account sync-shared          同步并修正所有账号的共享配置
+  account default <id>         设置直接运行 codex 时默认账号
+  account retry <id>           重新登录指定账号
+  account remove <id>          移除路由登记和对应默认链接，保留本地认证与会话
+  -a 可用于启动 Codex、status、tui、doctor、run、retry、review 和 resume-task。
+
+Configuration
+  deck doctor|list|attach ID   本机持久会话管理（Agent Deck）
+  deck new [--account ID] [--worktree NAME] [--attach] -- 标题
+  deck install|upgrade --apply 安装或更新本机会话工具
+  dashboard                    本地健康摘要（Go）
+  project [--apply 校验码]     预览项目验证脚本，确认后仅新建
+  config apply                 补齐缺失的预设文件
+  config preview               比较本机与仓库预设
+  config adopt 文件 校验码     备份并采用选定的仓库预设
+  config restore 文件 [校验码] 预览或恢复上一个版本
+  config status                只读检查 Astra/Sol/Luna preset 与共享链接
+  update                       仅更新程序，保留本地配置
+
+Engineering
+  local wizard|status|enqueue  本机任务向导、状态与后台队列
+  local install|serve|once    安装登录服务、常驻调度或处理一项
+  vault status|enable|check|unlock|lock   加密存储状态、启用新任务保护或校验
+  fleet wizard|status|rehearse 常驻队列、看板和离线演练
+  fleet receive ID             取回已审核的候选分支
+  acceptance quick|full|status 隔离验收和当前版本证据
+  console [--once]             Go 调度看板
+  cluster wizard               多机向导（面板按 5）
+  cluster status|sync|rehearse|dispatch|history|receive
+  tui                          Go 调度看板，1–7 打开功能分组
+  tui --classic                直接进入原生功能菜单
+  -- COMMAND                   原样转发同名原生命令，例如 -- doctor
+  hooks list|doctor|test|sync  静态检查与显式同步
+  security doctor              检查权限和凭据文件模式
+  context doctor               检查项目指令大小
+  context inventory            查看 MCP 和供应商登记
+  skills sources               查看共享来源和 Git 版本
+  cluster resume 批次 --execute 恢复中断批次
+  cluster integrate 批次 --execute  临时合并并完整验证
+  worktree list|create|inspect|cleanup
+  run ID [--execute]           在独立工作区执行，默认只预览
+  retry ID [--execute]         从任务工作区继续
+  review --structured          只读结构化审查，通过后记录变更摘要
+  gate [--release] [--task ID] 执行验证并核对审查证据
+  doctor [--all]               诊断默认或全部登记账号
+  doctor --all --sync-hooks    仅为缺少 Hooks 的账号建立共享链接
+  runners [--save-baseline]    通过 HAPI 检查机器和目录
+  verify [quick|full]          执行当前项目 scripts/verify
+  review [OPTIONS]             独立只读审查，默认 --uncommitted
+  tasks [list|add|update|show|pause|cancel|done] 管理本项目的本地检查点
+  resume-task ID [--run]       预览或从检查点启动新会话
+  metrics                      本项目的本地统计
+
+Reasoning profiles
+  -p efficient                  GPT-6.1 Sol xhigh + GPT-6 Luna xhigh，日常默认模式
+  -p quality                    Astra medium + Luna xhigh，高质量模式
+  -p / --profile 为 Codex 原生参数，也支持已有的自定义 profile。
+  ultra preset 已退役，不再随路由器提供。
+  不传 -p                      使用 efficient 等价的共享默认配置
+  Luna 无法推进                按调度规则交给 GPT-6.1 Sol xhigh 接管
+
+Session & routing
+  resume <SESSION_ID>          恢复 Codex session
+  status                       显示账号状态与实时额度
+  -a <id> <codex args...>     强制指定账号运行任意 codex 命令
+  help <codex command>         显示 Codex 原生命令帮助
+  管理命令均支持 -h / --help，例如 account remove --help。
+  account、config、status、update 是路由器管理命令；login 请使用 account。
+  update 更新路由器；升级 Codex CLI 请直接运行 codex update。
+
+Examples
+  codex.sh account add                 添加新账号
+  codex.sh account list                查看账号列表
+  codex.sh account retry 2             重新登录账号 2
+  codex.sh account remove 2            移除账号 2，保留其本地数据
+  codex.sh account rename 2 alias      修改账号 2 的名称
+  codex.sh account sync-shared         同步共享配置
+  codex.sh account default 3           将账号 3 设为默认
+  codex.sh config apply                只补齐缺失的预设
+  codex.sh config status               检查 Astra/Sol/Luna preset
+  codex.sh -p efficient                使用高效模式启动 Codex
+  codex.sh -p quality                  使用高质量模式启动 Codex
+  codex.sh update                      更新本机路由器，保留共享配置
+  codex.sh -a 2 -p quality             指定账号并使用高质量模式
+  codex.sh status                      查看账号状态
+  codex.sh resume <SESSION_ID>         按会话恢复
+  codex.sh -a 2 resume <SESSION_ID>    强制用账号 2 恢复会话
+  codex.sh -a 2 status                强制用账号 2 查看状态

@@ -21,6 +21,9 @@ type skill struct{ name, status, kind string }
 func catalog(shared, repo string) ([]skill, error) {
 	var rows []skill
 	for i, base := range []string{filepath.Join(shared, "skills"), filepath.Join(shared, "skills-disabled"), filepath.Join(repo, "shared-skills")} {
+		if i == 2 && repo == "" {
+			continue
+		}
 		entries, err := os.ReadDir(base)
 		if errors.Is(err, os.ErrNotExist) {
 			continue
@@ -254,60 +257,4 @@ func project(args []string) error {
 	}
 	fmt.Println("已生成 scripts/verify · 请审查并运行 quick 和 full 后纳入 Git")
 	return nil
-}
-
-func run(args []string) error {
-	if len(args) == 0 {
-		return errors.New("需要指定操作")
-	}
-	if args[0] == "vault-agent" && len(args) == 1 {
-		return vaultAgent()
-	}
-	if args[0] == "acceptance" {
-		return acceptance(args[1:])
-	}
-	if args[0] == "console" {
-		return console(args[1:])
-	}
-	if args[0] == "deck" {
-		return deck(args[1:])
-	}
-	if args[0] == "project" {
-		return project(args[1:])
-	}
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return err
-	}
-	exe, err := os.Executable()
-	if err != nil {
-		return err
-	}
-	root := filepath.Join(home, ".codex-router")
-	rows, err := catalog(filepath.Join(root, "shared"), filepath.Dir(exe))
-	if err != nil {
-		return err
-	}
-	if args[0] == "dashboard" && len(args) == 1 {
-		return dashboard(root, rows)
-	}
-	if args[0] == "skills" && len(args) >= 2 && args[1] == "list" && len(args) <= 3 {
-		q := ""
-		if len(args) == 3 {
-			q = strings.ToLower(args[2])
-		}
-		for _, s := range rows {
-			if strings.Contains(strings.ToLower(s.name), q) {
-				fmt.Println(s.status, s.name, s.kind)
-			}
-		}
-		return nil
-	}
-	return errors.New("不支持的操作")
-}
-func main() {
-	if e := run(os.Args[1:]); e != nil {
-		fmt.Fprintln(os.Stderr, e)
-		os.Exit(1)
-	}
 }

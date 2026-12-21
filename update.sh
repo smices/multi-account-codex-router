@@ -15,5 +15,6 @@ git -C "$PROJECT_DIR" rev-parse --abbrev-ref --symbolic-full-name '@{upstream}' 
 
 git -C "$PROJECT_DIR" pull --ff-only || die "Update failed; no merge or reset was performed."
 bash "$PROJECT_DIR/install.sh" --program-only || die "Updated installer failed."
+[[ -x "$PROJECT_DIR/.router-core" ]] || die "Updated installer did not build the Go runtime."
 bash "$PROJECT_DIR/codex.sh" config preview || die "Updated config preview failed."
 printf 'Updated to %s.\n' "$(git -C "$PROJECT_DIR" rev-parse --short HEAD)"

@@ -4,15 +4,19 @@ cd "$(dirname "$0")/.."
 for script in codex.sh install.sh update.sh scripts/verify; do bash -n "$script"; done
 git diff --check
 git diff --cached --check
-if command -v go >/dev/null; then
-  GOTOOLCHAIN=local go test ./...
-fi
-python="${CODEX_ROUTER_PYTHON:-.venv/bin/python}"
-if [[ -z "${CODEX_ROUTER_PYTHON:-}" && ! -x "$python" ]]; then
-  python=python3
-fi
-case "${1:-quick}" in
-  quick) exec "$python" -m unittest discover -s tests -p 'test_router*.py' ;;
-  full) exec "$python" -m unittest discover -s tests ;;
+[[ $# -le 1 ]] || { printf 'Usage: scripts/verify [quick|full]\n' >&2; exit 2; }
+level="${1:-quick}"
+case "$level" in
+  quick|full) ;;
   *) exit 2 ;;
 esac
+command -v go >/dev/null 2>&1 || { printf 'Go 1.24 or newer is required for verification.\n' >&2; exit 1; }
+CGO_ENABLED=0 GOTOOLCHAIN=local go test ./...
+if [[ "$level" == full ]]; then
+  CGO_ENABLED=0 GOTOOLCHAIN=local go vet ./...
+  unformatted="$(gofmt -l resources.go cmd/router-core)"
+  if [[ -n "$unformatted" ]]; then
+    printf 'Go files need gofmt:\n%s\n' "$unformatted" >&2
+    exit 1
+  fi
+fi
