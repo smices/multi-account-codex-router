@@ -250,7 +250,7 @@ def checkpoint():
             "base": git("rev-parse", "--verify", "HEAD")}
 
 
-def tasks(args):
+def tasks(args, *, return_id=False):
     _, file = project()
     if args.action in (None, "list"):
         for key, task in state(file)["tasks"].items():
@@ -267,15 +267,20 @@ def tasks(args):
             key = args.id
             require(key in items and not items[key]["done"], "找不到未完成任务")
         if args.action == "done":
-            items[key]["done"] = True
+            items[key].update(done=True, phase="done")
+            items[key].pop("accept", None)
             items[key].pop("label", None)
         else:
             label = args.label.strip()
             require(0 < len(label) <= 500 and label.isprintable(), "请填写 1 到 500 个可打印字符")
-            items[key].update(checkpoint(), label=label)
+            accept = getattr(args, "accept", None)
+            if accept is not None:
+                require(accept.strip() and len(accept) <= 500 and accept.isprintable(), "验收条件无效")
+                items[key]["accept"] = accept.strip()
+            items[key].update(checkpoint(), label=label, phase="created", review=None)
         save(file, data)
     print("任务", key, args.action)
-    return 0
+    return key if return_id else 0
 
 
 def resume(args):
@@ -300,6 +305,10 @@ def metrics(args):
     data = state(project()[1])
     items = data["tasks"].values()
     print("任务总数", len(items), "已完成", sum(x["done"] for x in items))
+    if data["tasks"]:
+        print("任务轮次", sum(x.get("round", 0) for x in data["tasks"].values()),
+              "模型报告用量", sum(x.get("tokens", 0) for x in data["tasks"].values()),
+              "待交付", sum(x.get("phase") == "ready" for x in data["tasks"].values()))
     for key, m in sorted(data["metrics"].items()):
         print(f"{key} 退出成功 {m['passed']}/{m['runs']} 平均 {m['seconds']/m['runs']:.2f}s")
     return 0

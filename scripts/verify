@@ -5,6 +5,9 @@ for script in codex.sh install.sh update.sh scripts/verify; do bash -n "$script"
 git diff --check
 git diff --cached --check
 python="${CODEX_ROUTER_PYTHON:-.venv/bin/python}"
+if [[ -z "${CODEX_ROUTER_PYTHON:-}" && ! -x "$python" ]]; then
+  python=python3
+fi
 case "${1:-quick}" in
   quick) exec "$python" -m unittest discover -s tests -p 'test_router*.py' ;;
   full) exec "$python" -m unittest discover -s tests ;;
