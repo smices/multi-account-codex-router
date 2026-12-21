@@ -47,6 +47,8 @@ Account management
   account list                 查看账号列表
   account add                  添加新的 Codex 账号（使用 codex login --device-auth）
   account rename <id> <name>   为账号设置本地识别名称
+  account pause|enable <id>    暂停或恢复该账号的 Router 路由
+  skills list|check|enable|disable|install|link|repair|repair-all
   account sync-shared          同步并修正所有账号的共享配置
   account default <id>         设置直接运行 codex 时默认账号
   account retry <id>           重新登录指定账号
@@ -236,7 +238,7 @@ fi
 
 if (( ${#CODEX_ARGS[@]} > 1 )) && [[ "${CODEX_ARGS[0]}" == "account" ]]; then
   case "${CODEX_ARGS[1]}" in
-    default|list|add|rename|sync-shared|retry|remove)
+    default|list|add|rename|sync-shared|retry|remove|pause|enable)
       ;;
     *)
       die 2 "未知 account 子命令: ${CODEX_ARGS[1]}"
@@ -264,6 +266,10 @@ fi
 
 if (( NATIVE_ARGS == 0 )); then
   case "${CODEX_ARGS[0]:-}" in
+    skills)
+      [[ -z "$ACCOUNT_ID" ]] || die 2 "共享 Skills 对所有已链接账号生效"
+      exec "$ROUTER_PYTHON" "$SCRIPT_DIR/router_diagnostics.py" "${CODEX_ARGS[@]:1}"
+      ;;
     cluster)
       [[ -z "$ACCOUNT_ID" ]] || die 2 "多机任务使用目标机本地账号"
       exec "$ROUTER_PYTHON" "$SCRIPT_DIR/router_cluster.py" "${CODEX_ARGS[@]:1}"

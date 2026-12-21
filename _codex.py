@@ -143,11 +143,14 @@ def validate_config(cfg):
             raise RouterError(f"账号 {account_id} 缺少有效目录: {CONFIG}")
         if Path(home) != account_home(account_id):
             raise RouterError(f"账号 {account_id} 的目录不受路由器管理: {CONFIG}")
+        if type(account.get("paused", False)) is not bool:
+            raise RouterError("账号路由状态无效")
         seen_ids.add(account_id)
         normalized.append({
             "id": account_id,
             "name": str(account.get("name") or f"account-{account_id}"),
             "home": home,
+            **({"paused": True} if account.get("paused") else {}),
         })
 
     last_used = cfg.get("last_used", 0)
@@ -336,6 +339,8 @@ def print_accounts(cfg):
         status = "ok" if home.is_dir() else "missing"
         if account["id"] == default_id:
             status += "; default"
+        if account.get("paused"):
+            status += "; paused"
         print(f'{account["id"]}: {account["name"]} [{status}]')
         print(f"    {home}")
         if home.is_dir():
@@ -552,6 +557,32 @@ def replace_default_with_symlink(path, target):
     os.symlink(str(target), str(path))
 
 
+def set_paused(account_id, paused):
+    with config_lock():
+        cfg = load_config()
+        account = next((a for a in cfg["accounts"] if a["id"] == account_id), None)
+        if account is None:
+            raise RouterError("账号不存在", 2)
+        if paused:
+            account["paused"] = True
+        else:
+            account.pop("paused", None)
+        save_config(cfg)
+    print(f"账号 #{account_id} 已" + ("暂停 Router 路由" if paused else "恢复 Router 路由"))
+    return 0
+
+
+def routing_accounts(cfg):
+    return [a for a in usable_accounts(cfg) if not a.get("paused")]
+
+
+def routing_default(cfg):
+    current = default_account_id(cfg)
+    if any(a["id"] == current and a.get("paused") for a in cfg["accounts"]):
+        return None
+    return current
+
+
 def login_set_default(account_id):
     with config_lock():
         cfg = load_config()
@@ -560,6 +591,8 @@ def login_set_default(account_id):
         )
         if account is None:
             raise RouterError(f"账号不存在: {account_id}", 2)
+        if account.get("paused"):
+            raise RouterError("请先恢复该账号的路由", 2)
         account_home_path = Path(account["home"])
         auth_file = account_home_path / "auth.json"
         if not auth_file.is_file():
@@ -1154,9 +1187,10 @@ def choose(args):
 
     with config_lock():
         cfg = load_config()
-        accounts = usable_accounts(cfg)
+        registered = usable_accounts(cfg)
+        accounts = routing_accounts(cfg)
         if not accounts:
-            raise RouterError("没有目录有效的可用账号")
+            raise RouterError("没有可参与路由的账号，请检查目录或恢复暂停的账号")
         seed_shared_from_accounts(cfg["accounts"])
 
         if args[:1] == ["--account"]:
@@ -1167,14 +1201,19 @@ def choose(args):
                 (item for item in accounts if item["id"] == account_id), None
             )
             if account is None:
-                raise RouterError(f"账号不存在或目录无效: {account_id}", 2)
+                raise RouterError(f"账号不存在、目录无效或已暂停: {account_id}", 2)
             sync_shared_for_account(Path(account["home"]))
             selected(account, "forced")
             return 0
 
         session_id = session_id_from_args(args)
         if session_id:
-            account = account_for_session(cfg, accounts, session_id)
+            remembered = cfg["sessions"].get(session_id)
+            if any(a.get("paused") and a["id"] == remembered for a in cfg["accounts"]):
+                raise RouterError("会话所属账号已暂停，请先恢复该账号", 2)
+            account = account_for_session(cfg, registered, session_id)
+            if account and account.get("paused"):
+                raise RouterError("会话所属账号已暂停，请先恢复该账号", 2)
             if account is not None:
                 save_config(cfg)
                 sync_shared_for_account(Path(account["home"]))
@@ -1221,6 +1260,8 @@ def main(args):
         with config_lock():
             has_accounts = bool(load_config()["accounts"])
         return login_add() if has_accounts else login_first()
+    if len(args) == 3 and args[:2] in (["account", "pause"], ["account", "enable"]):
+        return set_paused(parse_positive_int(args[2], "账号 ID"), args[1] == "pause")
     if args == ["account", "list"]:
         return list_accounts()
     if args == ["status"]:

@@ -360,18 +360,19 @@ def execute(args):
         item = task(file, key)
         require(item["phase"] not in FINAL, "任务已结束")
         require(item["phase"] != "ready", "任务已通过验收")
+        cfg = router.validate_config(ops.read_json(router.CONFIG))
+        available = router.routing_accounts(cfg)
+        require(available, "没有可参与路由的账号")
+        account = item.get("account") or args.account or router.routing_default(cfg)
+        if account is None:
+            account = available[cfg["last_used"] % len(available)]["id"]
+        require(any(a["id"] == account for a in available), "任务账号已暂停或不可用")
         path = create(root, file, key)
         expected = item.get("snapshot")
         if expected:
             require(expected == fingerprint(path), "任务工作区已变化，核对后可用 tasks checkpoint ID 接管")
         else:
             require(not git(path, "status", "--porcelain"), "任务工作区已有未确认修改")
-        account = item.get("account") or args.account
-        if not account:
-            cfg = router.validate_config(ops.read_json(router.CONFIG))
-            available = router.usable_accounts(cfg)
-            require(available, "没有可用账号")
-            account = router.default_account_id(cfg) or available[cfg["last_used"] % len(available)]["id"]
         deadline = time.monotonic() + args.timeout
         usage = {"tokens": 0}
         goal = item["label"] + "\n验收：" + item.get("accept", "满足任务要求并通过项目验证")

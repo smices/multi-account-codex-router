@@ -1,4 +1,8 @@
-"""Read-only checks. Never evaluate a user's hook command."""
+"""Diagnostics and opt-in shared Skills management. Never evaluate a user's hook command."""
+import argparse
+import sys
+import secrets
+import tempfile
 import os
 import shlex
 import shutil
@@ -108,3 +112,154 @@ def context():
     if not docs:
         print("未找到项目级指令")
     return int(bool(over))
+
+
+# Only manage top-level entries in this Router's shared catalog. Never edit a Skill's contents.
+def catalogs():
+    return {"active": router.SHARED_HOME / "skills",
+            "disabled": router.SHARED_HOME / "skills-disabled",
+            "bundled": Path(__file__).resolve().parent / "shared-skills"}
+
+
+def catalog_rows():
+    rows = []
+    paths = catalogs()
+    for kind, folder in paths.items():
+        if not folder.is_dir():
+            continue
+        for p in sorted(folder.iterdir(), key=lambda x: x.name.casefold()):
+            if p.name.startswith(".") or not p.name.isprintable() or not (p.is_dir() or p.is_symlink()):
+                continue
+            if kind == "bundled" and any(os.path.lexists(paths[k] / p.name) for k in ("active", "disabled")):
+                continue
+            status = {"active": "已共享", "disabled": "已停用", "bundled": "可安装"}[kind]
+            if not (p / "SKILL.md").is_file():
+                status = "失效链接" if p.is_symlink() and not p.exists() else "缺少入口"
+            rows.append((p.name, kind, status, p.is_symlink()))
+    return rows
+
+
+def shared_links(repair=False):
+    require(not router.shared_disabled() and "skills" in router.shared_items(), "当前已关闭 Skills 共享")
+    source = catalogs()["active"]
+    require(source.is_dir() and not source.is_symlink(), "共享目录缺失或指向外部")
+    rows = []
+    for a in router.load_config()["accounts"]:
+        home = Path(a["home"])
+        local = home / "skills"
+        if not home.is_dir() or home.is_symlink():
+            status = "账号目录异常"
+        elif local.is_symlink() and local.is_dir() and local.samefile(source):
+            status = "已链接"
+        elif os.path.lexists(local):
+            status = "独立目录或其他链接，保留"
+        elif repair:
+            local.symlink_to(source, target_is_directory=True)
+            status = "已链接"
+        else:
+            status = "缺失"
+        rows.append((a["id"], status))
+    return rows
+
+
+def change_skill(action, name, target=None):
+    require(name and name.isprintable() and not name.startswith(".") and Path(name).name == name,
+            "无效的 Skill 名称")
+    paths = catalogs()
+    for folder in paths.values():
+        require(not folder.is_symlink(), "目录本身为链接，拒绝修改")
+    active = paths["active"] / name
+    disabled = paths["disabled"] / name
+    require(not router.shared_disabled() and "skills" in router.shared_items(), "当前已关闭 Skills 共享")
+    if action == "repair":
+        require(active.is_symlink() and not active.exists(), "只能修复失效的共享链接")
+        new = Path(target).expanduser().resolve()
+        require(new.name == name and (new / "SKILL.md").is_file(), "请指定同名且含 SKILL.md 的目录")
+        backup = router.SHARED_HOME / "skill-link-backups"
+        require(not backup.is_symlink(), "备份目录异常")
+        backup.mkdir(mode=0o700, exist_ok=True)
+        original = os.readlink(active)
+        saved = backup / (name + "." + secrets.token_hex(6))
+        saved.symlink_to(original)
+        require(os.readlink(active) == original and not active.exists(), "链接已发生变化")
+        with tempfile.TemporaryDirectory(dir=active.parent) as tmp:
+            link = Path(tmp) / "link"
+            link.symlink_to(new)
+            os.replace(link, active)
+        return
+    source, dest = (active, disabled) if action == "disable" else (disabled, active)
+    require(not os.path.lexists(dest), "目标已存在，未覆盖")
+    if action == "install":
+        source = paths["bundled"] / name
+        require(not os.path.lexists(disabled) and not source.is_symlink(), "请恢复已停用项目或检查仓库")
+    require((source / "SKILL.md").is_file(), "找不到有效的 Skill 入口")
+    dest.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    if action == "install":
+        dest.symlink_to(source, target_is_directory=True)
+    else:
+        require(action in ("disable", "enable"), "未知操作")
+        source.rename(dest)
+
+
+def repair_plan(directory):
+    root = Path(directory).expanduser().resolve()
+    require(root.is_dir(), "请输入有效目录")
+    return [name for name, kind, status, _ in catalog_rows()
+            if kind == "active" and status == "失效链接"
+            and not (root / name).is_symlink() and (root / name / "SKILL.md").is_file()]
+
+
+def skills_cli(argv):
+    parser = argparse.ArgumentParser(prog="codex.sh skills")
+    commands = parser.add_subparsers(required=True, dest="action")
+    commands.add_parser("list").add_argument("query", nargs="?", default="")
+    bulk = commands.add_parser("repair-all")
+    bulk.add_argument("directory")
+    bulk.add_argument("--apply", action="store_true")
+    bulk.add_argument("--expected", nargs="+")
+    for op in ("check", "link", "disable", "enable", "install", "repair"):
+        cmd = commands.add_parser(op)
+        if op not in ("link", "check"):
+            cmd.add_argument("name")
+        if op == "repair":
+            cmd.add_argument("directory")
+    args = parser.parse_args(argv)
+    if args.action == "list":
+        for name, kind, status, link in catalog_rows():
+            if args.query.casefold() in name.casefold():
+                print(status, name, "链接" if link else "目录")
+        return 0
+    with router.config_lock():
+        if args.action == "repair-all":
+            names = repair_plan(args.directory)
+            if not args.apply:
+                print("预览，可修复", len(names), "项")
+                for name in names:
+                    print(name)
+                return 0
+            require(args.expected is None or args.expected == names, "预览后匹配项已变化，请重新确认")
+            for name in names:
+                change_skill("repair", name, Path(args.directory).expanduser() / name)
+            print("已修复", len(names), "项。原链接已备份")
+            return 0
+        if args.action in ("check", "link"):
+            links = shared_links(args.action == "link")
+            for ident, status in links:
+                print(f"账号 #{ident} · {status}")
+            rows = catalog_rows()
+            broken = sum(status in ("失效链接", "缺少入口") for _, _, status, _ in rows)
+            print("共享", sum(s == "已共享" for _, _, s, _ in rows),
+                  "停用", sum(s == "已停用" for _, _, s, _ in rows), "异常", broken)
+            return int(any(status != "已链接" for _, status in links) or (args.action == "check" and broken))
+        change_skill(args.action, args.name, getattr(args, "directory", None))
+    print("共享目录已更新。请在新会话中检查加载情况。")
+    return 0
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(skills_cli(sys.argv[1:]))
+    except Problem as exc:
+        sys.exit(str(exc))
+    except (router.RouterError, OSError, ValueError, RuntimeError) as exc:
+        sys.exit(f"无法管理共享目录（{type(exc).__name__}）")

@@ -76,12 +76,12 @@ def doctor(args):
     cfg = router.validate_config(read_json(router.CONFIG))
     accounts = cfg["accounts"]
     require(accounts, "未配置账号")
-    default = router.default_account_id(cfg)
+    default = router.routing_default(cfg)
     require(not (args.all and args.account), "--all 与 -a 不能同时使用")
     if not args.all:
         selected = args.account or default
         if selected is None:
-            usable = router.usable_accounts(cfg)
+            usable = router.routing_accounts(cfg)
             require(usable, "无可用账号")
             selected = usable[cfg["last_used"] % len(usable)]["id"]
         accounts = [a for a in accounts if a["id"] == selected]
@@ -99,6 +99,8 @@ def doctor(args):
         validate_hooks(source)
     for account, home in zip(accounts, homes):
         errors = []
+        if account.get("paused"):
+            print(f"账号 #{account['id']} 已暂停路由")
         if not home.is_dir():
             errors.append("目录缺失")
         if not (home / "auth.json").is_file():

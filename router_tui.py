@@ -1,11 +1,13 @@
 """Keyboard-operated frontend. All actions go through the same CLI as shell users."""
 import curses
+from concurrent.futures import ThreadPoolExecutor
 import os
 from pathlib import Path
 import subprocess
 import sys
 import unicodedata
 
+import _codex as router
 from router_ops import Problem, project, state
 
 LAUNCHER = Path(__file__).resolve().with_name("codex.sh")
@@ -71,6 +73,29 @@ PAGES = {
         ("查看批次进度", "cluster history", ""),
         ("导入已审核候选", "@receive", "仅创建本地候选分支"),
     ],
+    "账号": [
+        ("账号列表与管理", "@accounts", "查看默认账号、路由状态和本地授权文件，回车管理"),
+        ("实时可用性与额度", "@live", "主动查询全部账号的主次窗口，不自动切号"),
+        ("本次使用的账号", "@pick", "仅作用于本面板，快捷键 A"),
+        ("恢复自动路由", "@auto", "清除本面板的临时选择"),
+        ("设为默认账号", "@default", "选择账号并确认切换"),
+        ("暂停 / 恢复路由", "@toggle", "不注销账号，不影响已经在运行的会话"),
+        ("添加账号", "@add", "通过 Codex 设备授权登录"),
+        ("重新登录", "@retry", "选择需要重新授权的账号"),
+        ("修改别名", "@rename", "本地登记名称"),
+        ("移除登记", "@remove", "需要二次确认，原账号数据保留"),
+    ],
+    "Skills": [
+        ("共享 Skills 目录", "@catalog", "选择后可停用或恢复，影响所有已链接账号"),
+        ("搜索 Skills", "@search", "按目录名筛选"),
+        ("已停用 · 恢复", "@disabled", "从停用目录恢复"),
+        ("失效链接与缺失入口", "@broken", "指定同名新目录修复失效链接"),
+        ("批量修复失效链接", "@repairall", "选定可信来源，预览同名匹配项后再确认"),
+        ("仓库可安装 Skills", "@bundled", "只链接本仓库自带的 Skill"),
+        ("检查各账号共享情况", "skills check", ""),
+        ("补齐缺失的 Skills 链接", "skills link", "只补缺失链接，保留已有目录和其他链接"),
+        ("同步全部共享配置", "account sync-shared", "范围含规则、插件和配置。独立文件会备份，已有链接可能被替换"),
+    ],
 }
 
 
@@ -105,6 +130,188 @@ def argv(template, account=None, task_id=None, label=None, accept=None):
     use_account = words[0] in ("run", "retry", "review", "status", "resume-task", "@codex") or words == ["doctor"]
     prefix = ["-a", str(account)] if account and use_account else []
     return ["bash", str(LAUNCHER), *prefix, *([] if template == "@codex" else words)]
+
+
+def availability(details, error):
+    """Summarize both quota windows without printing identity or raw server errors."""
+    if error:
+        if "重新登录" in error:
+            return "需重新登录", "认证失效"
+        if "API key" in error:
+            return "API Key", "不提供订阅额度"
+        return "查询失败", "网络或服务异常，未更改路由"
+    limits = (details or {}).get("limits") or {}
+    buckets = limits.get("rateLimitsByLimitId") or {}
+    bucket = buckets.get("codex") or limits.get("rateLimits") or {}
+    summaries = []
+    resets = []
+    exhausted = False
+    for label, field in (("主", "primary"), ("次", "secondary")):
+        win = bucket.get(field) or {}
+        used = win.get("usedPercent")
+        if isinstance(used, (int, float)):
+            remaining = max(0, min(100, 100 - used))
+            summaries.append(f"{label}余{remaining:g}%")
+            exhausted |= remaining == 0
+            duration = win.get("windowDurationMins")
+            unit = {300: "5小时", 10080: "7天"}.get(duration, label + "窗口")
+            resets.append(unit + "重置 " + router.format_reset_time(win.get("resetsAt")))
+    if not summaries:
+        return "额度未知", "服务端未提供通用额度"
+    return ("已耗尽 " if exhausted else "") + " ".join(summaries), " · ".join(resets)
+
+
+def account_options(cfg, selected, live=None):
+    default = router.default_account_id(cfg)
+    rows = []
+    for a in cfg["accounts"]:
+        ident = a["id"]
+        home = Path(a["home"])
+        local = "缺目录" if not home.is_dir() else ("有授权文件" if (home / "auth.json").is_file() else "缺授权文件")
+        status, hint = (live or {}).get(ident, (local, "本地检查，未查询实时额度"))
+        flags = ["暂停" if a.get("paused") else "启用"]
+        if ident == default:
+            flags.append("默认")
+        if ident == selected:
+            flags.append("本次")
+        label = f"#{ident} {'/'.join(flags)}  {status}  {a['name']}"
+        rows.append((label, ident, hint))
+    return rows
+
+
+def admin(panel, action):
+    import router_diagnostics as diag
+    from router_wizard import Cancelled, choose
+
+    def select(title, options):
+        return choose(panel, title, options)
+
+    def confirm(text):
+        if panel.ask("(y/N) " + text) not in ("y", "Y"):
+            raise Cancelled()
+
+    def invoke(title, command, warning):
+        confirm(warning)
+        return panel.launch(title, ["bash", str(LAUNCHER), *command])
+
+    try:
+        if action == "@repairall":
+            root = panel.ask("选择可信的 Skills 父目录，仅匹配同名子目录")
+            if not root:
+                raise Cancelled()
+            names = diag.repair_plan(root)
+            if not names:
+                panel.note = "没有同名且带 SKILL.md 的可修复目录"
+                return
+            options = [(name, False, "仅预览 · 选择最后一行继续") for name in names]
+            options.append((f"继续修复 {len(names)} 项", True, "会影响所有已链接账号"))
+            if not select("修复预览 · ↑ 跳至末行", options):
+                raise Cancelled()
+            return invoke("批量修复", ["skills", "repair-all", root, "--apply", "--expected", *names],
+                          f"确认已审核来源并修复 {len(names)} 项？")
+        if action in ("@catalog", "@search", "@broken", "@disabled", "@bundled"):
+            query = panel.ask("搜索共享 Skill · 输入目录名的一部分，留空列出全部") if action == "@search" else ""
+            if query is None:
+                raise Cancelled()
+            skills = []
+            for name, kind, status, linked in diag.catalog_rows():
+                if query.casefold() not in name.casefold():
+                    continue
+                if action == "@broken" and status not in ("失效链接", "缺少入口"):
+                    continue
+                if action == "@bundled" and kind != "bundled":
+                    continue
+                if action == "@disabled" and kind != "disabled":
+                    continue
+                hint = "符号链接" if linked else "本地目录"
+                skills.append((f"{status}  {name}", (name, kind, status), hint + " · 仅管理当前共享目录"))
+            name, kind, status = select(f"Skills · {len(skills)} 项", skills)
+            if status == "失效链接" and kind == "active":
+                path = panel.ask(f"指定含 SKILL.md 的新目录 · {name}")
+                if not path:
+                    raise Cancelled()
+                return invoke("修复链接", ["skills", "repair", name, path],
+                              f"备份失效链接并替换 · {name}")
+            if status in ("失效链接", "缺少入口"):
+                panel.note = "无法加载此项，请检查源目录。未作修改"
+                return
+            op, title = {"active": ("disable", "停用"), "disabled": ("enable", "恢复"),
+                         "bundled": ("install", "安装仓库内的")}[kind]
+            return invoke(title + " Skill", ["skills", op, name], f"对所有已链接账号{title} {name}？")
+
+        cfg = router.load_config()
+        if action == "@add":
+            return invoke("添加账号", ["account", "add"], "打开设备登录，完成后登记账号")
+        if action == "@auto":
+            panel.account = None
+            panel.note = "本面板已恢复自动路由"
+            return
+        live = {}
+        if action == "@live":
+            confirm("连接账号服务查询全部额度，不更改路由")
+            panel.note = "正在查询实时额度…"
+            panel.draw([("并行查询账号授权与额度", "@wait", "")], 0, "可用性")
+            with ThreadPoolExecutor(max_workers=4) as pool:
+                for ident, details, error in pool.map(router.account_status, cfg["accounts"]):
+                    live[ident] = availability(details, error)
+            panel.note = "主 / 次窗口分别显示剩余额度 · 选中查看重置时间"
+        options = account_options(cfg, panel.account, live)
+        if action == "@pick":
+            options = [("自动路由", None, "仅清除本面板的临时选择")] + [
+                row for row, a in zip(options, cfg["accounts"]) if not a.get("paused")]
+        ident = select("账号 · 选择一项" if not live else "账号 · 实时可用性", options)
+        if ident is None:
+            panel.account = None
+            panel.note = "本面板已恢复自动路由"
+            return
+        a = next(account for account in cfg["accounts"] if account["id"] == ident)
+        if action in ("@accounts", "@live"):
+            choices = [
+                ("查询此账号额度", "@quota", "联网查询，仅显示额度和重置时间"),
+                ("恢复路由" if a.get("paused") else "暂停路由", "@toggle", "只影响新 Router 选择，不注销账号"),
+                ("重命名", "@rename", "修改本机别名"),
+                ("重新登录", "@retry", "需要完成设备授权"),
+                ("移除登记", "@remove", "保留原账号的认证文件和聊天记录"),
+            ]
+            if not a.get("paused"):
+                choices[:0] = [("本次使用", "@pick", "只作用于本面板"),
+                               ("设为默认账号", "@default", "同步切换本机默认认证与会话链接")]
+            action = select(f"账号 #{ident} · {a['name']}", choices)
+        if action == "@pick":
+            panel.account = ident
+            panel.note = f"本面板使用账号 #{ident}"
+            return
+        if action == "@quota":
+            confirm(f"查询账号 #{ident} 的在线额度")
+            _, details, error = router.account_status(a)
+            summary, hint = availability(details, error)
+            select(f"账号 #{ident}", [(summary, None, hint)])
+            return
+        if action == "@toggle":
+            action = "@enable" if a.get("paused") else "@pause"
+        title, warning = {
+            "@default": ("切换默认", "修改本机默认认证和会话链接"),
+            "@enable": ("恢复路由", "重新参与 Router 路由"),
+            "@pause": ("暂停路由", "停止参与 Router 路由，不注销或中断会话"),
+            "@retry": ("重新登录", "重新授权并更新登录凭据"),
+            "@rename": ("重命名", "修改本地别名"),
+            "@remove": ("移除登记", "移除登记与对应默认链接，保留原账号目录"),
+        }[action]
+        command = ["account", action[1:], str(ident)]
+        if action == "@rename":
+            name = panel.ask("新的账号别名")
+            if not name:
+                raise Cancelled()
+            command.append(name)
+        if action == "@remove" and panel.ask(f"输入编号 {ident} 确认移除该账号的登记") != str(ident):
+            raise Cancelled()
+        code = invoke(title, command, f"#{ident} {warning}")
+        if code == 0 and action in ("@pause", "@remove") and panel.account == ident:
+            panel.account = None
+    except Cancelled:
+        panel.note = "已返回，未修改"
+    except router.RouterError:
+        panel.note = "无法读取路由配置，请先运行诊断"
 
 
 class Panel:
@@ -156,7 +363,9 @@ class Panel:
         else:
             x = 2
             for i, page in enumerate(PAGES):
-                label = f" {i+1} {page} " if w >= 56 else f"{i+1}{page}"
+                if w < 62 and abs(i - self.page) > 1:
+                    continue
+                label = f" {i+1} {page} " if w >= 78 else f"{i+1}{page}"
                 self.put(3, x, label, 2 if i == self.page else 0)
                 x += sum(map(width, label)) + 1
         height = h - 10
@@ -224,6 +433,8 @@ class Panel:
         if template in ("@enroll", "@sync", "@dispatch", "@receive", "@rehearse"):
             from router_wizard import invoke
             return invoke(self, template[1:])
+        if template.startswith("@") and template not in ("@select", "@codex"):
+            return admin(self, template)
         if template == "@select":
             self.select()
             return
@@ -258,6 +469,7 @@ class Panel:
             if not code and template == "tasks add":
                 self.selected = next(reversed(state(project()[1])["tasks"]))
             input("\n" + self.note + "  ·  按回车返回面板 ")
+            return code
         finally:
             curses.reset_prog_mode()
             self.w.clear()
@@ -272,7 +484,7 @@ class Panel:
             if not visible:
                 continue
             try:
-                if k in ("1", "2", "3", "4", "5"):
+                if k in ("1", "2", "3", "4", "5", "6", "7"):
                     self.page, self.row = int(k) - 1, 0
                 elif k in (curses.KEY_LEFT, "h", curses.KEY_RIGHT, "l", "\t"):
                     self.page = (self.page + (-1 if k in (curses.KEY_LEFT, "h") else 1)) % len(PAGES)
@@ -285,16 +497,11 @@ class Panel:
                         os.chdir(Path(path).expanduser())
                         self.note, self.selected = "已切换目录", None
                 elif k in ("a", "A"):
-                    value = self.ask("仅本面板选择账号编号，留空恢复自动路由")
-                    if value is not None:
-                        if value and not (value.isascii() and value.isdecimal() and int(value) > 0):
-                            self.note = "账号编号无效"
-                        else:
-                            self.account = int(value) if value else None
+                    admin(self, "@pick")
                 elif k in ("t", "T"):
                     self.select()
                 elif k == "?":
-                    self.note = "1–5 分组 · P 切换项目 · A 临时账号 · T 任务 · J/K 上下移动"
+                    self.note = "1–7 分组 · P 切换项目 · A 临时账号 · T 任务 · J/K 上下移动"
                 else:
                     self.row = navigate(k, self.row, len(items))
             except Problem as exc:
