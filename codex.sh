@@ -56,6 +56,9 @@ Account management
   -a 仅适用于 Codex 启动和 status；其他管理命令不接受 -a。
 
 Configuration
+  deck doctor|list|attach ID   本机持久会话管理（Agent Deck）
+  deck new [--account ID] [--worktree NAME] [--attach] -- 标题
+  deck install|upgrade --apply 安装或更新本机会话工具
   dashboard                    本地健康摘要（Go）
   project [--apply 校验码]     预览项目验证脚本，确认后仅新建
   config apply                 补齐缺失的预设文件
@@ -277,7 +280,7 @@ fi
 
 if (( NATIVE_ARGS == 0 )); then
   case "${CODEX_ARGS[0]:-}" in
-    dashboard|project)
+    dashboard|project|deck)
       [[ -z "$ACCOUNT_ID" ]] || die 2 "面向所有账号的命令"
       [[ -x "$SCRIPT_DIR/.router-core" ]] || die 1 "需要安装 Go 后运行 ./install.sh --program-only"
       exec "$SCRIPT_DIR/.router-core" "${CODEX_ARGS[@]}"

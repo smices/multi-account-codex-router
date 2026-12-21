@@ -1,5 +1,6 @@
 """Interactive planning, never dispatch while a user is still editing the plan."""
 import curses
+import json
 import subprocess
 import _codex as router
 import sys
@@ -209,3 +210,50 @@ def local_wizard(panel, kind):
         panel.note = "已取消，未写入"
     except router.RouterError:
         panel.note = "配置不可用，请先检查差异"
+
+
+def deck_wizard(panel, create):
+    from router_tui import account_options
+    cli = ["bash", str(fleet.SOURCE / "codex.sh"), "deck"]
+    try:
+        if not create:
+            result = subprocess.run([*cli, "list", "--json"], capture_output=True, text=True)
+            ops.require(result.returncode == 0, "无法读取会话，请到「环境」检查会话工具")
+            rows = json.loads(result.stdout)
+            options = []
+            for row in rows:
+                account = "#" + row["account"] if row["account"] else "自动路由"
+                options.append((row["status"] + " · " + row["title"], row["id"],
+                                account + " · " + row["id"] + " · Ctrl+Q 脱离并保留会话"))
+            ops.require(options, "尚无持久会话，请先新建")
+            ident = choose(panel, "接回本机会话", options)
+            return panel.launch("接回持久会话", [*cli, "attach", ident])
+
+        cfg = router.load_config()
+        accounts = [("自动路由", None, "启动时按默认账号和轮换规则选择")]
+        accounts.extend(row for row, account in zip(account_options(cfg, panel.account), cfg["accounts"])
+                        if not account.get("paused") and (Path(account["home"]) / "auth.json").is_file())
+        if panel.account is not None:
+            accounts.sort(key=lambda x: x[1] != panel.account)
+        ident = choose(panel, "1/3 · 本次使用的账号", accounts)
+        tree = choose(panel, "2/3 · 选择工作目录", [
+            ("当前目录 · " + Path.cwd().name, False, "共享当前文件，请避免多会话同时修改"),
+            ("独立 Git 工作区", True, "从提交新建分支，可能执行仓库定义的初始化脚本")])
+        args = [*cli, "new", "--attach"]
+        if ident is not None:
+            args.extend(["--account", str(ident)])
+        lines = [Path.cwd().name, "账号 #" + str(ident) if ident else "自动路由"]
+        if tree:
+            name = ask(panel, "工作区短名 · 英文、数字、短横线或下划线")
+            ops.require(name, "需要工作区名称")
+            lines.extend(["新建分支和工作区 · " + name, "不含未提交内容，可能执行仓库初始化脚本"])
+            args.extend(["--worktree", name])
+        title = ask(panel, "会话名 · 1 到 80 字，保存在本机，请勿填写凭据")
+        ops.require(title, "需要会话名")
+        confirm(panel, "3/3 · 新建持久会话", [*lines, title, "Ctrl+Q 脱离，稍后可从工作台接回"],
+                "启动 Codex，模型请求可发送上下文；本机保留终端会话")
+        panel.launch("持久会话", [*args, "--", title])
+    except Cancelled:
+        panel.note = "已取消，未启动"
+    except router.RouterError:
+        panel.note = "无法读取本地账号配置"

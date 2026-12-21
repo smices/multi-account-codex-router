@@ -118,6 +118,24 @@ Codex 原生的 `-a` 表示审批策略。交互启动时可用 `codex.sh -- -a 
 
 推荐先选择「新建任务」，填写描述和验收条件，再选「预览执行计划」。确认使用当前模型和可信项目后，选择「开始隔离执行」。输入 y 并回车才确认操作。面板启动不会自动连接模型、运行 Hooks 或修改账号设置。面板通过参数列表调用同一套 CLI，任务描述不会作为 Shell 代码执行。
 
+### 本机持久会话
+
+在工作台选「新建持久会话」，选择自动路由或可用账号、工作目录，填写一个简短标题。标题保存在本机，避免填写凭据。用 Ctrl+Q 脱离会话，从「查看 / 接回持久会话」回到原终端。关闭终端窗口后 tmux 可以继续运行。电脑休眠时执行会暂停，重启后不保证进程还在。结束工作时在 Codex 内退出。
+
+- 「当前目录」共享已有文件。并行修改不同功能建议选择「独立 Git 工作区」，由 [Agent Deck 工作区功能](https://github.com/asheshgoplani/agent-deck/blob/main/docs/guide/worktrees.md) 创建分支和目录。未提交内容不会随 Git 提交检出。请仅在可信仓库使用，初始化脚本、文件复制规则和 Git 钩子可能执行。创建后会校验仓库和基准，失败时保留现场。
+- 从「环境」检查、安装或升级 [Agent Deck](https://github.com/asheshgoplani/agent-deck)。依赖本机构建的 Go 模块、tmux 和 Router 启动链接。安装和升级使用 [Homebrew](https://formulae.brew.sh/formula/agent-deck)，完成后检查版本、参数和启动链接。无需在执行节点安装额外会话工具。
+- Router 通过上游 CLI 的独立配置档调用本机启动脚本，保留账号选择与暂停规则。列表只返回匹配该启动命令的会话摘要。此入口禁用 Agent Deck 使用遥测，不开启 Web 服务，也不接管 HAPI 会话。Codex 的模型请求仍受所选账号和供应商的数据处理方式约束。
+
+```bash
+codex.sh deck doctor
+codex.sh deck install --apply
+codex.sh deck new --attach -- "处理回归测试"
+codex.sh deck new --worktree tests --attach -- "独立开发"
+codex.sh deck list
+codex.sh deck attach ID
+codex.sh deck upgrade --apply
+```
+
 ### 账号与可用性（6）
 
 在「账号列表与管理」中选择账号，可临时使用、切换默认、修改别名、重新登录或移除登记。按 A 可直接从列表选择临时账号，不会修改默认链接。移除登记前需要输入账号编号并再次确认。

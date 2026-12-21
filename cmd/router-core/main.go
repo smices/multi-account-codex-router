@@ -253,6 +253,9 @@ func run(args []string) error {
 	if len(args) == 0 {
 		return errors.New("需要指定操作")
 	}
+	if args[0] == "deck" {
+		return deck(args[1:])
+	}
 	if args[0] == "project" {
 		return project(args[1:])
 	}

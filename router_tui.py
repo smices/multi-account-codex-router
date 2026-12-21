@@ -18,6 +18,8 @@ SCRIPT = "会以本机用户权限执行仓库脚本"
 PAGES = {
     "工作台": [
         ("打开 Codex", "@codex", MODEL),
+        ("新建持久会话", "@deck-new", "Agent Deck · 选择账号和目录，可新建独立 Git 工作区"),
+        ("查看 / 接回持久会话", "@deck-attach", "仅显示本机 Router 创建的会话，Ctrl+Q 脱离"),
         ("新建任务", "tasks add", WRITE),
         ("选择任务", "@select", ""),
         ("查看任务进度", "tasks show ID", ""),
@@ -53,6 +55,9 @@ PAGES = {
         ("工程统计", "metrics", ""),
     ],
     "环境": [
+        ("会话工具检查", "deck doctor", ""),
+        ("安装会话工具", "deck install --apply", "通过 Homebrew 安装 Agent Deck 和缺少的 tmux"),
+        ("更新 Agent Deck", "deck upgrade --apply", "从 Homebrew 更新本机版本，建议先结束活跃会话"),
         ("当前账号诊断", "doctor", ""),
         ("全部账号诊断", "doctor --all", ""),
         ("检查 Runner 和目录", "runners", "连接已配置的 HAPI Hub"),
@@ -441,6 +446,9 @@ class Panel:
 
     def invoke(self, entry):
         title, template, risk = entry
+        if template in ("@deck-new", "@deck-attach"):
+            from router_wizard import deck_wizard
+            return deck_wizard(self, template == "@deck-new")
         if template in ("@project", "@adopt", "@restore"):
             from router_wizard import local_wizard
             return local_wizard(self, template[1:])
