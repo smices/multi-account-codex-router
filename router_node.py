@@ -21,8 +21,9 @@ BINS = BASE / "bin"
 CURRENT = BASE / "current"
 TOOLS = ("git", "python3", "node", "npm", "uv", "rtk", "codex", "opencode", "hapi")
 LIMIT = 512 * 1024 * 1024
-FILES = ("_codex.py", "codex.sh", "router_ops.py", "router_flow.py", "router_tui.py",
+LEGACY_FILES = ("_codex.py", "codex.sh", "router_ops.py", "router_flow.py", "router_tui.py",
          "router_diagnostics.py", "router_cluster.py", "router_node.py", "router_wizard.py")
+FILES = (*LEGACY_FILES, "router_fleet.py")
 
 
 class Failure(Exception):
@@ -90,9 +91,9 @@ def doctor(live=False):
     revision = CURRENT.resolve().name if CURRENT.is_dir() else ""
     if re.fullmatch("[0-9a-f]{64}", revision):
         from router_cluster import checksum, release
-        if checksum(release()) != revision:
+        if not (CURRENT / "router_fleet.py").is_file() or checksum(release()) != revision:
             revision = "modified"
-    return {"versions": versions(), "arch": platform.machine(), "os": platform.system(),
+    return {"fleet_protocol": 1, "versions": versions(), "arch": platform.machine(), "os": platform.system(),
             "release": revision, "account": account_health(live),
             "codex_auth": logged, "deepseek_auth": ds, "default": (HOME / ".codex/auth.json").is_symlink(),
             "workspace": workspace().is_dir()}
@@ -340,6 +341,11 @@ def git_bundle(repo):
 
 def handle(req, blob):
     op = req["op"]
+    if "--peer" in sys.argv[1:]:
+        ensure(op in ("fleet-probe", "develop", "review"), "连接仅限任务执行")
+    if op.startswith("fleet-"):
+        import router_fleet as fleet
+        return fleet.control(req, blob)
     if op == "doctor":
         return doctor(req.get("live", False)), b""
     if op == "install":
@@ -349,7 +355,11 @@ def handle(req, blob):
     ensure(CURRENT.resolve().name == req["release"] == checksum(release()), "节点版本已变化")
     if not req["offline"]:
         ensure(account_health() not in ("paused", "invalid", "unknown"), "默认账号不可用")
-    return job(req, blob)
+    import router_fleet as fleet
+    with fleet.awake():
+        if req.get("receipt"):
+            return fleet.recorded(req, blob)
+        return job(req, blob)
 
 
 def main():
@@ -365,7 +375,7 @@ def main():
         body = sys.stdin.buffer.read(size)
         ensure(len(body) == size and hashlib.sha256(body).hexdigest() == req["sum"], "传输校验失败")
         with (BASE / "node.lock").open("a") as lock, contextlib.redirect_stdout(sys.stderr):
-            if req["op"] != "doctor":
+            if req["op"] not in ("doctor","fleet-probe","fleet-status","fleet-result","fleet-enqueue"):
                 fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
             result, blob = handle(req, body)
     except BlockingIOError:
@@ -380,4 +390,5 @@ def main():
 
 
 if __name__ == "__main__":
+    sys.modules["router_node"] = sys.modules[__name__]
     main()

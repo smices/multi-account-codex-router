@@ -52,11 +52,15 @@ def rpc(name, op, blob=b"", **fields):
                "-oStrictHostKeyChecking=yes", "-oConnectTimeout=8", "-oServerAliveInterval=20",
                "-oServerAliveCountMax=3", "-oUserKnownHostsFile=" + str(ROOT / "hosts"),
                "-i", str(KEY), nodes[name], "router"]
+    return transport(command, name, op, blob, **fields)
+
+
+def transport(command, name, op, blob=b"", **fields):
     header = json.dumps(dict(op=op, size=len(blob), sum=checksum(blob), **fields),
                         ensure_ascii=False).encode()
     require(len(header) < 32000, "请求过长")
     p = subprocess.run(command, input=header + b"\n" + blob, capture_output=True,
-                       timeout=4800 if op in ("review", "develop") else 300)
+                       timeout=4800 if op in ("review", "develop") else 30 if op == "fleet-probe" else 300)
     require(p.returncode == 0, f"{name} SSH 未连接或节点入口异常")
     line, _, body = p.stdout.partition(b"\n")
     info = json.loads(line)
@@ -103,6 +107,9 @@ def preflight(names, sync=False, real=False, reviewer="codex", reviewers=None):
                 path = Path(shutil.which(tool)).resolve()
                 rpc(name, "install", package({tool: path}), tools={tool: version})
         if sync and info["release"] != revision:
+            if not info.get("fleet_protocol"):
+                # Older workers only unpack their original file list. Upgrade the loader first.
+                rpc(name, "install", package({f: SOURCE / f for f in node.LEGACY_FILES}))
             rpc(name, "install", packet)
         if sync:
             info = rpc(name, "doctor")[0]

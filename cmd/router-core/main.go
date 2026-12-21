@@ -253,6 +253,12 @@ func run(args []string) error {
 	if len(args) == 0 {
 		return errors.New("需要指定操作")
 	}
+	if args[0] == "acceptance" {
+		return acceptance(args[1:])
+	}
+	if args[0] == "console" {
+		return console(args[1:])
+	}
 	if args[0] == "deck" {
 		return deck(args[1:])
 	}

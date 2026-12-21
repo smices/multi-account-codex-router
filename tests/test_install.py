@@ -22,7 +22,7 @@ class InstallerTests(unittest.TestCase):
         self.bin.mkdir()
         shutil.copy(PROJECT / "install.sh", self.project / "install.sh")
         for name in ("pyproject.toml", "uv.lock", "router_ops.py", "router_diagnostics.py", "router_flow.py", "router_tui.py",
-                     "router_cluster.py", "router_node.py", "router_wizard.py"):
+                     "router_cluster.py", "router_fleet.py", "router_node.py", "router_wizard.py"):
             shutil.copy(PROJECT / name, self.project / name)
         (self.project / "codex.sh").write_text("#!/bin/sh\n")
         (self.project / "_codex.py").write_text("pass\n")

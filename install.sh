@@ -101,6 +101,7 @@ for required in \
   "$PROJECT_LAUNCHER" \
   "$PROJECT_DIR/router_diagnostics.py" \
   "$PROJECT_DIR/router_flow.py" \
+  "$PROJECT_DIR/router_fleet.py" \
   "$PROJECT_DIR/router_cluster.py" \
   "$PROJECT_DIR/router_node.py" \
   "$PROJECT_DIR/router_wizard.py" \

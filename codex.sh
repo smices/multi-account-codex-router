@@ -69,9 +69,14 @@ Configuration
   update                       仅更新程序，保留本地配置
 
 Engineering
+  fleet wizard|status|rehearse 常驻队列、看板和离线演练
+  fleet receive ID             取回已审核的候选分支
+  acceptance quick|full|status 隔离验收和当前版本证据
+  console [--once]             Go 调度看板
   cluster wizard               多机向导（面板按 5）
   cluster status|sync|rehearse|dispatch|history|receive
-  tui                          中文交互面板，方向键选择，回车打开
+  tui                          Go 调度看板，1–7 打开原面板分组
+  tui --classic                直接进入原有工作台
   -- COMMAND                   原样转发同名原生命令，例如 -- doctor
   hooks list|doctor|test|sync  静态检查与显式同步
   security doctor              检查权限和凭据文件模式
@@ -279,8 +284,19 @@ if (( ${#CODEX_ARGS[@]} > 0 )) && [[ "${CODEX_ARGS[0]}" == "config" ]]; then
 fi
 
 if (( NATIVE_ARGS == 0 )); then
+  if [[ -x /usr/bin/caffeinate ]]; then
+    case "${CODEX_ARGS[0]:-}" in
+      run|retry|gate|verify|acceptance|review|exec)
+        /usr/bin/caffeinate -is -w "$$" </dev/null >/dev/null 2>&1 &
+        ;;
+    esac
+  fi
   case "${CODEX_ARGS[0]:-}" in
-    dashboard|project|deck)
+    fleet)
+      [[ -z "$ACCOUNT_ID" ]] || die 2 "调度使用执行节点本机账号"
+      exec "$ROUTER_PYTHON" "$SCRIPT_DIR/router_fleet.py" "${CODEX_ARGS[@]:1}"
+      ;;
+    console|acceptance|dashboard|project|deck)
       [[ -z "$ACCOUNT_ID" ]] || die 2 "面向所有账号的命令"
       [[ -x "$SCRIPT_DIR/.router-core" ]] || die 1 "需要安装 Go 后运行 ./install.sh --program-only"
       exec "$SCRIPT_DIR/.router-core" "${CODEX_ARGS[@]}"
@@ -297,6 +313,11 @@ if (( NATIVE_ARGS == 0 )); then
       exec "$ROUTER_PYTHON" "$SCRIPT_DIR/router_cluster.py" "${CODEX_ARGS[@]:1}"
       ;;
     tui|hooks|security|context|tasks|worktree|run|retry|gate|review)
+      if [[ "${CODEX_ARGS[0]}" == tui && "${CODEX_ARGS[1]:-}" == --classic ]]; then
+        CODEX_ARGS=(tui "${CODEX_ARGS[@]:2}")
+      elif [[ "${CODEX_ARGS[0]}" == tui && -z "$ACCOUNT_ID" && -x "$SCRIPT_DIR/.router-core" && ${#CODEX_ARGS[@]} == 1 ]]; then
+        exec "$SCRIPT_DIR/.router-core" console
+      fi
       if [[ "${CODEX_ARGS[0]}" != review || "${CODEX_ARGS[1]:-}" == --structured ]]; then
         [[ -x "$ROUTER_PYTHON" ]] || die 1 "请先安装 Router 虚拟环境"
         if [[ -n "$ACCOUNT_ID" ]]; then

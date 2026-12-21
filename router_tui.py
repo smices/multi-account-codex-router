@@ -45,6 +45,8 @@ PAGES = {
     ],
     "质量": [
         ("项目接入向导", "@project", "识别工程并预览验证脚本，不覆盖已有文件"),
+        ("隔离工程验收", "acceptance full", "临时检出并执行项目脚本"),
+        ("当前提交验收记录", "acceptance status", ""),
         ("快速验证", "verify quick", SCRIPT),
         ("完整验证", "verify full", SCRIPT),
         ("只读审查", "review", MODEL),
@@ -76,6 +78,9 @@ PAGES = {
         ("配置状态", "config status", ""),
     ],
     "集群": [
+        ("常驻队列 · 新建任务", "fleet wizard", "提交后由调度 mini 接管"),
+        ("常驻队列 · 双机演练", "fleet rehearse", "仅发送合成项目，不调用模型"),
+        ("Go 调度看板", "console", ""),
         ("多机健康检查", "cluster status", "连接已登记的 SSH 节点"),
         ("新增执行节点", "@enroll", "安装 SSH 受限入口并同步工具"),
         ("同步依赖向导", "@sync", "检查版本与目标，确认后才更新"),
@@ -546,6 +551,9 @@ def main(account=None, cluster=False):
     try:
         def start(screen):
             panel = Panel(screen, account)
+            initial = os.getenv("CODEX_ROUTER_PAGE","")
+            if initial in ("1","2","3","4","5","6","7"):
+                panel.page = int(initial)-1
             if cluster:
                 panel.page = 4
             return panel.run()
