@@ -56,9 +56,14 @@ Account management
   -a 仅适用于 Codex 启动和 status；其他管理命令不接受 -a。
 
 Configuration
-  config apply                 应用可移植 Astra/Sol/Luna preset 并同步共享配置
+  dashboard                    本地健康摘要（Go）
+  project [--apply 校验码]     预览项目验证脚本，确认后仅新建
+  config apply                 补齐缺失的预设文件
+  config preview               比较本机与仓库预设
+  config adopt 文件 校验码     备份并采用选定的仓库预设
+  config restore 文件 [校验码] 预览或恢复上一个版本
   config status                只读检查 Astra/Sol/Luna preset 与共享链接
-  update                       快进更新仓库，安装并验证共享配置
+  update                       仅更新程序，保留本地配置
 
 Engineering
   cluster wizard               多机向导（面板按 5）
@@ -68,6 +73,10 @@ Engineering
   hooks list|doctor|test|sync  静态检查与显式同步
   security doctor              检查权限和凭据文件模式
   context doctor               检查项目指令大小
+  context inventory            查看 MCP 和供应商登记
+  skills sources               查看共享来源和 Git 版本
+  cluster resume 批次 --execute 恢复中断批次
+  cluster integrate 批次 --execute  临时合并并完整验证
   worktree list|create|inspect|cleanup
   run ID [--execute]           在独立工作区执行，默认只预览
   retry ID [--execute]         从任务工作区继续
@@ -107,11 +116,11 @@ Examples
   codex.sh account rename 2 alias      修改账号 2 的名称
   codex.sh account sync-shared         同步共享配置
   codex.sh account default 3           将账号 3 设为默认
-  codex.sh config apply                应用 Astra/Sol/Luna preset
+  codex.sh config apply                只补齐缺失的预设
   codex.sh config status               检查 Astra/Sol/Luna preset
   codex.sh -p efficient                使用高效模式启动 Codex
   codex.sh -p quality                  使用高质量模式启动 Codex
-  codex.sh update                      更新本机路由器和共享配置
+  codex.sh update                      更新本机路由器，保留共享配置
   codex.sh -a 2 -p quality             指定账号并使用高质量模式
   codex.sh status                      查看账号状态
   codex.sh resume <SESSION_ID>         按会话恢复
@@ -252,9 +261,11 @@ elif (( ${#CODEX_ARGS[@]} > 0 )) && [[ "${CODEX_ARGS[0]}" == "login" ]]; then
 fi
 
 if (( ${#CODEX_ARGS[@]} > 0 )) && [[ "${CODEX_ARGS[0]}" == "config" ]]; then
-  if (( ${#CODEX_ARGS[@]} != 2 )) || [[ "${CODEX_ARGS[1]}" != "apply" && "${CODEX_ARGS[1]}" != "status" ]]; then
-    die 2 "config 仅支持 apply 或 status"
-  fi
+  case "${CODEX_ARGS[1]:-}" in
+    apply|status|preview) (( ${#CODEX_ARGS[@]} == 2 )) || die 2 "config 参数错误" ;;
+    adopt|restore) (( ${#CODEX_ARGS[@]} == 3 || ${#CODEX_ARGS[@]} == 4 )) || die 2 "请指定文件和确认码" ;;
+    *) die 2 "config 支持 apply/status/preview/adopt/restore" ;;
+  esac
   if [[ -n "$ACCOUNT_ID" ]]; then
     die 2 "-a 不能与管理命令一起使用"
   fi
@@ -266,8 +277,16 @@ fi
 
 if (( NATIVE_ARGS == 0 )); then
   case "${CODEX_ARGS[0]:-}" in
+    dashboard|project)
+      [[ -z "$ACCOUNT_ID" ]] || die 2 "面向所有账号的命令"
+      [[ -x "$SCRIPT_DIR/.router-core" ]] || die 1 "需要安装 Go 后运行 ./install.sh --program-only"
+      exec "$SCRIPT_DIR/.router-core" "${CODEX_ARGS[@]}"
+      ;;
     skills)
       [[ -z "$ACCOUNT_ID" ]] || die 2 "共享 Skills 对所有已链接账号生效"
+      if [[ -x "$SCRIPT_DIR/.router-core" && "${CODEX_ARGS[1]:-}" == list && "${CODEX_ARGS[2]:-}" != -* ]]; then
+        exec "$SCRIPT_DIR/.router-core" "${CODEX_ARGS[@]}"
+      fi
       exec "$ROUTER_PYTHON" "$SCRIPT_DIR/router_diagnostics.py" "${CODEX_ARGS[@]:1}"
       ;;
     cluster)

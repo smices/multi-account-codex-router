@@ -57,6 +57,18 @@ class InstallerTests(unittest.TestCase):
     def run_install(self, *args, **env):
         return subprocess.run([str(self.project / "install.sh"), *args], env={**self.env, **env}, capture_output=True, text=True)
 
+    def test_force_and_program_update_preserve_customization(self):
+        shared = self.home / ".codex-router/shared"
+        shared.mkdir(parents=True)
+        (shared / "AGENTS.md").write_text("personal")
+        (self.project / "_codex.py").write_text("raise SystemExit(42)")
+        for option in ("--program-only", "--force"):
+            result = self.run_install(option)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual((shared / "AGENTS.md").read_text(), "personal")
+            if option == "--program-only":
+                self.assertFalse((self.home / "codex.sh").is_symlink())
+
     def test_sync_is_pinned_and_home_launcher_created(self):
         override = self.root / "external-venv"
         result = self.run_install("--force", UV_PROJECT_ENVIRONMENT=str(override))

@@ -14,6 +14,6 @@ git -C "$PROJECT_DIR" rev-parse --is-inside-work-tree >/dev/null 2>&1 || die "Ru
 git -C "$PROJECT_DIR" rev-parse --abbrev-ref --symbolic-full-name '@{upstream}' >/dev/null 2>&1 || die "Current branch has no upstream configured."
 
 git -C "$PROJECT_DIR" pull --ff-only || die "Update failed; no merge or reset was performed."
-bash "$PROJECT_DIR/install.sh" --force || die "Updated installer failed."
-bash "$PROJECT_DIR/codex.sh" config status || die "Updated config status check failed."
+bash "$PROJECT_DIR/install.sh" --program-only || die "Updated installer failed."
+bash "$PROJECT_DIR/codex.sh" config preview || die "Updated config preview failed."
 printf 'Updated to %s.\n' "$(git -C "$PROJECT_DIR" rev-parse --short HEAD)"

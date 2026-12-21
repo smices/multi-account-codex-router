@@ -86,12 +86,12 @@ class ClusterTests(unittest.TestCase):
     def test_project_bootstrap_and_no_offline_install(self):
         (self.root / "uv.lock").touch()
         (self.root / "package-lock.json").touch()
-        with patch.object(node, "command", return_value=b"") as cmd:
+        with patch.object(node, "project_command", return_value=b"") as cmd, patch.object(node, "git", return_value=b""):
             self.assertEqual(node.prepare(self.root, True), "fixture")
             cmd.assert_not_called()
             self.assertEqual(node.prepare(self.root, False), "uv+npm")
-            self.assertEqual(cmd.call_args_list[0].args[0], ["uv", "sync", "--locked"])
-            self.assertIn("--ignore-scripts", cmd.call_args_list[1].args[0])
+            self.assertEqual(cmd.call_args_list[0].args[1], ["uv", "sync", "--locked"])
+            self.assertIn("--ignore-scripts", cmd.call_args_list[1].args[1])
 
     def test_receive_valid_candidate_no_checkout(self):
         sha, bundle = fleet.fixture()

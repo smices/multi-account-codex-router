@@ -54,7 +54,7 @@ class UpdateTests(unittest.TestCase):
             text=True,
         )
 
-    def test_fast_forward_updates_then_runs_install_and_config_status(self):
+    def test_fast_forward_updates_then_updates_program_only_and_previews(self):
         clone = self.root / "clone"
         self.git("clone", "--branch", "main", str(self.remote), str(clone), cwd=self.root)
         self.git("config", "user.email", "test@example.invalid", cwd=clone)
@@ -75,7 +75,7 @@ class UpdateTests(unittest.TestCase):
         self.assertIn(f"Updated to {expected}.", result.stdout)
         self.assertEqual(
             (self.root / "trace").read_text().splitlines(),
-            ["install-v2:--force", "codex:config status"],
+            ["install-v2:--program-only", "codex:config preview"],
         )
 
     def test_dirty_tree_aborts_without_changing_work_or_running_scripts(self):

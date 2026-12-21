@@ -24,6 +24,7 @@ PAGES = {
         ("预览执行计划", "run ID", ""),
         ("开始隔离执行", "run ID --execute", MODEL + "，" + SCRIPT),
         ("继续上次任务", "retry ID --execute", MODEL + "，" + SCRIPT),
+        ("本地运行概览", "dashboard", ""),
         ("工程统计", "metrics", ""),
     ],
     "任务": [
@@ -41,6 +42,7 @@ PAGES = {
         ("清理工作区", "worktree cleanup ID --confirm", "仅删除已结束任务的干净工作区"),
     ],
     "质量": [
+        ("项目接入向导", "@project", "识别工程并预览验证脚本，不覆盖已有文件"),
         ("快速验证", "verify quick", SCRIPT),
         ("完整验证", "verify full", SCRIPT),
         ("只读审查", "review", MODEL),
@@ -55,6 +57,7 @@ PAGES = {
         ("全部账号诊断", "doctor --all", ""),
         ("检查 Runner 和目录", "runners", "连接已配置的 HAPI Hub"),
         ("保存 Runner 基线", "runners --save-baseline", "确认全部预期设备已上线，保存本机摘要"),
+        ("MCP 与模型供应商清单", "context inventory", ""),
         ("权限诊断", "security doctor", ""),
         ("项目指令预算", "context doctor", ""),
         ("Hooks 列表", "hooks list", ""),
@@ -62,6 +65,9 @@ PAGES = {
         ("Hooks 诊断", "hooks doctor", ""),
         ("补齐 Hooks", "hooks sync", "请先审核共享脚本。将为缺少配置的账号建立链接"),
         ("账号与用量", "status", "查询账号和在线额度，输出可能含个人信息"),
+        ("本机与仓库配置差异", "config preview", ""),
+        ("选择采用的仓库预设", "@adopt", "仅应用所选文件，原文件备份"),
+        ("恢复上一个本机版本", "@restore", "核验备份和当前内容后恢复"),
         ("配置状态", "config status", ""),
     ],
     "集群": [
@@ -71,6 +77,9 @@ PAGES = {
         ("双机离线演练", "@rehearse", "使用临时仓库，不调用模型"),
         ("新建多机任务", "@dispatch", "选择模式、执行节点和验收任务"),
         ("查看批次进度", "cluster history", ""),
+        ("批次联合验证", "@integrate", "临时合并所有通过的候选并执行完整测试"),
+        ("恢复中断批次", "@resume", "跳过已通过项，未完成阶段可能重新调用模型"),
+        ("新建多机任务 · 允许一次整改", "@rework", "驳回后最多一次整改与独立复审"),
         ("导入已审核候选", "@receive", "仅创建本地候选分支"),
     ],
     "账号": [
@@ -92,9 +101,10 @@ PAGES = {
         ("失效链接与缺失入口", "@broken", "指定同名新目录修复失效链接"),
         ("批量修复失效链接", "@repairall", "选定可信来源，预览同名匹配项后再确认"),
         ("仓库可安装 Skills", "@bundled", "只链接本仓库自带的 Skill"),
+        ("来源版本和健康状态", "skills sources", ""),
         ("检查各账号共享情况", "skills check", ""),
         ("补齐缺失的 Skills 链接", "skills link", "只补缺失链接，保留已有目录和其他链接"),
-        ("同步全部共享配置", "account sync-shared", "范围含规则、插件和配置。独立文件会备份，已有链接可能被替换"),
+        ("同步全部共享配置", "account sync-shared", "保留独立 AGENTS.md，其他冲突项会备份，已有链接可能被替换"),
     ],
 }
 
@@ -203,11 +213,12 @@ def admin(panel, action):
             if not names:
                 panel.note = "没有同名且带 SKILL.md 的可修复目录"
                 return
+            digest = diag.repair_digest(root, names)
             options = [(name, False, "仅预览 · 选择最后一行继续") for name in names]
             options.append((f"继续修复 {len(names)} 项", True, "会影响所有已链接账号"))
             if not select("修复预览 · ↑ 跳至末行", options):
                 raise Cancelled()
-            return invoke("批量修复", ["skills", "repair-all", root, "--apply", "--expected", *names],
+            return invoke("批量修复", ["skills", "repair-all", root, "--apply", "--digest", digest, "--expected", *names],
                           f"确认已审核来源并修复 {len(names)} 项？")
         if action in ("@catalog", "@search", "@broken", "@disabled", "@bundled"):
             query = panel.ask("搜索共享 Skill · 输入目录名的一部分，留空列出全部") if action == "@search" else ""
@@ -430,7 +441,10 @@ class Panel:
 
     def invoke(self, entry):
         title, template, risk = entry
-        if template in ("@enroll", "@sync", "@dispatch", "@receive", "@rehearse"):
+        if template in ("@project", "@adopt", "@restore"):
+            from router_wizard import local_wizard
+            return local_wizard(self, template[1:])
+        if template in ("@integrate", "@resume", "@rework", "@enroll", "@sync", "@dispatch", "@receive", "@rehearse"):
             from router_wizard import invoke
             return invoke(self, template[1:])
         if template.startswith("@") and template not in ("@select", "@codex"):

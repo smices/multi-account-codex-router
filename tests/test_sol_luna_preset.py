@@ -50,7 +50,36 @@ class SolLunaPresetTests(unittest.TestCase):
 
     def apply(self):
         with redirect_stdout(io.StringIO()):
-            return router.apply_sol_luna_preset()
+            return router.apply_sol_luna_preset(initialize=False)
+
+    def test_personal_rules_survive_install_sync_and_selective_restore(self):
+        self.write_accounts((1,))
+        local = router.account_home(1) / "AGENTS.md"
+        local.write_text("account only")
+        router.SHARED_HOME.mkdir()
+        shared = router.SHARED_HOME / "AGENTS.md"
+        shared.write_bytes(b"personal\r\n")
+        cfg = router.SHARED_HOME / "config.toml"
+        cfg.write_text('model = "local"\n')
+        router.main(["config", "apply"])
+        router.sync_shared_for_account(local.parent)
+        self.assertEqual(local.read_text(), "account only")
+        self.assertFalse(local.is_symlink())
+        self.assertEqual(cfg.read_text(), 'model = "local"\n')
+        self.assertEqual(shared.read_bytes(), b"personal\r\n")
+        args = ["config", "adopt", "AGENTS.md"]
+        token = router.preset_change(shared.name)[2]
+        with self.assertRaises(router.RouterError):
+            router.main([*args, "wrong"])
+        router.main([*args, token])
+        self.assertEqual(shared.read_text(), router._preset_text(shared.name))
+        rollback = router.preset_change(shared.name, True)[2]
+        router.main(["config", "restore", shared.name, rollback])
+        self.assertEqual(shared.read_bytes(), b"personal\r\n")
+        self.assertEqual(local.read_text(), "account only")
+        shared.write_text("newer")
+        with self.assertRaises(router.RouterError):
+            router.preset_change(shared.name, True)
 
     def test_empty_directory_creates_valid_preset(self):
         self.write_accounts()
@@ -254,7 +283,7 @@ class SolLunaPresetTests(unittest.TestCase):
         (router.SHARED_HOME / "config.toml").write_text('model = "old"\n')
         output = io.StringIO()
         with redirect_stdout(output):
-            self.assertEqual(router.apply_sol_luna_preset(), 0)
+            self.assertEqual(router.apply_sol_luna_preset(initialize=False), 0)
         self.assertIn("shared/config.toml -> backups/", output.getvalue())
         self.assertNotIn(str(router.ROOT), output.getvalue())
         for relative in (

@@ -8,6 +8,7 @@ HOME_LAUNCHER="$HOME/codex.sh"
 PROJECT_LAUNCHER="$PROJECT_DIR/codex.sh"
 SHARED_HOME="$HOME/.codex-router/shared"
 FORCE=0
+PROGRAM_ONLY=0
 
 die() {
   printf 'Error: %s\n' "$*" >&2
@@ -16,9 +17,10 @@ die() {
 
 usage() {
   cat <<'EOF'
-Usage: ./install.sh [--force|-f|--help|-h]
+Usage: ./install.sh [--force|-f|--program-only|--help|-h]
 
-  --force, -f  Install missing required tools and overwrite managed files after backup.
+  --force, -f  Install missing required tools and replace the launcher after backup. Preserve existing presets.
+  --program-only  Update runtime only. Leave personal files and launcher intact.
   --help, -h   Show this help.
 EOF
 }
@@ -26,6 +28,7 @@ EOF
 if (( $# > 1 )); then usage >&2; die "Only one install option is supported."; fi
 case "${1:-}" in
   "") ;;
+  --program-only) PROGRAM_ONLY=1 ;;
   --force|-f) FORCE=1 ;;
   --help|-h) usage; exit 0 ;;
   *) usage >&2; die "Unknown option: $1" ;;
@@ -124,6 +127,11 @@ ensure_rtk
 UV_PROJECT_ENVIRONMENT="$VENV_DIR" uv sync --locked --project "$PROJECT_DIR"
 "$VENV_DIR/bin/python" -c 'import tomllib' || die "The uv environment does not provide Python 3.11+ with tomllib."
 
+if [[ -f "$PROJECT_DIR/go.mod" ]] && command -v go >/dev/null; then
+  (cd "$PROJECT_DIR" && GOTOOLCHAIN=local go build -trimpath -o .router-core ./cmd/router-core)
+fi
+if (( PROGRAM_ONLY )); then exit 0; fi
+
 PRESET_EXISTS=0
 for target in AGENTS.md RTK.md config.toml \
   efficient.config.toml quality.config.toml \
@@ -135,12 +143,11 @@ for target in AGENTS.md RTK.md config.toml \
 done
 
 PRESET_APPLIED=0
-if (( PRESET_EXISTS == 0 )) || confirm_overwrite \
-  "Existing shared Codex preset found. Overwrite managed files"; then
+if (( PRESET_EXISTS == 0 )); then
   "$VENV_DIR/bin/python" "$PROJECT_DIR/_codex.py" config apply
   PRESET_APPLIED=1
 else
-  printf 'Skipped shared preset files. Use ./install.sh --force to overwrite them.\n'
+  printf 'Preserved local configuration. Use codex.sh config preview to compare.\n'
 fi
 
 if [[ -e "$HOME_LAUNCHER" || -L "$HOME_LAUNCHER" ]]; then

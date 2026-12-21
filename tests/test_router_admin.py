@@ -83,6 +83,22 @@ class AdminTests(unittest.TestCase):
         self.assertTrue((skills / "first").samefile(src / "first"))
         self.cli("skills", "repair", "first", str(src / "first"), status=1)
 
+    def test_repair_binds_preview_to_source_content(self):
+        self.accounts()
+        skills = self.root / "shared/skills"
+        skills.mkdir()
+        src = self.home / "sources"
+        link = skills / "first"
+        link.symlink_to(self.home / "missing" / "first")
+        entry = src / "first" / "SKILL.md"
+        entry.parent.mkdir(parents=True)
+        entry.write_text("one")
+        preview = self.cli("skills", "repair-all", str(src))
+        digest = preview.split("--digest ")[1].split()[0]
+        entry.write_text("two")
+        self.cli("skills", "repair-all", str(src), "--apply", "--digest", digest, status=1)
+        self.assertFalse(link.exists())
+
     def test_bundled_skill_link_no_overwrite(self):
         self.accounts()
         self.cli("skills", "install", "webauto")

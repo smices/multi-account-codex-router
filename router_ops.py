@@ -117,6 +117,8 @@ def doctor(args):
             for name in (*router.shared_items(), "hooks.json"):
                 shared = router.SHARED_HOME / name
                 local = home / name
+                if name == "AGENTS.md" and local.is_file() and not local.is_symlink():
+                    continue
                 if shared.exists() and not (local.exists() and local.samefile(shared)):
                     errors.append("Hooks 不一致" if name == "hooks.json" else "共享项不一致")
         print(f"账号 #{account['id']}", "、".join(dict.fromkeys(errors)) or "OK")

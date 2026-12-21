@@ -22,7 +22,11 @@ cd multi-account-codex-router
 
 推荐直接运行 `~/codex.sh`，脚本的 shebang 会选择 Bash；也可显式运行 `bash ~/codex.sh`。Bash 和 Zsh 中的 `. ~/codex.sh` 会转交给子 Bash 执行，保留当前 shell 的选项和工作目录，并返回路由器的退出状态。
 
-安装器会自动应用可移植的 Astra/Sol/Luna preset 到路由器的共享配置；只管理该 preset 声明的字段，已有的无关配置、认证和 session 会保留。每个被改动的既有共享文件都会在路由器备份目录中保存时间戳副本。
+首次安装且没有共享预设时才初始化。重新安装保留已有共享配置和个人规则。程序更新使用 `--program-only`，不替换启动链接和本机配置。
+
+安装时如有 Go 1.24 或更新版本，会编译本地命令 `.router-core`。它提供 `dashboard`、`project`，并加速 `skills list`。无 Go 构建时，Skills 列表继续使用 Python。账号路由、交互面板和 SSH 节点仍使用 Python。
+
+工作台的「本地运行概览」按真实任务和演练分别汇总。质量页的「项目接入向导」识别根目录和常用子项目中的测试、构建入口。也可在 Git 根目录执行 `codex.sh project`，检查建议脚本后使用预览生成的确认命令。只新建 `scripts/verify`，不覆盖现有入口。自动识别可能遗漏自定义步骤，请核对测试发现数量、依赖安装和离线运行条件。复杂工程需要提供项目专用 `scripts/agent-setup`。
 
 ## 首次启用
 
@@ -61,9 +65,9 @@ Account management
 | `codex.sh account default 3` | 设置账号 3 为默认账号 |
 | `codex.sh account rename 2 quota-account-b` | 设置账号 2 的本地名称 |
 | `codex.sh account sync-shared` | 同步共享配置 |
-| `codex.sh config apply` | 应用 Astra/Sol/Luna preset，并同步所有可用账号 |
+| `codex.sh config apply` | 补齐缺失的预设文件和链接，保留本机版本 |
 | `codex.sh config status` | 只读检查 preset 文件、受管字段和账号共享链接 |
-| `codex.sh update` | 快进拉取路由器、安装并验证共享配置 |
+| `codex.sh update` | 快进更新程序并预览共享配置差异 |
 | `codex.sh -p efficient` | 日常默认模式：GPT-6.1 Sol xhigh + GPT-6 Luna xhigh |
 | `codex.sh -p quality` | 高质量模式：GPT-6 Astra medium + GPT-6 Luna xhigh |
 
@@ -140,12 +144,15 @@ Codex 原生的 `-a` 表示审批策略。交互启动时可用 `codex.sh -- -a 
 2. **新增执行节点** 适用于已有 Git、Homebrew Python 3.11+、HAPI 工作目录和 SSH 登录的 Apple Silicon Mac。核对主机指纹后登记专用公钥。仅信任自己控制的节点和控制端。强制入口禁止普通交互式 Shell 和转发，但允许安装调度代码、运行项目脚本和启动模型，必须像保护远程执行权限一样保护私钥。
 3. **同步依赖向导** 选择一台或全部节点，核对版本后确认。使用独立的调度安装目录。可同步 Router 和同平台已签名的 RTK、OpenCode、HAPI、uv 单文件程序。不会覆盖原有系统程序、全局配置、账号或凭据。Git、Python、Node.js、npm、Codex 等基础工具版本不匹配时停止，防止无意改变系统运行环境。不同节点独立更新，若局部失败可修复后重跑。
 4. **双机离线演练** 使用合成仓库和固定断言检查传输、检出、候选提交、审核与测试流程。需要两台节点在线，不向模型发送内容。
-5. **新建多机任务** 选择开发机、审核机和模式，填写各项要求与验收条件，每项回车，留空结束，最后逐项确认。串行固定角色、依次执行。并行最多同时两项、交替开发与审核，每台设备一次只处理一个阶段。两种模式都从同一提交独立检出，前一项的结果不会自动进入下一项。
-6. **查看批次进度** 查看本地记录。**导入已审核候选** 只接收通过完整验证及独立审查的版本，核对摘要与父提交后创建本地分支，不切换、合并或推送。中断和失败后保留记录及任务目录，不会自动重派。
+5. **新建多机任务** 选择开发机、审核机和模式，填写各项要求与验收条件，每项回车，留空结束，最后逐项确认。串行固定角色、依次执行。并行最多同时两项、交替开发与审核，每台设备一次只处理一个阶段。串行和并行都从同一提交独立检出。选择「顺序依赖」或命令行 `--mode chain` 可逐项继承上一项已通过的提交，前项未通过时停止后续任务。
+6. **查看批次进度** 查看本地记录。**导入已审核候选** 只接收通过完整验证及独立审查的版本，核对摘要与父提交后创建本地分支，不切换、合并或推送。中断和失败后保留记录及任务目录。每个批次由文件锁防止重复启动，控制端每 15 秒更新心跳。仅在原控制端版本和基准未变时使用「恢复中断批次」。恢复会复用完整候选包，缺少结果的阶段可能重新调用模型。已通过或已驳回的项不会重派。
 
-实际任务使用目标机的默认 Codex 凭据。可选择经 OpenCode 调用 DeepSeek，需在审核机单独配置供应商和有效模型 ID。没有授权时停止，不回退到其他供应商。每批最多 12 项，要求干净的 Git 工作区及可执行的 `scripts/verify`。若有 `scripts/agent-setup`，会在两端按项目约定执行，否则自动使用根目录的 `uv.lock` 和 `package-lock.json` 运行 `uv sync --locked` 与 `npm ci --ignore-scripts`。安装依赖可能联网。复杂仓库应在项目准备脚本中固定依赖。开发阶段执行 quick，审核阶段核对同一候选提交并执行 full。
+7. **整改与复审** 选择「允许一次整改」或添加 `--rework 1`。驳回且有具体意见时，开发机接收经过过滤的意见，基于候选整改，审核机重新检查新提交。过滤无法保证识别所有敏感信息。
+8. **批次联合验证** 在临时目录合并已通过的分支并运行完整检查。遇到冲突即停止。验证证据绑定各候选提交和合并后的 Git 树。不会自动修改业务工作区、发布或推送。
 
-**数据边界**　正式任务通过 Git Bundle 传送 HEAD 可达历史和候选版本，每包上限 512 MiB。私有历史、任务描述与代码会进入目标节点，模型可能向其供应商发送上下文。仅对允许共享且受信任的仓库使用。脚本以节点用户身份执行，专用目录不会提供系统沙箱。任务目录在 HAPI 工作区下可见。批次记录、描述和候选包保留在控制端本地。受限数据请先完成网络和推理隔离。
+实际任务使用目标机的默认 Codex 凭据。可选择经 OpenCode 调用 DeepSeek，需在审核机单独配置供应商和有效模型 ID。没有授权时停止，不回退到其他供应商。每批最多 12 项，要求干净的 Git 工作区及可执行的 `scripts/verify`。若有 `scripts/agent-setup`，会在两端按项目约定执行，否则自动使用根目录的 `uv.lock` 及根目录和常见子目录的 `package-lock.json` 运行 `uv sync --locked` 与 `npm ci --ignore-scripts`。安装依赖可能联网。复杂仓库应在项目准备脚本中固定依赖。开发阶段执行 quick，审核阶段核对同一候选提交并执行 full。
+
+**数据边界**　正式任务通过 Git Bundle 传送 HEAD 可达历史和候选版本，每包上限 512 MiB。私有历史、任务描述与代码会进入目标节点，模型可能向其供应商发送上下文。仅对允许共享且受信任的仓库使用。节点项目脚本使用精简环境和临时 HOME。macOS 上通过 sandbox-exec 限制写入，验证阶段禁用网络，依赖准备允许联网。其他平台仅精简环境。该限制只覆盖节点项目脚本和批次联合验证，无法隔离所有模型、Git 操作和本地命令。任务目录在 HAPI 工作区下可见。批次记录、描述和候选包保留在控制端本地。受限数据请先完成网络和推理隔离。
 
 ```bash
 codex.sh cluster status
@@ -154,6 +161,8 @@ codex.sh cluster sync --apply
 codex.sh cluster rehearse --mode parallel
 codex.sh cluster dispatch --mode serial "任务一" "任务二"  # 只预览，执行需 --execute
 codex.sh cluster history
+codex.sh cluster resume BATCH --execute
+codex.sh cluster integrate BATCH --execute
 ```
 
 ### 隔离执行与恢复
@@ -245,7 +254,7 @@ codex.sh config status
 
 仓库随附完整的 `AGENTS.md`、`RTK.md`、两个推理 Profile、模型配置和两个 Agent 定义：负责常规任务与 Luna 失败接管的 `sol-general`，以及负责边界清楚的实现与检查的 `luna-worker`。安装器会检查 uv、Codex CLI 和正确的 RTK Token Killer，再同步 uv 环境并验证 Python 3.11+ 的 `tomllib`；uv 缺失时提示官方安装指引。Codex 或 RTK 缺失时会提示是否使用各自官方安装器自动安装，默认选择安装。非交互环境必须显式使用 `--force` 才会自动安装缺失组件。
 
-检测到已有共享 preset 或 launcher 时会分别询问是否覆盖，默认回车跳过。需要先备份再强制覆盖时运行：
+已有共享预设会保留。以下选项允许安装缺失工具并备份替换已有启动链接，仍保留共享预设。
 
 ```bash
 ./install.sh --force
@@ -267,7 +276,11 @@ codex.sh -p quality    # GPT-6 Astra medium + GPT-6 Luna xhigh，高质量任务
 
 模型分工依据[官方模型说明](https://learn.chatgpt.com/docs/models)；认证存储与额度查询分别依据[官方认证文档](https://learn.chatgpt.com/docs/auth#credential-storage)和[app-server 协议](https://learn.chatgpt.com/docs/app-server)。模型和推理级别的实际可用性仍取决于账号与工作区授权。
 
-`config apply` 仅更新这些精确 TOML 字段，并用仓库 preset 同步完整共享 `AGENTS.md`、`RTK.md` 和 Agent TOML；它不会触碰 `auth.json` 或 `sessions`。旧的 `SOUL.md`、`sub.AGENTS.md` 和已退役的 Terra/Luna-high Agent 文件会先归档到 `backups/sol-luna-preset-<timestamp>`，再从共享加载链移除；已有受管文件也先备份。需要回滚时，先运行 `config status` 确认漂移，再从对应备份恢复目标共享文件并运行 `account sync-shared`；恢复后可再次运行 `config apply` 回到受管版本。
+仓库里的 `presets/sol-luna/AGENTS.md` 是通用模板。本机共享 `AGENTS.md` 由本机维护。各账号已有的独立指令会保留，业务仓库的 `AGENTS.md` 不在路由器配置管理范围内。共享配置与模板不同可使用环境页逐项查看。`config status` 仍严格核对受管 TOML 字段。
+
+- `config preview` 显示保留的差异和校验码。TUI 环境页支持预览和选择单个文件。
+- `config adopt FILE DIGEST` 校验本机和目标版本，备份后仅采用所选文件。主 TOML 使用受管字段合并，其他文件按完整文件替换。
+- `config restore FILE` 获取恢复校验码，再追加该校验码执行恢复。备份或本机版本变化后停止。恢复也会备份当前版本。
 
 ## 更新其他电脑
 
@@ -284,7 +297,7 @@ git pull --ff-only
 ~/codex.sh update
 ```
 
-更新命令要求 Git 工作区干净且位于有 upstream 的分支，快进拉取后执行新版安装器并检查共享配置。已有受管配置会先备份，账号认证和 session 保留；本地修改或分支分叉时停止，由你处理后再更新。它更新路由器及其 preset，不升级已安装的 Codex CLI。代码发布到上游后，其他电脑才能拉取对应版本。
+更新命令要求 Git 工作区干净且位于有 upstream 的分支，快进拉取后执行新版安装器并检查共享配置。保留本机配置、账号认证和 session；本地修改或分支分叉时停止，由你处理后再更新。它更新程序与仓库模板，不升级已安装的 Codex CLI。代码发布到上游后，其他电脑才能拉取对应版本。
 
 ## 让直接运行 `codex` 使用某个账号
 

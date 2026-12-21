@@ -34,8 +34,8 @@ def ensure(ok, message):
         raise Failure(message)
 
 
-def command(args, *, cwd=None, timeout=60, stdin=None):
-    result = subprocess.run(args, cwd=cwd, input=stdin, capture_output=True, timeout=timeout)
+def command(args, *, cwd=None, timeout=60, stdin=None, env=None):
+    result = subprocess.run(args, cwd=cwd, input=stdin, env=env, capture_output=True, timeout=timeout)
     ensure(result.returncode == 0, f"{Path(args[0]).name} 退出 {result.returncode}")
     return result.stdout
 
@@ -52,7 +52,31 @@ def versions():
     return result
 
 
-def doctor():
+def account_health(live=False):
+    import _codex as router
+    if not router.CONFIG.exists():
+        return "unmanaged"
+    try:
+        cfg = router.validate_config(json.loads(router.CONFIG.read_text()))
+        current = router.default_account_id(cfg)
+        account = next((a for a in cfg["accounts"] if a["id"] == current), None)
+        if not account:
+            return "unknown"
+        if account.get("paused"):
+            return "paused"
+        if live:
+            from router_tui import availability
+            _, details, error = router.account_status(account)
+            if error:
+                return "auth-error"
+            if availability(details, None)[0].startswith("已耗尽"):
+                return "exhausted"
+        return "ready"
+    except (ValueError, OSError, router.RouterError):
+        return "invalid"
+
+
+def doctor(live=False):
     auth = HOME / ".local/share/opencode/auth.json"
     try:
         ds = "deepseek" in json.loads(auth.read_text())
@@ -69,7 +93,7 @@ def doctor():
         if checksum(release()) != revision:
             revision = "modified"
     return {"versions": versions(), "arch": platform.machine(), "os": platform.system(),
-            "release": revision,
+            "release": revision, "account": account_health(live),
             "codex_auth": logged, "deepseek_auth": ds, "default": (HOME / ".codex/auth.json").is_symlink(),
             "workspace": workspace().is_dir()}
 
@@ -121,7 +145,7 @@ def install(body, tools=None):
 
 
 def git(repo, *args):
-    return command(["git", "-c", "core.hooksPath=/dev/null", "-c", "commit.gpgsign=false",
+    return command(["git", "-c", "core.hooksPath=/dev/null", "-c", "gc.auto=0", "-c", "maintenance.auto=false", "-c", "commit.gpgsign=false",
                     "-c", "user.name=Router Worker", "-c", "user.email=worker@localhost", *args],
                    cwd=repo, timeout=180).strip()
 
@@ -141,6 +165,58 @@ def checkout(repo, blob, sha):
         archive.unlink(missing_ok=True)
 
 
+def project_command(repo, args, timeout, *, network=False):
+    # Restrict inherited secrets even for dependency installers. On macOS also
+    # confine writes and block network access during tests.
+    with tempfile.TemporaryDirectory() as tmp:
+        env = {k: os.environ[k] for k in ("PATH", "LANG", "LC_ALL") if k in os.environ}
+        env.update(HOME=tmp, TMPDIR=tmp, CI="1", GIT_CONFIG_NOSYSTEM="1",
+                   GIT_CONFIG_GLOBAL="/dev/null", GIT_TERMINAL_PROMPT="0")
+        if sys.platform == "darwin":
+            profile = """(version 1)
+(allow default)
+(deny file-write* (require-not (subpath (param "WORK"))) (with no-log))
+(allow file-write* (subpath (param "TEMP")) (literal "/dev/null"))
+(deny file-read* (subpath (param "USER")))
+(allow file-read* (subpath (param "WORK")) (subpath (param "TEMP")))
+(deny process-exec (subpath "/usr/bin/osascript"))
+(deny mach-lookup (global-name "com.apple.securityd"))"""
+            if not network:
+                profile += "\n(deny network*)"
+            args = ["/usr/bin/sandbox-exec", "-D", "WORK=" + str(repo.resolve()),
+                    "-D", "TEMP=" + str(Path(tmp).resolve()), "-D", "USER=" + str(HOME.resolve()),
+                    "-p", profile, *args]
+        return command(args, cwd=repo, timeout=timeout, env=env)
+
+
+SECRET = re.compile(rb"-----BEGIN (?:[A-Z0-9 ]+ )?PRIVATE KEY-----|(?:sk-|ghp_|github_pat_|AKIA)[A-Za-z0-9_-]{16,}|(?:password|api[_-]?key|access[_-]?token)\s*[:=]\s*[\"']?[A-Za-z0-9_+/.-]{12,}", re.I)
+
+
+def inspect_changes(repo):
+    names = git(repo, "diff", "--cached", "--name-only", "--no-renames", "-z").split(b"\0")
+    ensure(any(names), "未生成改动")
+    for name in names:
+        ensure(not re.search(rb"(^|/)(\.env($|\.)|auth\.json$|\.ssh/|id_(rsa|ed25519)|credentials[^/]*|.*\.(pem|key|p12)$)", name, re.I),
+               "候选提交含潜在敏感文件，拒绝传输")
+    changes = git(repo, "diff", "--cached", "--no-ext-diff", "--no-textconv", "--no-renames", "-U0")
+    ensure(not any(SECRET.search(line) for line in changes.splitlines() if line.startswith(b"+")),
+           "候选内容疑似包含凭据，拒绝传输")
+
+
+def sanitized(findings):
+    output = []
+    for item in findings[:10]:
+        detail = " ".join(item["detail"].split())
+        if SECRET.search(detail.encode()) or re.search(r"(/Users/|/home/|bearer |://[^ ]+@|[\w-]{40,})", detail, re.I):
+            detail = "内容可能敏感，请人工检查"
+        output.append({"severity": item["severity"], "detail": "".join(c for c in detail if c.isprintable())[:240]})
+    return output
+
+
+PROTECTED = ("scripts/verify", "scripts/agent-setup", "package-lock.json", "uv.lock",
+             ":(glob)**/package-lock.json", ":(glob)**/uv.lock")
+
+
 def prepare(repo, offline):
     if offline:
         return "fixture"
@@ -148,16 +224,20 @@ def prepare(repo, offline):
     if entry.exists():
         ensure(entry.resolve().is_relative_to(repo.resolve()) and os.access(entry, os.X_OK),
                "项目准备脚本不可用")
-        command([str(entry)], cwd=repo, timeout=300)
+        project_command(repo, [str(entry)], timeout=300, network=True)
         method = "agent-setup"
     else:
         methods = []
         if (repo / "uv.lock").is_file():
-            command(["uv", "sync", "--locked"], cwd=repo, timeout=300)
+            project_command(repo, ["uv", "sync", "--locked"], timeout=300, network=True)
             methods.append("uv")
-        if (repo / "package-lock.json").is_file():
-            command(["npm", "ci", "--ignore-scripts", "--no-audit", "--no-fund"], cwd=repo, timeout=300)
-            methods.append("npm")
+        for directory in (".", "frontend", "web", "backend", "api", "server"):
+            child = repo / directory
+            if not child.is_symlink() and (child / "package-lock.json").is_file():
+                prefix = [] if directory == "." else ["--prefix", directory]
+                project_command(repo, ["npm", "ci", *prefix, "--ignore-scripts", "--no-audit", "--no-fund"],
+                                timeout=300, network=True)
+                methods.append("npm" if not prefix else "npm/" + directory)
         method = "+".join(methods) or "none"
     ensure(not git(repo, "status", "--porcelain"), "安装依赖改变源码或生成未忽略文件，已停止")
     return method
@@ -169,7 +249,7 @@ def verify(repo, level):
            and os.access(entry, os.X_OK), "缺少可执行的 scripts/verify")
     git(repo, "diff", "--check", "HEAD")
     try:
-        command([str(entry), level], cwd=repo, timeout=600)
+        project_command(repo, [str(entry), level], timeout=600)
     except Failure:
         raise Failure(level + " 验证失败") from None
 
@@ -203,23 +283,25 @@ def job(req, blob):
     base = req["base"]
     ensure(re.fullmatch(r"[0-9a-f]{40}", base), "无效基准")
     if req["op"] == "develop":
-        ensure(base == req["sha"], "开发基准不一致")
+        if req.get("revision"):
+            ensure(git(repo, "rev-parse", "HEAD^").decode() == base, "整改基准不一致")
+        else:
+            ensure(base == req["sha"], "开发基准不一致")
         deps = prepare(repo, req["offline"])
+        if req.get("revision"):
+            git(repo, "reset", "--soft", base)
         if req["offline"]:
             (repo / "fixture.txt").write_text("ready\n")
+            if req.get("chain") or req.get("revision"):
+                (repo / ("step-" + token)).write_text("ready\n")
         else:
             flow.model(repo, None, "仅修改当前任务项目文件，保留验证入口。禁止提交、部署、推送和访问凭据。\n" + goal,
                        False, time.monotonic() + 1200, None, {"tokens": 0}, native=True)
         ensure(git(repo, "rev-parse", "HEAD").decode() == base, "基准已改变")
-        ensure(not git(repo, "diff", "--name-only", "HEAD", "--", "scripts/verify", "scripts/agent-setup", "package-lock.json", "uv.lock"), "验证入口已修改")
+        ensure(not git(repo, "diff", "--name-only", "HEAD", "--", *PROTECTED), "验证入口已修改")
         git(repo, "add", "-A")
-        ensure(not git(repo, "diff", "--cached", "--name-only", "--", "scripts/verify", "scripts/agent-setup",
-                       "package-lock.json", "uv.lock"), "依赖或验证入口已修改，需人工审核")
-        names = git(repo, "diff", "--cached", "--name-only", "-z").split(b"\0")
-        ensure(any(names), "未生成改动")
-        for name in names:
-            ensure(not re.search(rb"(^|/)(\.env($|\.)|auth\.json$|\.ssh/|id_rsa|credentials[^/]*|.*\.(pem|key)$)", name, re.I),
-                   "候选提交含潜在敏感文件，拒绝传输")
+        ensure(not git(repo, "diff", "--cached", "--name-only", "--", *PROTECTED), "依赖或验证入口已修改，需人工审核")
+        inspect_changes(repo)
         before = flow.fingerprint(repo)
         verify(repo, "quick")
         ensure(before == flow.fingerprint(repo), "验证改变了文件")
@@ -229,11 +311,10 @@ def job(req, blob):
         return {"sha": sha, "quick": True, "deps": deps}, bundle
     sha = req["sha"]
     ensure(git(repo, "rev-parse", "HEAD^").decode() == base, "候选提交的父版本不符")
-    ensure(not git(repo, "diff", "--name-only", base, "HEAD", "--", "scripts/verify",
-                   "scripts/agent-setup", "package-lock.json", "uv.lock"), "依赖或验证入口已变化")
+    ensure(not git(repo, "diff", "--name-only", base, "HEAD", "--", *PROTECTED), "依赖或验证入口已变化")
     deps = prepare(repo, req["offline"])
-    # Keep the candidate tree staged against the original base for review.
-    git(repo, "reset", "--soft", base)
+    ensure(git(repo, "rev-parse", "HEAD").decode() == sha, "项目准备改变审核版本")
+    git(repo, "diff", "--check", base, sha)
     ensure(git(repo, "write-tree") == git(repo, "rev-parse", sha + "^{tree}"), "树不一致")
     before = flow.fingerprint(repo)
     verify(repo, "full")
@@ -241,11 +322,12 @@ def job(req, blob):
         ensure((repo / "fixture.txt").read_text() == "ready\n", "演练断言失败")
         report = {"pass": True, "findings": []}
     else:
-        report = audit(repo, "仅只读审查暂存区相对 HEAD 的改动，核对以下需求，不修改代码。"
+        report = audit(repo, "仅只读审查 git diff HEAD^ HEAD 的改动，核对以下需求，不修改代码。"
                        "未满足需求或无法确认时 pass=false，禁止返回机密信息。\n" + goal, req)
     ensure(before == flow.fingerprint(repo), "审查或验证改变了被审内容")
     passed = flow.validate_review(report)
-    return {"sha": sha, "full": True, "deps": deps, "passed": passed, "findings": len(report["findings"])}, b""
+    return {"sha": sha, "full": True, "deps": deps, "passed": passed, "findings": len(report["findings"]),
+            "details": sanitized(report["findings"])}, b""
 
 
 def git_bundle(repo):
@@ -259,12 +341,14 @@ def git_bundle(repo):
 def handle(req, blob):
     op = req["op"]
     if op == "doctor":
-        return doctor(), b""
+        return doctor(req.get("live", False)), b""
     if op == "install":
         return install(blob, req.get("tools")), b""
     ensure(op in ("develop", "review"), "未知操作")
     from router_cluster import checksum, release
     ensure(CURRENT.resolve().name == req["release"] == checksum(release()), "节点版本已变化")
+    if not req["offline"]:
+        ensure(account_health() not in ("paused", "invalid", "unknown"), "默认账号不可用")
     return job(req, blob)
 
 

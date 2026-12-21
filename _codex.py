@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 
+import hashlib
 import json
 import os
 import re
@@ -259,7 +260,7 @@ def _remove_legacy_shared_links(account_home: Path):
             account_item.unlink()
 
 
-def sync_shared_for_account(account_home):
+def sync_shared_for_account(account_home, *, missing_only=False):
     if shared_disabled():
         return
     ensure_shared_home()
@@ -268,11 +269,15 @@ def sync_shared_for_account(account_home):
     if not account_home.is_dir():
         raise RouterError(f"账号目录不存在: {account_home}")
 
-    _remove_legacy_shared_links(account_home)
+    if not missing_only:
+        _remove_legacy_shared_links(account_home)
     for item in shared_items():
         account_item = account_home / item
         shared_item = SHARED_HOME / item
 
+        if (missing_only or item == "AGENTS.md") and os.path.lexists(account_item):
+            # Account-specific instructions always belong to the account.
+            continue
         if shared_item.exists():
             _safe_replace_with_symlink(account_item, shared_item)
             continue
@@ -300,6 +305,8 @@ def seed_shared_from_accounts(accounts):
         if not account_home.is_dir():
             continue
         for item in shared_items():
+            if item == "AGENTS.md":
+                continue
             shared_item = SHARED_HOME / item
             if shared_item.exists():
                 continue
@@ -797,9 +804,69 @@ def _preset_backup_root():
     return ROOT / "backups" / f"sol-luna-preset-{stamp}"
 
 
-def apply_sol_luna_preset():
+def preset_files():
+    return ["AGENTS.md", "config.toml", "RTK.md",
+            *(f"agents/{name}.toml" for name in PRESET_AGENT_FILES),
+            *(f"{name}.config.toml" for name in PRESET_PROFILE_NAMES)]
+
+
+def preset_change(name, restore=False):
+    if name not in preset_files():
+        raise RouterError("未知预设文件")
+    path = SHARED_HOME / name
+    if SHARED_HOME.is_symlink() or path.parent.is_symlink() or path.is_symlink():
+        raise RouterError("保留外部链接，拒绝替换")
+    current = path.read_bytes() if path.exists() else None
+    if restore:
+        copies = sorted((ROOT / "backups").glob("choice-*/shared/" + name))
+        if not copies or current is None:
+            raise RouterError("没有可恢复的版本")
+        copy = copies[-1]
+        target = copy.read_bytes()
+        if copy.with_suffix(".digest").read_text() != hashlib.sha256(target + b"\0" + current).hexdigest():
+            raise RouterError("文件已变化，拒绝覆盖")
+    elif name == "config.toml":
+        target = merge_sol_luna_config((current or b"").decode()).encode()
+    else:
+        target = _preset_text(name).encode()
+    token = hashlib.sha256(name.encode() + b"\0" + (current or b"") + b"\0" + target).hexdigest()
+    return current, target, token
+
+
+def config_choice(action, name, token=None):
+    with config_lock():
+        old, new, expected = preset_change(name, action == "restore")
+        if old is None or old == new or token != expected:
+            raise RouterError("请先预览已有文件的差异并确认当前校验码")
+        path = SHARED_HOME / name
+        backup = _backup_existing(path, ROOT / "backups" / ("choice-" + datetime.now().strftime("%Y%m%d%H%M%S%f")))
+        backup.with_suffix(".digest").write_text(hashlib.sha256(old + b"\0" + new).hexdigest())
+        if path.read_bytes() != old:
+            raise RouterError("本地文件发生变化")
+        # Keep exact line endings when restoring local instructions.
+        _atomic_write(path, new.decode(), 0o600)
+        print("已备份并更新", name)
+    return 0
+
+
+def preview_config():
+    for name in preset_files():
+        old, new, token = preset_change(name)
+        if old is None or old == new:
+            print(name, "缺失" if old is None else "一致")
+            continue
+        print(name, "保留本机版本 · 采纳仓库版本需确认", token)
+        if name == "config.toml":
+            a, b = tomllib.loads(old.decode()), tomllib.loads(new.decode())
+            print("  差异字段", ", ".join(k for k in PRESET_CONFIG_KEYS if _dotted_value(a,k) != _dotted_value(b,k)))
+    return 0
+
+
+def apply_sol_luna_preset(*, initialize=True):
     """Install shared managed files and synchronize every usable account."""
     with config_lock():
+        if SHARED_HOME.is_symlink() or (SHARED_HOME / "agents").is_symlink() or shared_disabled():
+            raise RouterError("共享目录关闭或指向外部，未写入")
         ensure_shared_home()
         for directory in ("agents", "skills", "plugins", "rules"):
             (SHARED_HOME / directory).mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -808,7 +875,7 @@ def apply_sol_luna_preset():
         rtk_path = SHARED_HOME / "RTK.md"
         desired = {
             config_path: merge_sol_luna_config(
-                config_path.read_text(encoding="utf-8") if config_path.exists() else ""
+                config_path.read_text(encoding="utf-8") if not initialize and config_path.exists() else ""
             ),
             agents_path: _preset_text("AGENTS.md"),
             rtk_path: _preset_text("RTK.md"),
@@ -835,8 +902,12 @@ def apply_sol_luna_preset():
         for path in legacy_paths:
             if path.is_dir() and not path.is_symlink():
                 raise RouterError(f"旧共享配置应为文件，无法自动归档: {path.name}")
-        changed = [(path, text) for path, text in desired.items()
-                   if not path.exists() or path.read_text(encoding="utf-8") != text]
+        if initialize:
+            changed = [(p, t) for p, t in desired.items() if not os.path.lexists(p)]
+            legacy_paths = []
+        else:
+            changed = [(p, t) for p, t in desired.items()
+                       if not os.path.lexists(p) or (p != agents_path and p.read_text(encoding="utf-8") != t)]
         needs_backup = any(path.exists() for path, _ in changed) or bool(legacy_paths)
         backup_root = _preset_backup_root() if needs_backup else None
         for path, text in changed:
@@ -850,15 +921,15 @@ def apply_sol_luna_preset():
                 backup = _backup_existing(path, backup_root)
                 print(f"已归档: {path.relative_to(ROOT)} -> {backup.relative_to(ROOT)}")
             path.unlink()
-        if config_path.stat().st_mode & 0o077:
+        if not initialize and config_path.stat().st_mode & 0o077:
             os.chmod(config_path, 0o600)
         cfg = load_config()
         default_home = default_codex_home()
         if default_home.is_dir():
-            sync_shared_for_account(default_home)
+            sync_shared_for_account(default_home, missing_only=initialize)
         for account in usable_accounts(cfg):
-            sync_shared_for_account(Path(account["home"]))
-    print("✅ Astra/Sol/Luna preset 已应用并同步共享配置")
+            sync_shared_for_account(Path(account["home"]), missing_only=initialize)
+    print("已补齐缺失文件，保留本机配置" if initialize else "已迁移受管配置")
     return 0
 
 
@@ -884,7 +955,7 @@ def sol_luna_preset_status():
         problems.append(f"shared/config.toml 缺失或无效: {exc}")
     try:
         if agents_path.read_text(encoding="utf-8") != _preset_text("AGENTS.md"):
-            problems.append("shared/AGENTS.md 已漂移")
+            print("AGENTS.md 使用本机个性化规则")
     except OSError:
         problems.append("shared/AGENTS.md 缺失")
     try:
@@ -929,6 +1000,9 @@ def sol_luna_preset_status():
         for item in status_items:
             account_item = home / item
             shared_item = SHARED_HOME / item
+            if item == "AGENTS.md" and account_item.is_file() and not account_item.is_symlink():
+                print("保留账号独立 AGENTS.md")
+                continue
             if not account_item.is_symlink() or os.path.realpath(account_item) != os.path.realpath(shared_item):
                 problems.append(f"{label}/{item} 未同步")
         for item in LEGACY_SHARED_PATHS:
@@ -942,7 +1016,7 @@ def sol_luna_preset_status():
         for problem in problems:
             print(f"❌ {problem}", file=sys.stderr)
         return 1
-    print("✅ Astra/Sol/Luna preset 状态一致")
+    print("✅ 受管配置和共享链接检查通过")
     return 0
 
 
@@ -1253,7 +1327,14 @@ def parse_positive_int(value, label):
 
 def main(args):
     if args == ["config", "apply"]:
-        return apply_sol_luna_preset()
+        return apply_sol_luna_preset(initialize=True)
+    if args == ["config", "preview"]:
+        return preview_config()
+    if len(args) == 4 and args[0] == "config" and args[1] in ("adopt", "restore"):
+        return config_choice(*args[1:])
+    if len(args) == 3 and args[:2] == ["config", "restore"]:
+        print("确认恢复校验码", preset_change(args[2], True)[2])
+        return 0
     if args == ["config", "status"]:
         return sol_luna_preset_status()
     if args == ["account", "add"]:

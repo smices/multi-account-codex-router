@@ -1,5 +1,7 @@
 """Interactive planning, never dispatch while a user is still editing the plan."""
 import curses
+import subprocess
+import _codex as router
 import sys
 from pathlib import Path
 
@@ -69,6 +71,28 @@ def build(panel, kind):
         confirm(panel, "3/3 · 添加受信任的 Mac", [name, "要求 HAPI 工作区、Homebrew Python 3.11+ 和 Git",
                 "登记专用公钥，安装 Router 并对齐工具"], "需核对 SSH 指纹，使用目标机的本地凭据")
         return ["enroll", name, target, "--apply"]
+    if kind == "integrate":
+        options = []
+        for path in (fleet.ROOT / "batches").glob("*/state.json"):
+            b = ops.read_json(path)
+            if b["jobs"] and all(j["phase"] == "passed" for j in b["jobs"]):
+                options.append((b["id"] + (" · 演练" if b["offline"] else " · 模型"), b, b["mode"]))
+        b = choose(panel, "选择已通过批次", options)
+        confirm(panel, "临时合并并验证", [j["sha"][:12] + " " + j["goal"] for j in b["jobs"]],
+                "本机临时检出，安装依赖可能联网，执行项目脚本")
+        return ["integrate", b["id"], "--execute"]
+    if kind == "resume":
+        options = []
+        for path in (fleet.ROOT / "batches").glob("*/state.json"):
+            b = ops.read_json(path)
+            todo = [j for j in b["jobs"] if j["phase"] not in ("passed", "rejected")]
+            if todo:
+                options.append((b["id"] + (" · 演练" if b["offline"] else " · 模型"), b, f"待处理 {len(todo)} 项"))
+        b = choose(panel, "选择中断批次", options)
+        confirm(panel, "恢复执行", [b["base"][:12], b["reviewer"],
+                *[j["phase"] + " " + j["goal"] for j in b["jobs"]]],
+                "已完成项跳过，未完成阶段可能再次发送代码并调用模型")
+        return ["resume", b["id"], "--execute"]
     names = list(fleet.registry())
     if kind == "sync":
         name = nodes(panel, ["全部节点", *names], "1/2 · 选择需要对齐的设备")
@@ -96,11 +120,12 @@ def build(panel, kind):
     ops.require(len(names) >= 2, "请先登记两台节点")
     mode = choose(panel, "1/5 · 选择调度方式", [
         ("串行  ·  固定开发机和审核机", "serial", "依次执行独立任务，全部从同一基准出发"),
+        ("顺序依赖 · 继承上一项成果", "chain", "前项审核通过才继续，失败后暂停后续任务"),
         ("并行  ·  两台机器交替开发与审核", "parallel", "同时最多两项，任务互不依赖，不自动合并")])
     dev = nodes(panel, names, "2/5 · 第一项开发机")
     audit = nodes(panel, [n for n in names if n != dev], "3/5 · 独立审核机")
     reviewer = "codex"
-    panel.note = "基准一致，每项任务独立检出，不会自动合并"
+    panel.note = "逐项继承已验收提交" if mode == "chain" else "同一基准独立检出"
     if offline:
         labels = ["离线演练 A", "离线演练 B"]
         base = "临时仓库，不读取项目内容"
@@ -123,16 +148,20 @@ def build(panel, kind):
             labels.append(label)
         ops.require(labels, "没有填写任务")
     batch = fleet.plan(labels, [dev, audit], mode, reviewer, offline)
-    lines = [base, ("串行" if mode == "serial" else "并行") + " · " +
+    lines = [base, {"chain":"顺序依赖", "parallel":"并行", "serial":"串行"}[mode] + " · " +
              ("离线断言，不调用模型" if offline else "Codex 开发 / " + reviewer + " 审核")]
     if not offline:
-        lines.append("依赖：项目 agent-setup 或根目录 uv/npm 锁文件")
+        lines.append("依赖：项目 agent-setup 或根目录 uv、常见子目录 npm 锁文件")
     for i, job in enumerate(batch["jobs"], 1):
         lines += [f"{i}  {job['developer']} → {job['auditor']}", "    " + job["goal"]]
+    if kind == "rework":
+        lines.append("每项允许一次自动整改和复审，将回传审查意见")
     confirm(panel, "5/5 · 执行计划", lines, "仅合成仓库，写入演练目录" if offline else
             "传送 HEAD 可达历史、执行项目脚本并调用模型，可能外发代码")
     args = ["rehearse" if offline else "dispatch", "--mode", mode, "--nodes", dev, audit]
     if not offline:
+        if kind == "rework":
+            args += ["--rework", "1"]
         args += ["--base", revision, "--reviewer", reviewer, "--execute", "--", *labels]
     return args
 
@@ -144,3 +173,39 @@ def invoke(panel, kind):
         panel.note = "已取消，未派发"
         return
     panel.launch("集群向导", [sys.executable, str(fleet.SOURCE / "router_cluster.py"), *args])
+
+
+def local_wizard(panel, kind):
+    launcher = ["bash", str(fleet.SOURCE / "codex.sh")]
+    try:
+        if kind == "project":
+            result = subprocess.run([*launcher, "project"], text=True, capture_output=True)
+            ops.require(result.returncode == 0, result.stderr.strip()[:120])
+            lines = result.stdout.splitlines()
+            confirm(panel, "新建 scripts/verify", lines[:-1], "仅创建文件，未安装依赖或运行项目代码")
+            return panel.launch("项目接入", [*launcher, "project", "--apply", lines[-1].split()[-1]])
+        import difflib
+        options = []
+        for name in router.preset_files():
+            try:
+                old, new, token = router.preset_change(name, kind == "restore")
+            except router.RouterError:
+                continue
+            if old is not None and old != new:
+                options.append((name, (name, old, new, token), "保留未选文件，旧版本会备份"))
+        name, old, new, token = choose(panel, "选择文件", options)
+        if name == "config.toml":
+            left, right = (router.tomllib.loads(v.decode()) for v in (old, new))
+            changes = [key for key in router.PRESET_CONFIG_KEYS
+                       if router._dotted_value(left, key) != router._dotted_value(right, key)]
+            lines = ["变更受管字段（隐藏值）", *changes, "文件格式或旧受管段也可能变化"]
+        else:
+            lines = list(difflib.unified_diff(old.decode().splitlines(), new.decode().splitlines(),
+                                              fromfile="当前本机", tofile="目标版本", n=1))
+        confirm(panel, ("恢复 " if kind == "restore" else "采用仓库版本 ") + name,
+                lines or ["换行符差异"], "替换所选文件，保留其他本机配置")
+        panel.launch("配置管理", [*launcher, "config", kind, name, token])
+    except Cancelled:
+        panel.note = "已取消，未写入"
+    except router.RouterError:
+        panel.note = "配置不可用，请先检查差异"

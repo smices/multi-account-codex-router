@@ -467,7 +467,7 @@ def main(argv):
     parser.add_argument("--account", type=number(999999))
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("tui")
-    for name, choices in (("security", ["doctor"]), ("context", ["doctor"]),
+    for name, choices in (("security", ["doctor"]), ("context", ["doctor", "inventory"]),
                           ("hooks", ["list", "test", "doctor", "sync"])):
         commands.add_parser(name).add_argument("action", choices=choices)
     tasks = commands.add_parser("tasks").add_subparsers(dest="action")
@@ -508,7 +508,9 @@ def main(argv):
         import router_diagnostics as diag
         if args.command == "hooks":
             return diag.hooks(args.action)
-        return diag.context() if args.command == "context" else diag.security()
+        if args.command == "context":
+            return diag.runtime_inventory() if args.action == "inventory" else diag.context()
+        return diag.security()
     return {"worktree": worktree, "tasks": manage, "run": execute, "retry": execute,
             "review": structured, "gate": gate}[args.command](args)
 

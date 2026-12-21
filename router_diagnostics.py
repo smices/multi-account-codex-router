@@ -1,5 +1,6 @@
 """Diagnostics and opt-in shared Skills management. Never evaluate a user's hook command."""
 import argparse
+import hashlib
 import sys
 import secrets
 import tempfile
@@ -173,7 +174,9 @@ def change_skill(action, name, target=None):
     require(not router.shared_disabled() and "skills" in router.shared_items(), "当前已关闭 Skills 共享")
     if action == "repair":
         require(active.is_symlink() and not active.exists(), "只能修复失效的共享链接")
-        new = Path(target).expanduser().resolve()
+        requested = Path(target).expanduser()
+        require(not requested.is_symlink() and not (requested / "SKILL.md").is_symlink(), "拒绝二次跳转")
+        new = requested.resolve()
         require(new.name == name and (new / "SKILL.md").is_file(), "请指定同名且含 SKILL.md 的目录")
         backup = router.SHARED_HOME / "skill-link-backups"
         require(not backup.is_symlink(), "备份目录异常")
@@ -186,7 +189,7 @@ def change_skill(action, name, target=None):
             link = Path(tmp) / "link"
             link.symlink_to(new)
             os.replace(link, active)
-        return
+        return saved
     source, dest = (active, disabled) if action == "disable" else (disabled, active)
     require(not os.path.lexists(dest), "目标已存在，未覆盖")
     if action == "install":
@@ -206,7 +209,66 @@ def repair_plan(directory):
     require(root.is_dir(), "请输入有效目录")
     return [name for name, kind, status, _ in catalog_rows()
             if kind == "active" and status == "失效链接"
-            and not (root / name).is_symlink() and (root / name / "SKILL.md").is_file()]
+            and not (root / name).is_symlink() and not (root / name / "SKILL.md").is_symlink()
+            and (root / name / "SKILL.md").is_file()]
+
+
+def repair_digest(directory, names):
+    root = Path(directory).expanduser().resolve()
+    digest = hashlib.sha256(os.fsencode(root))
+    for name in names:
+        for value in (name, os.readlink(catalogs()["active"] / name)):
+            digest.update(b"\0" + os.fsencode(value))
+        digest.update(hashlib.sha256((root / name / "SKILL.md").read_bytes()).digest())
+    return digest.hexdigest()
+
+
+def repair_group(directory, names):
+    root = Path(directory).expanduser().resolve()
+    done = []
+    try:
+        for name in names:
+            done.append((name, change_skill("repair", name, root / name)))
+    except BaseException:
+        for name, backup in reversed(done):
+            link = catalogs()["active"] / name
+            if link.is_symlink() and os.readlink(link) == str(root / name):
+                os.replace(backup, link)
+        raise
+
+
+def sources():
+    groups = {}
+    active = catalogs()["active"]
+    for name, kind, status, linked in catalog_rows():
+        if kind == "active" and linked:
+            path = active / name
+            parent = (path.parent / os.readlink(path)).parent.resolve()
+            groups.setdefault(parent, []).append(status)
+    for parent, statuses in sorted(groups.items()):
+        label = hashlib.sha256(os.fsencode(parent)).hexdigest()[:8]
+        revision = "不可用"
+        if parent.is_dir():
+            result = subprocess.run(["git", "-C", str(parent), "rev-parse", "--short=12", "HEAD"],
+                                    capture_output=True, timeout=5)
+            revision = result.stdout.decode().strip() if not result.returncode else "无 Git 信息"
+        print("来源", label, "链接", len(statuses), "异常", len(statuses)-statuses.count("已共享"),
+              "工作区版本", revision)
+    return 0
+
+
+def runtime_inventory():
+    cfg = tomllib.loads((router.SHARED_HOME / "config.toml").read_text())
+    for section in ("mcp_servers", "model_providers"):
+        items = cfg.get(section, {})
+        require(isinstance(items, dict), "配置格式异常")
+        print(section, len(items))
+        for name, item in sorted(items.items()):
+            if name.isprintable() and isinstance(item, dict):
+                status = "已禁用" if item.get("enabled") is False else "已配置"
+                print(" ", name[:64], status)
+    print("仅显示共享配置登记状态，未连接服务或读取凭据文件")
+    return 0
 
 
 def skills_cli(argv):
@@ -217,6 +279,8 @@ def skills_cli(argv):
     bulk.add_argument("directory")
     bulk.add_argument("--apply", action="store_true")
     bulk.add_argument("--expected", nargs="+")
+    bulk.add_argument("--digest")
+    commands.add_parser("sources")
     for op in ("check", "link", "disable", "enable", "install", "repair"):
         cmd = commands.add_parser(op)
         if op not in ("link", "check"):
@@ -224,6 +288,8 @@ def skills_cli(argv):
         if op == "repair":
             cmd.add_argument("directory")
     args = parser.parse_args(argv)
+    if args.action == "sources":
+        return sources()
     if args.action == "list":
         for name, kind, status, link in catalog_rows():
             if args.query.casefold() in name.casefold():
@@ -233,13 +299,13 @@ def skills_cli(argv):
         if args.action == "repair-all":
             names = repair_plan(args.directory)
             if not args.apply:
-                print("预览，可修复", len(names), "项")
+                print("预览，可修复", len(names), "项 · --digest", repair_digest(args.directory, names))
                 for name in names:
                     print(name)
                 return 0
             require(args.expected is None or args.expected == names, "预览后匹配项已变化，请重新确认")
-            for name in names:
-                change_skill("repair", name, Path(args.directory).expanduser() / name)
+            require(not args.digest or args.digest == repair_digest(args.directory, names), "链接或入口已变化，请重新预览")
+            repair_group(args.directory, names)
             print("已修复", len(names), "项。原链接已备份")
             return 0
         if args.action in ("check", "link"):
