@@ -21,7 +21,7 @@ func TestResponsiveDashboard(t *testing.T) {
 			for _, h := range []int{13, 14, 16, 17, 18, 19, 20, 24, 35} {
 				screen := drawBoard(b, 43, w, h, c, "")
 				lines := strings.Split(strings.TrimSuffix(screen, "\n"), "\n")
-				if len(lines) > h || !strings.Contains(screen, "Q 退出") {
+				if len(lines) > h || !strings.Contains(screen, "任务队列") || strings.Contains(screen, "Q 退出") {
 					t.Fatalf("%dx%d height or controls: %d", w, h, len(lines))
 				}
 				for _, s := range lines {
@@ -39,8 +39,11 @@ func TestResponsiveDashboard(t *testing.T) {
 func TestMenuLayouts(t *testing.T) {
 	for _, w := range []int{36, 46, 60, 80, 98, 130} {
 		for page := 1; page <= 7; page++ {
-			items := menuItems(page)
-			view := chooser{title: "🚀 " + pageNames[page-1], index: len(items) - 1, w: w, h: 14, page: page, items: items}.View()
+			var items []option
+			for i := 0; i < page*3; i++ {
+				items = append(items, option{fmt.Sprintf("测试选项 %d", i), "", strings.Repeat("说明 ", 20)})
+			}
+			view := chooser{title: "🚀 选择", index: len(items) - 1, w: w, h: 14, items: items}.View()
 			if strings.Count(view, "\n") > 13 || !strings.Contains(view, "▸") {
 				t.Fatalf("unreachable menu %d at %d", page, w)
 			}

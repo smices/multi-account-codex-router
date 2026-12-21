@@ -30,7 +30,7 @@ func run(args []string) (err error) {
 		fmt.Print(usage)
 		return nil
 	}
-	management := slices.Contains([]string{"account", "config", "status", "update", "vault", "local", "fleet", "cluster", "doctor", "tasks", "worktree", "dashboard", "acceptance", "deck", "tui", "console", "security", "context", "hooks", "skills", "project", "metrics", "resume-task", "run", "retry", "runners", "gate", "verify", "review"}, op)
+	management := slices.Contains([]string{"account", "config", "status", "update", "router-version", "workbench", "vault", "local", "fleet", "cluster", "doctor", "tasks", "worktree", "dashboard", "acceptance", "deck", "tui", "console", "security", "context", "hooks", "skills", "project", "metrics", "resume-task", "run", "retry", "runners", "gate", "verify", "review"}, op)
 	if management {
 		for _, arg := range rest {
 			if arg == "--" {
@@ -60,21 +60,34 @@ func run(args []string) (err error) {
 	case "vault":
 		return vaultCommand(rest)
 	case "console":
-		return console(rest, p.accountID)
-	case "tui":
-		if len(rest) == 1 && rest[0] == "--classic" {
-			return panelCommand(nil, p.accountID)
+		return console(rest, p)
+	case "tui", "panel":
+		if len(rest) == 1 && ((op == "tui" && rest[0] == "--classic") || (op == "panel" && rest[0] == "6")) {
+			rest = nil
 		}
-		return console(rest, p.accountID)
-	case "panel":
-		return panelCommand(rest, p.accountID)
+		if len(rest) != 0 {
+			return commandError(2, "用法：tui。工程操作请使用对应 CLI 命令")
+		}
+		return accountPicker(p)
+	case "workbench":
+		return workbenchCommand(rest)
+	case "router-version":
+		if len(rest) != 0 {
+			return commandError(2, "router-version 不接受额外参数")
+		}
+		hash := clusterRelease()
+		if hash == "" {
+			return errors.New("无法读取 Router 版本")
+		}
+		fmt.Println("Codex Router · SHA256", hash)
+		return nil
 	case "local":
 		return localCommand(rest)
 	case "fleet":
 		return fleetCommand(rest)
 	case "cluster":
 		if len(rest) == 1 && rest[0] == "wizard" {
-			return panelCommand([]string{"5"}, 0)
+			return clusterWizard()
 		}
 		if len(rest) > 0 && slices.Contains([]string{"rehearse", "dispatch", "integrate", "resume"}, rest[0]) {
 			defer keepAwake()()

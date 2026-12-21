@@ -3,6 +3,7 @@ package main
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -461,7 +462,7 @@ func runCodexLogin(home string) error {
 		return err
 	}
 	cmd := exec.Command(codex, "-c", `cli_auth_credentials_store="file"`, "login", "--device-auth")
-	cmd.Env = append(os.Environ(), "CODEX_HOME="+home)
+	cmd.Env = setEnv(os.Environ(), "CODEX_HOME", home)
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
 	if err := cmd.Run(); err != nil {
 		var exitErr *exec.ExitError
@@ -1085,12 +1086,20 @@ func setEnv(env []string, key, value string) []string {
 	return append(result, prefix+value)
 }
 
+var errAccountExpired = errors.New("认证已失效，请重新登录")
+
 func appServerRequest(home string) (appServerDetails, error) {
+	return appServerRequestContext(context.Background(), home)
+}
+
+func appServerRequestContext(parent context.Context, home string) (appServerDetails, error) {
+	ctx, cancel := context.WithCancel(parent)
+	defer cancel()
 	codex, err := requireCodex()
 	if err != nil {
 		return appServerDetails{}, errors.New("无法启动额度服务")
 	}
-	cmd := exec.Command(codex, "app-server", "-c", `cli_auth_credentials_store="file"`)
+	cmd := exec.CommandContext(ctx, codex, "app-server", "-c", `cli_auth_credentials_store="file"`)
 	cmd.Env = setEnv(os.Environ(), "CODEX_HOME", home)
 	cmd.Stderr = io.Discard
 	stdout, err := cmd.StdoutPipe()
@@ -1111,10 +1120,18 @@ func appServerRequest(home string) (appServerDetails, error) {
 		for scanner.Scan() {
 			var message M
 			if json.Unmarshal(scanner.Bytes(), &message) == nil {
-				lines <- appServerRead{Message: message}
+				select {
+				case lines <- appServerRead{Message: message}:
+				case <-ctx.Done():
+					return
+				}
 			}
 		}
-		lines <- appServerRead{Err: scanner.Err()}
+		select {
+		case lines <- appServerRead{Err: scanner.Err()}:
+		case <-ctx.Done():
+			return
+		}
 		close(lines)
 	}()
 	defer func() {
@@ -1155,6 +1172,9 @@ func appServerRequest(home string) (appServerDetails, error) {
 			}
 			timer := time.NewTimer(remaining)
 			select {
+			case <-ctx.Done():
+				timer.Stop()
+				return ctx.Err()
 			case response, ok := <-lines:
 				timer.Stop()
 				if !ok || response.Err != nil {
@@ -1193,7 +1213,7 @@ func appServerRequest(home string) (appServerDetails, error) {
 		return appServerDetails{Account: account}, nil
 	}
 	if account == nil && accountResult["requiresOpenaiAuth"] == true {
-		return appServerDetails{}, errors.New("认证已失效，请重新登录")
+		return appServerDetails{}, errAccountExpired
 	}
 	for _, response := range []M{responses[2], responses[3]} {
 		if raw, exists := response["error"]; exists {
@@ -1203,7 +1223,7 @@ func appServerRequest(home string) (appServerDetails, error) {
 			}
 			normalized := strings.ToLower(message)
 			if strings.Contains(normalized, "authentication required") || strings.Contains(normalized, "not authenticated") || strings.Contains(normalized, "authorization required") || strings.Contains(normalized, "token expired") || strings.Contains(normalized, "invalid token") {
-				return appServerDetails{}, errors.New("认证已失效，请重新登录")
+				return appServerDetails{}, errAccountExpired
 			}
 			if message == "" {
 				message = "服务端返回错误"
@@ -1214,12 +1234,17 @@ func appServerRequest(home string) (appServerDetails, error) {
 	return appServerDetails{Account: account, Limits: obj(responses[3]["result"])}, nil
 }
 
-func remainingQuota(limits M) float64 {
+func codexQuotaBucket(limits M) M {
 	buckets := obj(limits["rateLimitsByLimitId"])
 	bucket := obj(buckets["codex"])
 	if bucket == nil || len(bucket) == 0 {
 		bucket = obj(limits["rateLimits"])
 	}
+	return bucket
+}
+
+func remainingQuota(limits M) float64 {
+	bucket := codexQuotaBucket(limits)
 	remaining := 101.0
 	for _, windowName := range []string{"primary", "secondary"} {
 		window := obj(bucket[windowName])

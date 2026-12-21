@@ -141,7 +141,7 @@ func deckDoctor() error {
 		return err
 	}
 	if !ok {
-		return errors.New("请在工作台选择安装会话工具")
+		return errors.New("请运行 deck doctor 检查会话工具，按需使用 deck install --apply 安装")
 	}
 	for _, check := range []struct{ args, options []string }{
 		{[]string{"add", "--help"}, []string{"-cmd", "-json", "-title-lock", "-no-identity", "-no-parent", "-worktree", "-new-branch", "-location"}},

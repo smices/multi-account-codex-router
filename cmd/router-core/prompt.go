@@ -133,3 +133,12 @@ func catchCancel(err *error) {
 		*err = uiCancel
 	}
 }
+
+func eraseLast(s string) string {
+	g := uniseg.NewGraphemes(s)
+	last := 0
+	for g.Next() {
+		last, _ = g.Positions()
+	}
+	return s[:last]
+}

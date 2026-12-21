@@ -23,8 +23,8 @@ import (
 
 const nodePacketLimit = 512 << 20
 
-var nodeToolNames = []string{"git", "node", "npm", "rtk", "codex", "opencode", "hapi", "uv"}
-var nodeRequiredTools = []string{"git", "node", "npm", "codex"}
+var nodeToolNames = []string{"git", "rtk", "codex", "opencode", "hapi", "uv"}
+var nodeRequiredTools = []string{"git", "codex"}
 var nodeSyncOptionalTools = map[string]bool{"rtk": true, "opencode": true, "hapi": true, "uv": true}
 
 func nodeHome() string { return homeDir() }

@@ -1,0 +1,353 @@
+package main
+
+import (
+	"bytes"
+	"compress/gzip"
+	"context"
+	"crypto/sha256"
+	"crypto/subtle"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"os"
+	"os/exec"
+	"os/signal"
+	"path/filepath"
+	"regexp"
+	"runtime"
+	"strings"
+	"sync"
+	"syscall"
+	"time"
+
+	resources "router.local/core"
+)
+
+const webControl = ".workbench.sock"
+
+type workbench struct {
+	host           string
+	html           []byte
+	policy         string
+	mu             sync.Mutex
+	code, token    string
+	until, expires time.Time
+	attempts       int
+	vault          os.FileInfo
+}
+
+func newWorkbench(host string) (*workbench, error) {
+	z, err := gzip.NewReader(bytes.NewReader(resources.Workbench))
+	if err != nil {
+		return nil, err
+	}
+	defer z.Close()
+	page, err := io.ReadAll(z)
+	if err != nil {
+		return nil, err
+	}
+	// Only the exact scripts that shipped with this binary may run.
+	hashes := ""
+	for _, m := range regexp.MustCompile("(?s)<script[^>]*>(.*?)</script>").FindAllSubmatch(page, -1) {
+		h := sha256.Sum256(m[1])
+		hashes += " 'sha256-" + base64.StdEncoding.EncodeToString(h[:]) + "'"
+	}
+	if hashes == "" {
+		return nil, errors.New("工作台资源不完整")
+	}
+	policy := "default-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'; img-src 'self' data:; connect-src 'self'; style-src 'unsafe-inline'; script-src" + hashes
+	return &workbench{host: host, html: page, policy: policy}, nil
+}
+func (w *workbench) issue() string {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.code = randomHex(6)
+	w.until = time.Now().Add(2 * time.Minute)
+	w.attempts = 5
+	return w.code
+}
+func (w *workbench) pair(code string) string {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.code == "" || w.attempts <= 0 || !time.Now().Before(w.until) {
+		return ""
+	}
+	w.attempts--
+	if subtle.ConstantTimeCompare([]byte(w.code), []byte(code)) != 1 {
+		return ""
+	}
+	w.code = ""
+	w.token = randomHex(32)
+	w.expires = time.Now().Add(8 * time.Hour)
+	w.vault, _ = os.Lstat(privatePath(".vault.sock"))
+	return w.token
+}
+func (w *workbench) authorized(token string) bool {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.token == "" || subtle.ConstantTimeCompare([]byte(token), []byte(w.token)) != 1 || !time.Now().Before(w.expires) {
+		return false
+	}
+	// A lock followed by a rapid re-unlock still replaces the vault socket.
+	if protected() {
+		current, err := os.Lstat(privatePath(".vault.sock"))
+		if err != nil || w.vault == nil || !os.SameFile(w.vault, current) || !isUnlocked() {
+			w.token = ""
+			return false
+		}
+	}
+	return true
+}
+
+func (w *workbench) ServeHTTP(out http.ResponseWriter, r *http.Request) {
+	out.Header().Set("Cache-Control", "no-store")
+	out.Header().Set("Content-Security-Policy", w.policy)
+	out.Header().Set("Referrer-Policy", "no-referrer")
+	out.Header().Set("X-Content-Type-Options", "nosniff")
+	origin := "http://" + w.host
+	if r.Host != w.host || r.URL.RawQuery != "" || r.Header.Get("Origin") != "" && r.Header.Get("Origin") != origin || r.Header.Get("Sec-Fetch-Site") == "cross-site" {
+		out.WriteHeader(http.StatusForbidden)
+		return
+	}
+	if r.URL.Path == "/" && r.Method == "GET" {
+		out.Header().Set("Content-Type", "text/html; charset=utf-8")
+		_, _ = out.Write(w.html)
+		return
+	}
+	out.Header().Set("Content-Type", "application/json")
+	if r.URL.Path == "/api/v1/pair" && r.Method == "POST" {
+		if r.Header.Get("Origin") != origin || r.Header.Get("Content-Type") != "application/json" {
+			out.WriteHeader(403)
+			return
+		}
+		var in struct {
+			Code string `json:"code"`
+		}
+		b, err := io.ReadAll(http.MaxBytesReader(out, r.Body, 256))
+		if err != nil || json.Unmarshal(b, &in) != nil {
+			out.WriteHeader(400)
+			return
+		}
+		if protected() && !isUnlocked() {
+			out.WriteHeader(423)
+			return
+		}
+		token := w.pair(in.Code)
+		if token == "" {
+			out.WriteHeader(401)
+			return
+		}
+		_ = json.NewEncoder(out).Encode(M{"token": token})
+		return
+	}
+	if r.URL.Path != "/api/v1/state" && r.URL.Path != "/api/v1/logout" {
+		out.WriteHeader(404)
+		return
+	}
+	token, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
+	if !ok || !w.authorized(token) {
+		out.WriteHeader(401)
+		return
+	}
+	if r.URL.Path == "/api/v1/logout" {
+		if r.Method != "POST" || r.Header.Get("Origin") != origin {
+			out.WriteHeader(403)
+			return
+		}
+		w.mu.Lock()
+		if token == w.token {
+			w.token = ""
+		}
+		w.mu.Unlock()
+		out.WriteHeader(204)
+		return
+	}
+	if r.Method != "GET" {
+		out.WriteHeader(405)
+		return
+	}
+	state, err := workbenchState()
+	if !w.authorized(token) {
+		out.WriteHeader(401)
+		return
+	}
+	if err != nil {
+		out.WriteHeader(503)
+		return
+	}
+	_ = json.NewEncoder(out).Encode(state)
+}
+
+// Deliberately project a small set of fields. Neither raw account config,
+// task logs, command lines nor Codex session contents belong in the API.
+func workbenchState() (M, error) {
+	b, e := localOverview(false)
+	if e != nil {
+		return nil, e
+	}
+	_, accounts, e := readAccountConfig()
+	if e != nil {
+		return nil, e
+	}
+	def := defaultAccountID(accounts)
+	users := []M{}
+	for _, a := range accounts {
+		users = append(users, M{"id": a.ID, "alias": cleanUI(a.Name), "default": a.ID == def, "paused": a.Paused, "auth": hasAuth(a)})
+	}
+	jobs := []M{}
+	for _, j := range b.Jobs {
+		group := "pending"
+		switch j.Phase {
+		case "failed", "blocked", "rejected", "retry":
+			group = "attention"
+		case "done", "ready", "passed":
+			group = "done"
+		default:
+			if activePhase(j.Phase) || j.Phase == "queued" {
+				group = "running"
+			}
+		}
+		project := filepath.Base(j.localRoot)
+		jobs = append(jobs, M{"id": j.ID, "project": project, "title": cleanUI(strings.TrimPrefix(j.Title, project+" · ")), "phase": stageText(j.Phase), "group": group, "developer": j.Developer, "reviewer": j.Auditor, "base": j.Sha[:min(12, len(j.Sha))], "accept": cleanUI(j.accept)})
+	}
+	skills := []M{}
+	catalog, err := skillsCatalog()
+	for _, s := range catalog {
+		skills = append(skills, M{"name": s.name, "status": s.status, "kind": s.kind})
+	}
+	return M{"service": b.Service, "accounts": users, "tasks": jobs, "skills": skills, "skillsError": err != nil, "encrypted": protected(), "scheduler": held(privatePath("scheduler.lock"))}, nil
+}
+
+type webReply struct{ URL, Code string }
+
+func serveWebControl(ctx context.Context, l net.Listener, w *workbench, stop context.CancelFunc) {
+	for ctx.Err() == nil {
+		c, e := l.Accept()
+		if e != nil {
+			return
+		}
+		_ = c.SetDeadline(time.Now().Add(2 * time.Second))
+		var op string
+		if json.NewDecoder(io.LimitReader(c, 128)).Decode(&op) == nil {
+			reply := webReply{URL: "http://" + w.host}
+			if op == "open" {
+				reply.Code = w.issue()
+			}
+			_ = json.NewEncoder(c).Encode(reply)
+			if op == "stop" {
+				stop()
+			}
+		}
+		_ = c.Close()
+	}
+}
+
+func webClient(path, op string) (webReply, error) {
+	var reply webReply
+	if e := owned(path, os.ModeSocket); e != nil {
+		return reply, e
+	}
+	c, e := net.DialTimeout("unix", path, time.Second)
+	if e != nil {
+		return reply, e
+	}
+	defer c.Close()
+	_ = c.SetDeadline(time.Now().Add(3 * time.Second))
+	if e = json.NewEncoder(c).Encode(op); e != nil {
+		return reply, e
+	}
+	e = json.NewDecoder(io.LimitReader(c, 512)).Decode(&reply)
+	if e == nil && !regexp.MustCompile(`^http://127\.0\.0\.1:[0-9]+$`).MatchString(reply.URL) {
+		e = errors.New("无效工作台地址")
+	}
+	return reply, e
+}
+func showWeb(reply webReply, open bool) {
+	fmt.Println("本机工作台", reply.URL)
+	if reply.Code == "" {
+		return
+	}
+	fmt.Println("一次性配对码（2 分钟内有效）", reply.Code)
+	if open && runtime.GOOS == "darwin" {
+		if exec.Command("/usr/bin/open", reply.URL).Run() != nil {
+			fmt.Println("请使用本机浏览器访问上方地址")
+		}
+	}
+}
+func workbenchCommand(args []string) error {
+	op, open := "open", true
+	if len(args) == 1 {
+		switch args[0] {
+		case "status", "stop":
+			op = args[0]
+		case "--no-open":
+			open = false
+		default:
+			return commandError(2, "用法：workbench [--no-open|status|stop]")
+		}
+	} else if len(args) != 0 {
+		return commandError(2, "用法：workbench [--no-open|status|stop]")
+	}
+	path := privatePath(webControl)
+	if owned(privatePath(""), os.ModeDir) == nil {
+		if reply, e := webClient(path, op); e == nil {
+			if op == "stop" {
+				fmt.Println("已请求停止工作台")
+				return nil
+			}
+			showWeb(reply, open)
+			return nil
+		}
+	}
+	if op != "open" {
+		return errors.New("本机工作台未运行或不可达")
+	}
+	if e := privateRoot(); e != nil {
+		return e
+	}
+	release, e := lockFile(privatePath("workbench.lock"), true)
+	if e != nil {
+		return errors.New("工作台正在启动或退出，请稍后重试")
+	}
+	defer release()
+	if existsEntry(path) {
+		if e = owned(path, os.ModeSocket); e != nil {
+			return e
+		}
+		if e = os.Remove(path); e != nil {
+			return e
+		}
+	}
+	control, e := net.Listen("unix", path)
+	if e != nil {
+		return e
+	}
+	defer control.Close()
+	if e = os.Chmod(path, 0600); e != nil {
+		return e
+	}
+	listener, e := net.Listen("tcp4", "127.0.0.1:0")
+	if e != nil {
+		return e
+	}
+	defer listener.Close()
+	w, e := newWorkbench(listener.Addr().String())
+	if e != nil {
+		return e
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	srv := &http.Server{Handler: w, ReadTimeout: 5 * time.Second, WriteTimeout: 30 * time.Second, IdleTimeout: 45 * time.Second, MaxHeaderBytes: 8192}
+	go serveWebControl(ctx, control, w, stop)
+	go func() { <-ctx.Done(); _ = srv.Close() }()
+	showWeb(webReply{"http://" + w.host, w.issue()}, open)
+	fmt.Println("保持此终端运行 · Ctrl+C 停止 · 重新配对请再次运行 workbench")
+	if e = srv.Serve(listener); e != nil && !errors.Is(e, http.ErrServerClosed) {
+		return e
+	}
+	return nil
+}

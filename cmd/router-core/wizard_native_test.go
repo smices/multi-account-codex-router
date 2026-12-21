@@ -66,11 +66,11 @@ func TestTerminalPreferences(t *testing.T) {
 	t.Setenv("NO_COLOR", "1")
 	t.Setenv("CODEX_ROUTER_COLOR", "")
 	t.Setenv("CODEX_ROUTER_EMOJI", "0")
-	if ansiEnabled() || strings.Contains(tabs(100, 1, false), "🏠") {
+	if ansiEnabled() || strings.Contains((picker{w: 100, h: 18}).View(), "👤") {
 		t.Fatal("terminal preferences ignored")
 	}
 	t.Setenv("CODEX_ROUTER_COLOR", "always")
-	if !ansiEnabled() || !strings.Contains(tabs(100, 1, true), "\x1b[") {
+	if !ansiEnabled() || !strings.Contains((picker{w: 100, h: 18}).View(), "\x1b[") {
 		t.Fatal("color override ignored")
 	}
 	if !deckCommand.MatchString(deckStandalone+" -a 3") || deckCommand.MatchString(deckStandalone+"; exit") {

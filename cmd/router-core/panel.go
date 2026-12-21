@@ -9,7 +9,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"sort"
 	"strconv"
 	"strings"
 	"unicode"
@@ -18,13 +17,12 @@ import (
 
 type option struct{ label, value, hint string }
 type chooser struct {
-	title             string
-	items             []option
-	index, w, h, page int
-	done              bool
-	filter            string
-	search            bool
-	nextPage          int
+	title       string
+	items       []option
+	index, w, h int
+	done        bool
+	filter      string
+	search      bool
 }
 
 func (c chooser) Init() tea.Cmd { return nil }
@@ -48,9 +46,6 @@ func (c chooser) View() string {
 	items := c.filtered()
 	title := glyph("🧭 ", "") + c.title
 	var rows []string
-	if c.page > 0 {
-		rows = append(rows, tabs(w, c.page, color))
-	}
 	if c.search || c.filter != "" {
 		rows = append(rows, paint(color, orange, trimCells("/ "+c.filter+"▏", w)))
 	}
@@ -64,12 +59,6 @@ func (c chooser) View() string {
 	h := c.h - 3 - len(rows)
 	rows = append(rows, actionBox(title, items, c.index, w, h, true, color)...)
 	help := "↑↓ 选择  ↵ 确认  / 筛选  Esc 返回"
-	if c.page > 0 && w >= 55 {
-		help += "   ←→ 切换分组"
-	}
-	if c.page > 0 && w >= 88 {
-		help += "   P 项目   A 账号   T 任务"
-	}
 	if c.search {
 		help = "↵ 应用筛选  Esc 清除"
 	}
@@ -82,6 +71,9 @@ func (c chooser) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		c.w, c.h = v.Width, v.Height
 	case tea.KeyMsg:
 		k := v.String()
+		if v.Paste && !c.search {
+			return c, nil
+		}
 		if k == "ctrl+c" {
 			return c, tea.Quit
 		}
@@ -123,11 +115,6 @@ func (c chooser) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			if n > 0 {
 				c.index = (c.index + 1) % n
 			}
-		case "p", "a", "t":
-			if c.page > 0 {
-				c.nextPage = map[string]int{"p": 8, "a": 9, "t": 10}[k]
-				return c, tea.Quit
-			}
 		case "pgdown":
 			c.index = min(max(n-1, 0), c.index+max(1, c.h-9))
 		case "pgup":
@@ -141,18 +128,7 @@ func (c chooser) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				c.done = true
 				return c, tea.Quit
 			}
-		case "left", "h", "right", "l", "tab", "1", "2", "3", "4", "5", "6", "7":
-			if c.page > 0 {
-				switch k {
-				case "left", "h":
-					c.nextPage = (c.page+5)%7 + 1
-				case "right", "l", "tab":
-					c.nextPage = c.page%7 + 1
-				default:
-					c.nextPage = num(k)
-				}
-				return c, tea.Quit
-			}
+
 		}
 	}
 	return c, nil
@@ -160,9 +136,9 @@ func (c chooser) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 var uiCancel = errors.New("已取消")
 
-func chooseScreen(title string, items []option, page, index int) (int, int, error) {
+func pickUI(title string, items []option) (string, error) {
 	if len(items) == 0 {
-		return 0, 0, errors.New("没有可选项目")
+		return "", errors.New("没有可选项目")
 	}
 	if !term.IsTerminal(int(os.Stdin.Fd())) {
 		fmt.Println(title)
@@ -171,36 +147,21 @@ func chooseScreen(title string, items []option, page, index int) (int, int, erro
 		}
 		n := num(askText("请选择编号"))
 		if n < 1 || n > len(items) {
-			return 0, 0, uiCancel
+			return "", uiCancel
 		}
-		return n - 1, 0, nil
+		return items[n-1].value, nil
 	}
-	result, e := tea.NewProgram(chooser{title: title, items: items, page: page, index: index}, tea.WithAltScreen()).Run()
-	if e != nil {
-		return 0, 0, e
-	}
-	end := result.(chooser)
-	if end.nextPage > 0 {
-		return 0, end.nextPage, nil
-	}
-	if !end.done {
-		return 0, 0, uiCancel
-	}
-	it := end.filtered()[end.index]
-	for i, v := range items {
-		if v == it {
-			return i, 0, nil
-		}
-	}
-	return 0, 0, uiCancel
-}
-func pickUI(title string, items []option) (string, error) {
-	index, _, e := chooseScreen(title, items, 0, 0)
+	result, e := tea.NewProgram(chooser{title: title, items: items}, tea.WithAltScreen()).Run()
 	if e != nil {
 		return "", e
 	}
-	return items[index].value, nil
+	end := result.(chooser)
+	if !end.done {
+		return "", uiCancel
+	}
+	return end.filtered()[end.index].value, nil
 }
+
 func validGoal(v string) bool {
 	return strings.TrimSpace(v) != "" && utf8.RuneCountInString(v) <= 500 && strings.IndexFunc(v, func(r rune) bool { return !unicode.IsPrint(r) }) < 0
 }
@@ -237,17 +198,6 @@ func uiExec(args ...string) error {
 	cmd.Stderr = os.Stderr
 	return cmd.Run()
 }
-func uiPause(e error) {
-	if errors.Is(e, uiCancel) {
-		return
-	}
-	if e != nil {
-		fmt.Println(paint(ansiEnabled(), rose, "  "+cleanUI(e.Error())))
-	}
-	if term.IsTerminal(int(os.Stdin.Fd())) {
-		askText("按回车返回")
-	}
-}
 func selectMachine(title string, all bool, omit string) (string, error) {
 	names, e := registeredNames()
 	if e != nil {
@@ -275,32 +225,20 @@ func machineSelector() error {
 	}
 	return clusterCommand(args)
 }
-func selectAccount(title string, auto, paused bool) (string, error) {
+func selectAccount(title string) (string, error) {
 	_, accounts, e := readAccountConfig()
 	if e != nil {
 		return "", e
 	}
-	var options []option
-	if auto {
-		options = append(options, option{"自动选择", "", "使用可用账号，优先保留独立审核"})
-	}
+	options := []option{{"自动选择", "", "使用可用账号，优先保留独立审核"}}
 	def := defaultAccountID(accounts)
 	for _, a := range accounts {
-		if a.Paused && !paused {
+		if a.Paused || !hasAuth(a) {
 			continue
 		}
 		hint := "可路由"
 		if a.ID == def {
 			hint = "默认账号"
-		}
-		if a.Paused {
-			hint = "已暂停"
-		}
-		if !regular(filepath.Join(a.Home, "auth.json")) {
-			if !paused {
-				continue
-			}
-			hint += " · 缺少授权文件"
 		}
 		options = append(options, option{fmt.Sprintf("#%d   %s", a.ID, a.Name), strconv.Itoa(a.ID), hint})
 	}
@@ -376,11 +314,11 @@ func localWizard() error {
 	}
 	d, r := "", ""
 	if mode != "save" {
-		d, e = selectAccount("选择开发账号", true, false)
+		d, e = selectAccount("选择开发账号")
 		if e != nil {
 			return e
 		}
-		r, e = selectAccount("选择只读审核账号", true, false)
+		r, e = selectAccount("选择只读审核账号")
 		if e != nil {
 			return e
 		}
@@ -431,149 +369,20 @@ func localWizard() error {
 	}
 	return nil
 }
-func chooseTask() (string, error) {
-	root, e := repoTop()
-	if e != nil {
-		return "", e
-	}
-	m, e := loadProject(localProjectPath(root))
-	if e != nil {
-		return "", e
-	}
-	options := []option{}
-	for k, t := range obj(m["tasks"]) {
-		item := obj(t)
-		options = append(options, option{"#" + k + "   " + str(item["label"]), k, stageText(str(item["phase"]))})
-	}
-	sort.Slice(options, func(i, j int) bool { return num(options[i].value) > num(options[j].value) })
-	return pickUI("选择当前项目任务", options)
-}
-func uiAction(args []string) error {
-	if len(args) == 0 {
-		return uiCancel
-	}
-	switch args[0] {
-	case "m":
-		return machineSelector()
-	case "n":
-		return localWizard()
-	case "u":
-		return vaultCommand([]string{"unlock"})
-	case "x":
-		if confirmUI("锁定将中断正在运行的本机任务，确认？") {
-			return vaultCommand([]string{"lock"})
-		}
-	case "e":
-		if confirmUI("确认信任项目并执行隔离验收？") {
-			return uiExec("acceptance", "full")
-		}
-	case "i":
-		if len(args) == 2 && confirmUI("在当前项目新建候选分支，不切换或合并？") {
-			return fleetReceive(args[1])
-		}
-	case "?":
-		fmt.Println("  1 工作台   2 任务   3 质量   4 环境   5 多机   6 账号   7 Skills\n  N 本机任务   M 已登记设备   F 切换看板   E 项目验收   I 导入候选\n  ↑↓ 选择   ↵ 详情   R 刷新   L 实时额度   U 解锁   X 锁定   Q 返回\n  功能菜单内用 / 筛选，← → 切换分组。")
-		return nil
-	}
-	return uiCancel
-}
-func detailUI(fleet, id string) error {
-	fn := localOverview
-	if fleet == "true" {
-		fn = fleetOverview
-	}
-	b, e := fn(false)
+
+func openProject(root string) error {
+	old, e := os.Getwd()
 	if e != nil {
 		return e
 	}
-	for _, j := range b.Jobs {
-		if j.ID == id {
-			fmt.Println(paint(ansiEnabled(), primary, "  "+cleanUI(j.Title)))
-			fmt.Println("  " + stageText(j.Phase) + "  ·  " + cleanUI(j.Developer+" → "+j.Auditor) + "   " + cleanUI(j.Sha))
-			if j.Error != "" {
-				fmt.Println("  " + cleanUI(j.Error))
-			}
-			for _, d := range j.Details {
-				fmt.Println("  " + cleanUI(d.Severity+"  "+d.Detail))
-			}
-			if strings.HasPrefix(id, "本项目-") {
-				return uiExec("tasks", "show", strings.TrimPrefix(id, "本项目-"))
-			}
-			return nil
-		}
+	if e = os.Chdir(root); e != nil {
+		return e
 	}
-	return errors.New("任务已变化，请刷新")
-}
-func panelCommand(a []string, initial int) error {
-	if len(a) >= 2 && a[0] == "action" {
-		uiPause(uiAction(a[1:]))
-		return nil
-	}
-	if len(a) == 3 && a[0] == "detail" {
-		uiPause(detailUI(a[1], a[2]))
-		return nil
-	}
-	page := 1
-	if len(a) > 0 {
-		page = num(a[0])
-	}
-	if page < 1 || page > 7 {
-		return errors.New("无效分组")
-	}
-	idx := 0
-	account := ""
-	if initial > 0 {
-		account = strconv.Itoa(initial)
-	}
-	for {
-		items := menuItems(page)
-		title := "CODEX ROUTER  /  " + pageNames[page-1]
-		if account != "" {
-			title += " · #" + account
+	if _, e = repoTop(); e != nil {
+		if restore := os.Chdir(old); restore != nil {
+			return restore
 		}
-		i, next, e := chooseScreen(title, items, page, idx)
-		if e != nil {
-			if errors.Is(e, uiCancel) {
-				return nil
-			}
-			return e
-		}
-		if next > 7 {
-			switch next {
-			case 8:
-				if e := selectProject(); e != nil {
-					uiPause(e)
-				}
-			case 9:
-				if v, e := selectAccount("本次面板使用的账号", true, false); e == nil {
-					account = v
-				} else {
-					uiPause(e)
-				}
-			case 10:
-				uiPause(runMenu(option{value: "tasks show ID"}, account))
-			}
-			continue
-		}
-		if next != 0 {
-			page, idx = next, 0
-			continue
-		}
-		idx = i
-		entry := items[i]
-		if entry.value == "@pick" {
-			v, e := selectAccount("本次面板使用的账号", true, false)
-			if e == nil {
-				account = v
-			}
-			continue
-		}
-		if entry.value == "@projectdir" {
-			if e := selectProject(); e != nil {
-				uiPause(e)
-			}
-			continue
-		}
-		uiPause(runMenu(entry, account))
+		return e
 	}
+	return nil
 }

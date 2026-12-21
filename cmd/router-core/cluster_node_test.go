@@ -78,7 +78,7 @@ func TestNodeFramingAndPeerGate(t *testing.T) {
 
 func TestPythonAndUVAreNotRequiredNodeTools(t *testing.T) {
 	for _, name := range nodeRequiredTools {
-		if name == "python3" || name == "uv" {
+		if name == "python3" || name == "uv" || name == "node" || name == "npm" {
 			t.Fatalf("optional tool %q became required", name)
 		}
 	}

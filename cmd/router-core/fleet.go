@@ -16,7 +16,7 @@ import (
 func registeredNames() ([]string, error) {
 	m, e := readMap(dataPath("cluster", "nodes.json"))
 	if e != nil || len(m) == 0 {
-		return nil, errors.New("未登记执行节点，按 5 添加设备")
+		return nil, errors.New("未登记执行节点，使用 cluster wizard 添加设备")
 	}
 	var names []string
 	for n := range m {

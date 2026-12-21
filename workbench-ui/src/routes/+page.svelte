@@ -1,0 +1,389 @@
+<script lang="ts">
+  import '../app.css';
+  import { onMount } from 'svelte';
+  import { Button } from '$lib/components/ui/button';
+  import { Input } from '$lib/components/ui/input';
+  import { Badge } from '$lib/components/ui/badge';
+  import {
+    Boxes,
+    ListChecks,
+    Users,
+    Puzzle,
+    Monitor,
+    RefreshCw,
+    LogOut,
+    ArrowRight,
+    ChevronRight,
+    ShieldCheck,
+    Terminal,
+    CircleAlert,
+    CircleCheck,
+    Layers,
+    Activity,
+    Search,
+    Copy,
+    Check,
+    GitCommitHorizontal,
+    X,
+  } from '@lucide/svelte';
+
+  type Task = {
+    id: string;
+    project: string;
+    title: string;
+    phase: string;
+    group: string;
+    developer: string;
+    reviewer: string;
+    base: string;
+    accept: string;
+  };
+  type State = {
+    service: string;
+    encrypted: boolean;
+    scheduler: boolean;
+    accounts: { id: number; alias: string; default: boolean; paused: boolean; auth: boolean }[];
+    skills: { name: string; status: string; kind: string }[];
+    skillsError: boolean;
+    tasks: Task[];
+  };
+  const pages = [
+    { label: '任务', icon: ListChecks },
+    { label: '账号', icon: Users },
+    { label: 'Skills', icon: Puzzle },
+    { label: '本机环境', icon: Monitor },
+  ];
+  const groups = [
+    { id: 'all', label: '全部任务', icon: Layers },
+    { id: 'running', label: '执行与排队', icon: Activity },
+    { id: 'attention', label: '需要处理', icon: CircleAlert },
+    { id: 'done', label: '已通过或完成', icon: CircleCheck },
+  ];
+  let code = $state(''),
+    token = $state(''),
+    message = $state(''),
+    busy = $state(false);
+  let data = $state<State | null>(null);
+  let page = $state(0),
+    filter = $state('all'),
+    query = $state(''),
+    current = $state(''),
+    copied = $state('');
+  let updated = $state('');
+  const matches = (value: string) => value.toLowerCase().includes(query.trim().toLowerCase());
+  const tasks = $derived(
+    (data?.tasks ?? []).filter(
+      (t) =>
+        (filter === 'all' || filter === t.group) &&
+        matches([t.project, t.title, t.id, t.phase].join(' ')),
+    ),
+  );
+  const selected = $derived(tasks.find((t) => t.id === current) ?? tasks[0]);
+  const accounts = $derived((data?.accounts ?? []).filter((a) => matches(a.alias + ' #' + a.id)));
+  const skills = $derived(
+    (data?.skills ?? []).filter((s) => matches(s.name + ' ' + s.kind + ' ' + s.status)),
+  );
+  function navigate(i: number) {
+    page = i;
+    query = '';
+    filter = 'all';
+    current = '';
+    copied = '';
+  }
+  function clearSession(reason: string) {
+    token = '';
+    code = '';
+    data = null;
+    message = reason;
+    busy = false;
+    navigate(0);
+  }
+  async function refresh() {
+    if (!token || busy) return;
+    const active = token;
+    busy = true;
+    try {
+      const r = await fetch('/api/v1/state', {
+        headers: { Authorization: 'Bearer ' + active },
+        signal: AbortSignal.timeout(12000),
+      });
+      if (!r.ok) throw new Error();
+      const next: State = await r.json();
+      if (active !== token) return;
+      data = next;
+      updated = new Date().toLocaleTimeString('zh-CN', { hour12: false });
+      message = '';
+    } catch {
+      if (active === token) clearSession('连接已断开。请检查工作台和任务库状态，重新配对。');
+    } finally {
+      if (active === token) busy = false;
+    }
+  }
+  async function pair(e: SubmitEvent) {
+    e.preventDefault();
+    if (busy) return;
+    busy = true;
+    try {
+      const r = await fetch('/api/v1/pair', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ code: code.trim().toLowerCase() }),
+      });
+      if (!r.ok) {
+        message =
+          r.status === 423
+            ? '任务库已锁定。请在本机终端解锁后重试。'
+            : '配对码错误或已过期。请再次运行 workbench 获取新码。';
+        return;
+      }
+      token = (await r.json()).token;
+      code = '';
+      busy = false;
+      await refresh();
+    } catch {
+      message = '本机服务不可达，请检查启动终端。';
+    } finally {
+      busy = false;
+    }
+  }
+  function logout() {
+    const auth = 'Bearer ' + token;
+    clearSession('已断开。再次运行 workbench 可获取新配对码。');
+    void fetch('/api/v1/logout', { method: 'POST', headers: { Authorization: auth } }).catch(() => {});
+  }
+  async function copy(command: string) {
+    try {
+      await navigator.clipboard.writeText(command);
+      copied = command;
+      setTimeout(() => (copied = ''), 1800);
+    } catch {
+      message = '请手动复制终端命令。';
+    }
+  }
+  onMount(() => {
+    const id = setInterval(() => {
+      if (!document.hidden) void refresh();
+    }, 10000);
+    return () => clearInterval(id);
+  });
+</script>
+
+<svelte:head
+  ><title>Codex Router · 本机工作台</title><meta name="robots" content="noindex" /></svelte:head
+>
+<svelte:document
+  onvisibilitychange={() => {
+    if (!document.hidden) void refresh();
+  }}
+/>
+<svelte:window onpagehide={() => clearSession('')} />
+
+{#snippet brand()}
+  <div class="brand"><span><Boxes size={22} /></span>Codex Router</div>
+{/snippet}
+{#snippet command(text: string)}
+  <div class="command">
+    <code>{text}</code><Button
+      variant="ghost"
+      size="icon-sm"
+      aria-label={'复制 ' + text}
+      onclick={() => copy(text)}
+    >
+      {#if copied === text}<Check />{:else}<Copy />{/if}
+    </Button>
+  </div>
+{/snippet}
+
+{#if !data}
+  <main class="gate">
+    <div class="pair">
+      {@render brand()}
+      <h1>连接本机工作台</h1>
+      <p>输入启动终端里的 12 位一次性配对码。配对码在两分钟内有效。</p>
+      <form onsubmit={pair}>
+        <label for="pair">配对码</label>
+        <Input
+          id="pair"
+          name="code"
+          bind:value={code}
+          required
+          maxlength={12}
+          autocomplete="off"
+          spellcheck="false"
+          placeholder="输入配对码"
+        />
+        <Button type="submit" disabled={busy || code.trim().length !== 12}
+          >{busy ? '连接中…' : '连接工作台'} <ArrowRight data-icon="inline-end" /></Button
+        >
+      </form>
+      {#if message}<p class="error" role="alert">{message}</p>{/if}
+      <small><ShieldCheck size={16} /> 仅本机访问 · 只读 · 不读取聊天记录</small>
+    </div>
+  </main>
+{:else}
+  <div class="shell">
+    <aside>
+      {@render brand()}
+      <div class="nav-label">工作空间</div>
+      <nav>
+        {#each pages as p, i (p.label)}
+          <button
+            class={{ active: page === i }}
+            aria-current={page === i ? 'page' : undefined}
+            onclick={() => navigate(i)}
+          >
+            <p.icon size={18} />{p.label}
+            {#if i < 3}<span>{[data.tasks.length, data.accounts.length, data.skills.length][i]}</span
+              >{/if}
+          </button>
+        {/each}
+      </nav>
+      <div class="foot"><i></i> 本机已连接 <Badge variant="outline">只读</Badge></div>
+    </aside>
+    <main class="workspace">
+      <header>
+        <span class="crumb">工作台 <ChevronRight size={15} /> {pages[page].label}</span>
+        <small>更新于 {updated}</small>
+        <Button variant="outline" size="sm" disabled={busy} onclick={refresh}
+          ><RefreshCw data-icon="inline-start" />刷新</Button
+        >
+        <Button variant="ghost" size="icon-sm" onclick={logout} title="断开连接" aria-label="断开连接"
+          ><LogOut /></Button
+        >
+      </header>
+      <section class="content">
+        <div class="title">
+          <h1>{['任务总览', '本机账号', '共享 Skills', '本机环境'][page]}</h1>
+          <span><Monitor size={15} />{data.service}</span>
+        </div>
+        {#if message}<p role="alert" class="error">{message}</p>{/if}
+        {#if page === 0}
+          <div class="stats">
+            {#each groups as group (group.id)}
+              <button
+                class={{ chosen: filter === group.id }}
+                aria-pressed={filter === group.id}
+                onclick={() => {
+                  filter = group.id;
+                  current = '';
+                }}
+              >
+                <span class={'symbol ' + group.id}><group.icon size={19} /></span>
+                <span
+                  >{group.label}<strong
+                    >{group.id === 'all'
+                      ? data.tasks.length
+                      : data.tasks.filter((t) => t.group === group.id).length}</strong
+                  ></span
+                >
+              </button>
+            {/each}
+          </div>
+        {/if}
+        {#if page !== 3}
+          <div class="toolbar">
+            <h2>{['任务列表', '账号列表', 'Skills 列表'][page]}</h2>
+            <div class="search">
+              <Search size={16} />
+              <Input
+                aria-label="筛选列表"
+                placeholder={['搜索任务或项目', '搜索编号或别名', '搜索名称或状态'][page]}
+                bind:value={query}
+              />
+              {#if query}<Button
+                  variant="ghost"
+                  size="icon-xs"
+                  aria-label="清除搜索"
+                  onclick={() => (query = '')}><X /></Button
+                >{/if}
+            </div>
+          </div>
+        {/if}
+        {#if page === 0}
+          <div class="split">
+            <div class="panel">
+              <div class="line heading">
+                <span>任务 / 项目</span><span>状态</span><span>开发 → 审查</span>
+              </div>
+              {#each tasks as t (t.id)}
+                <button
+                  class={['line task', { chosen: selected === t }]}
+                  aria-pressed={selected === t}
+                  onclick={() => (current = t.id)}
+                >
+                  <span><b>{t.title || '描述已清除'}</b><small>{t.project} · {t.id}</small></span>
+                  <span class={'status ' + t.group}><i></i>{t.phase}</span>
+                  <span>{t.developer} → {t.reviewer}</span>
+                </button>
+              {:else}
+                <div class="empty">
+                  <ListChecks size={28} />{data.tasks.length ? '没有匹配的任务' : '还没有本机任务'}
+                </div>
+              {/each}
+            </div>
+            <section class="panel detail">
+              {#if selected}
+                <h2>任务详情 <Badge variant="secondary">{selected.phase}</Badge></h2>
+                <h3>{selected.title || '描述已清除'}</h3>
+                <dl>
+                  <dt>项目</dt>
+                  <dd>{selected.project}</dd>
+                  <dt>开发账号</dt>
+                  <dd>{selected.developer}</dd>
+                  <dt>审查账号</dt>
+                  <dd>{selected.reviewer}</dd>
+                  <dt>基准版本</dt>
+                  <dd><GitCommitHorizontal size={16} />{selected.base || '未记录'}</dd>
+                </dl>
+                <h4>验收条件</h4>
+                <p>{selected.accept || '未填写单独的验收条件'}</p>
+              {:else}
+                <h2><Terminal size={17} /> 本机任务向导</h2>
+                <p>在项目目录的终端中运行以下命令，选择保存草稿、立即执行或后台排队。</p>
+                {@render command('~/codex.sh local wizard')}
+              {/if}
+            </section>
+          </div>
+        {:else if page === 1}
+          <div class="panel">
+            {#each accounts as a (a.id)}
+              <div class="line account">
+                <b>#{a.id}　{a.alias}</b><span>{a.default ? '默认账号' : '普通账号'}</span><Badge
+                  variant="outline">{a.paused ? '已暂停' : a.auth ? '有认证文件' : '待登录'}</Badge
+                >
+              </div>
+            {:else}<div class="empty">没有匹配的账号</div>{/each}
+          </div>
+          <p>认证文件存在不代表登录有效。在终端选择账号、登录或按需查询额度。</p>
+          {@render command('~/codex.sh tui')}
+        {:else if page === 2}
+          {#if data.skillsError}<p class="error">无法读取 Skills 目录，请检查权限。</p>{/if}
+          <div class="panel">
+            {#each skills as s (s.name)}
+              <div class="line account">
+                <b>{s.name}</b><span>{s.kind}</span><Badge
+                  variant={s.status === '失效链接' ? 'destructive' : 'secondary'}>{s.status}</Badge
+                >
+              </div>
+            {:else}<div class="empty">没有匹配的 Skills</div>{/each}
+          </div>
+        {:else}
+          <section class="panel detail">
+            <h2><Monitor size={18} /> 本机服务</h2>
+            <dl>
+              <dt>调度器</dt>
+              <dd>{data.scheduler ? '常驻运行' : '未常驻'}</dd>
+              <dt>新任务加密</dt>
+              <dd>{data.encrypted ? '已启用' : '未启用'}</dd>
+              <dt>工作台</dt>
+              <dd>仅本机 · 只读</dd>
+            </dl>
+            <h4>本地多开</h4>
+            <p>在不同终端运行 Codex。普通终端的聊天和输入不会出现在这里。</p>
+            {@render command('~/codex.sh')}
+          </section>
+        {/if}
+      </section>
+    </main>
+  </div>
+{/if}

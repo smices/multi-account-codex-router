@@ -44,11 +44,13 @@ Engineering
   fleet wizard|status|rehearse 常驻队列、看板和离线演练
   fleet receive ID             取回已审核的候选分支
   acceptance quick|full|status 隔离验收和当前版本证据
-  console [--once]             Go 调度看板
-  cluster wizard               多机向导（面板按 5）
+  console --once               输出本机任务快照
+  cluster wizard               独立多机向导
   cluster status|sync|rehearse|dispatch|history|receive
-  tui                          Go 调度看板，1–7 打开功能分组
-  tui --classic                直接进入原生功能菜单
+  tui                          选择账号、登录、额度、默认与暂停管理
+  workbench [--no-open]        本机只读 Web 工作台（内嵌页面）
+  workbench status|stop        查询或停止本机工作台
+  router-version               查看 Router 二进制 SHA256
   -- COMMAND                   原样转发同名原生命令，例如 -- doctor
   hooks list|doctor|test|sync  静态检查与显式同步
   security doctor              检查权限和凭据文件模式

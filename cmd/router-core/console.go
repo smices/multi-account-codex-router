@@ -3,15 +3,11 @@ package main
 import (
 	"errors"
 	"fmt"
-	tea "github.com/charmbracelet/bubbletea"
-	"github.com/rivo/uniseg"
-	"golang.org/x/term"
 	"os"
-
-	"strconv"
 	"strings"
-
 	"unicode"
+
+	"github.com/rivo/uniseg"
 )
 
 type machine struct {
@@ -24,7 +20,6 @@ type machine struct {
 }
 type taskRow struct {
 	localRoot, localKey, accept string
-	background                  bool
 	ID                          string `json:"id"`
 	Title                       string `json:"title"`
 	Phase                       string `json:"phase"`
@@ -132,42 +127,7 @@ func glyph(emoji, plain string) string {
 	return emoji
 }
 
-var pageNames = []string{"工作台", "任务", "质量", "环境", "多机", "账号", "Skills"}
-
-func tabs(w, current int, color bool) string {
-	var parts []string
-	sep := "  "
-	for i, n := range pageNames {
-		key := strconv.Itoa(i + 1)
-		if w < 62 {
-			sep = " "
-			n = []string{"工作", "任务", "质量", "环境", "多机", "账号", "技能"}[i]
-		}
-		if w < 43 {
-			n = []string{"台", "任务", "质", "环境", "多机", "账号", "技能"}[i]
-		}
-		if w < 38 {
-			n = []string{"台", "任", "质", "环", "机", "号", "技"}[i]
-		}
-		if w >= 91 {
-			n = glyph([]string{"🏠", "📋", "✅", "🔧", "🌐", "👤", "🧩"}[i]+" ", "") + n
-		}
-		gap := " "
-		if w < 50 {
-			gap = ""
-		}
-		if current == i+1 {
-			if !color {
-				key = "▸" + key
-			}
-			parts = append(parts, paint(color, highlight, key+gap+n))
-		} else {
-			parts = append(parts, paint(color, violet, key)+paint(color, muted, gap+n))
-		}
-	}
-	return strings.Join(parts, sep)
-}
-func console(args []string, account int) error {
+func console(args []string, p parsedRouterArgs) error {
 	if len(args) == 1 && args[0] == "--once" {
 		b, e := localOverview(false)
 		if e != nil {
@@ -179,9 +139,5 @@ func console(args []string, account int) error {
 	if len(args) != 0 {
 		return errors.New("console [--once]")
 	}
-	if !term.IsTerminal(int(os.Stdin.Fd())) {
-		return errors.New("请使用交互终端，或执行 console --once")
-	}
-	_, e := tea.NewProgram(newDesk(account), tea.WithAltScreen()).Run()
-	return e
+	return accountPicker(p)
 }

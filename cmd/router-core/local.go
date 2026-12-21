@@ -417,7 +417,7 @@ func localOverview(live bool) (board, error) {
 	}
 	label := "未启用加密"
 	if protected() {
-		label = "等待解锁 · 按 U"
+		label = "等待解锁 · vault unlock"
 	}
 	var rows []localItem
 	if isUnlocked() {
@@ -479,7 +479,7 @@ func localOverview(live bool) (board, error) {
 			prefix = filepath.Base(j.file)[:6]
 			title = filepath.Base(j.root) + " · " + title
 		}
-		report.Jobs = append(report.Jobs, taskRow{localRoot: j.root, localKey: j.key, accept: str(m["accept"]), background: m["background"] == true, ID: prefix + "-" + j.key, Title: title, Phase: phase, Developer: accountLabel(m["account"]), Auditor: accountLabel(m["review_account"]), Error: str(m["reason"]), Sha: str(m["base"])})
+		report.Jobs = append(report.Jobs, taskRow{localRoot: j.root, localKey: j.key, accept: str(m["accept"]), ID: prefix + "-" + j.key, Title: title, Phase: phase, Developer: accountLabel(m["account"]), Auditor: accountLabel(m["review_account"]), Error: str(m["reason"]), Sha: str(m["base"])})
 	}
 	if n.Busy && held(privatePath("scheduler.lock")) {
 		service = "常驻 · 运行中"
