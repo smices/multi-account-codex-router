@@ -38,17 +38,20 @@ func routerCLI(ctx context.Context, args ...string) *exec.Cmd {
 	exe, _ := os.Executable()
 	return exec.CommandContext(ctx, "bash", append([]string{filepath.Join(filepath.Dir(exe), "codex.sh")}, args...)...)
 }
-func readBoard(live bool) (board, error) {
+func readBoard(live, fleet bool) (board, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
 	defer cancel()
-	args := []string{"fleet", "status", "--json"}
+	args := []string{"local", "status", "--json"}
+	if fleet {
+		args[0] = "fleet"
+	}
 	if live {
 		args = append(args, "--live")
 	}
 	data, e := routerCLI(ctx, args...).Output()
 	var b board
 	if e != nil || json.Unmarshal(data, &b) != nil || b.Service == "" {
-		return b, errors.New("无法读取队列，按 R 重试或 5 检查节点")
+		return b, errors.New("无法读取队列，按 R 重试或检查本机加密存储")
 	}
 	return b, nil
 }
@@ -72,7 +75,7 @@ func trimCells(s string, width int) string {
 }
 
 func stageText(phase string) string {
-	names := map[string]string{"queued": "排队", "developing": "开发中", "candidate": "待审核", "reviewing": "审核中", "waiting": "等待资源", "passed": "通过", "rejected": "驳回", "blocked": "阻塞", "retry": "重试", "done": "完成", "cancelled": "已取消"}
+	names := map[string]string{"created": "待执行", "starting": "准备中", "editing": "开发中", "verifying": "验证中", "ready": "已验收", "paused": "暂停", "failed": "失败", "queued": "排队", "developing": "开发中", "candidate": "待审核", "reviewing": "审核中", "waiting": "等待资源", "passed": "通过", "rejected": "驳回", "blocked": "阻塞", "retry": "重试", "done": "完成", "cancelled": "已取消"}
 	if s := names[phase]; s != "" {
 		return s
 	}
@@ -137,8 +140,8 @@ func drawBoard(b board, selected, width, height int, color bool, note string) st
 		}
 	}
 	line("33", "  "+note)
-	line("1;36", "  N 新任务   E 验收   I 导入   R 刷新   L 查额度   Q 退出")
-	line("2", "  1 工作台  2 任务  3 质量  4 环境  5 集群  6 账号  7 Skills")
+	line("1;36", "  N 本机新任务  M 多机状态  F 切换看板  U 解锁  X 锁定  Q 退出")
+	line("2", "  1 工作台  2 任务  3 质量  4 环境  5 集群  6 账号  7 Skills  E 验收  I 导入")
 	return out.String()
 }
 
@@ -151,7 +154,7 @@ func tty(args ...string) (string, error) {
 
 func console(args []string) error {
 	if len(args) == 1 && args[0] == "--once" {
-		b, e := readBoard(false)
+		b, e := readBoard(false, false)
 		if e != nil {
 			return e
 		}
@@ -183,12 +186,13 @@ func console(args []string) error {
 	b := board{Service: "正在读取"}
 	index := 0
 	next := time.Time{}
-	note := "↑↓ 选择 · 自动刷新 · L 将连接账号服务"
+	note := "↑↓ 选择 · R 刷新 · L 在线额度 · E 验收 · I 导入"
 	type update struct {
 		b board
 		e error
 	}
 	done := make(chan update, 1)
+	fleet := false
 	pending, redraw, live := false, true, false
 	for {
 		select {
@@ -201,6 +205,8 @@ func console(args []string) error {
 			pending = false
 			redraw = true
 			if result.e != nil {
+				b = board{Service: "暂不可用"}
+				index = 0
 				note = result.e.Error()
 			} else {
 				id := ""
@@ -215,14 +221,14 @@ func console(args []string) error {
 						break
 					}
 				}
-				note = "↑↓ 选择 · 自动刷新 · L 将连接账号服务"
+				note = "↑↓ 选择 · R 刷新 · L 在线额度 · E 验收 · I 导入"
 			}
 		default:
 		}
 		if !pending && time.Now().After(next) {
 			pending = true
 			next = time.Now().Add(10 * time.Second)
-			go func(l bool) { s, e := readBoard(l); done <- update{s, e} }(live)
+			go func(l, f bool) { s, e := readBoard(l, f); done <- update{s, e} }(live, fleet)
 			live = false
 		}
 		if redraw {
@@ -263,12 +269,29 @@ func console(args []string) error {
 			page, _ = strconv.Atoi(key)
 			action = []string{"tui", "--classic"}
 		case "n":
-			action = []string{"fleet", "wizard"}
+			action = []string{"local", "wizard"}
+		case "m":
+			page = 8
+			action = []string{"tui", "--classic"}
+		case "u":
+			action = []string{"vault", "unlock"}
+		case "x":
+			action = []string{"vault", "lock"}
+			prompt = "锁定新任务会中断正在运行的本机任务，确认？"
+		case "f":
+			if pending {
+				note = "请等待当前刷新完成"
+				continue
+			}
+			fleet = !fleet
+			b = board{Service: "正在读取"}
+			index = 0
+			next = time.Time{}
 		case "e":
 			action = []string{"acceptance", "full"}
 			prompt = "将执行项目准备及完整验证脚本，确认信任当前仓库？"
 		case "i":
-			if index >= len(b.Jobs) || b.Jobs[index].Phase != "passed" || b.Jobs[index].Offline || !b.Jobs[index].Queued {
+			if !fleet || index >= len(b.Jobs) || b.Jobs[index].Phase != "passed" || b.Jobs[index].Offline || !b.Jobs[index].Queued {
 				note = "仅支持常驻队列中已审核通过的正式候选"
 				continue
 			}
@@ -296,6 +319,14 @@ func console(args []string) error {
 					fmt.Print("回车返回看板")
 					input.ReadString('\n')
 				}
+			}
+			if key == "x" || key == "u" {
+				if pending {
+					<-done
+					pending = false
+				}
+				b = board{Service: "正在读取"}
+				index = 0
 			}
 			if e = enter(); e != nil {
 				return e

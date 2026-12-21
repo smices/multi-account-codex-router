@@ -18,6 +18,7 @@ SCRIPT = "会以本机用户权限执行仓库脚本"
 PAGES = {
     "工作台": [
         ("打开 Codex", "@codex", MODEL),
+        ("本机任务向导", "local wizard", "创建单项或批量任务，可选择账号和后台队列"),
         ("新建持久会话", "@deck-new", "Agent Deck · 选择账号和目录，可新建独立 Git 工作区"),
         ("查看 / 接回持久会话", "@deck-attach", "仅显示本机 Router 创建的会话，Ctrl+Q 脱离"),
         ("新建任务", "tasks add", WRITE),
@@ -31,6 +32,7 @@ PAGES = {
     ],
     "任务": [
         ("所有未完成任务", "tasks", ""),
+        ("加入本机后台队列", "local enqueue ID --execute", MODEL + "，" + SCRIPT),
         ("编辑任务", "tasks update ID", WRITE),
         ("查看检查点", "resume-task ID", ""),
         ("从描述开启新会话", "resume-task ID --run", MODEL),
@@ -78,10 +80,10 @@ PAGES = {
         ("配置状态", "config status", ""),
     ],
     "集群": [
+        ("查看已登记机器状态", "@status", "选择一台或全部机器，只连接所选节点"),
         ("常驻队列 · 新建任务", "fleet wizard", "提交后由调度 mini 接管"),
         ("常驻队列 · 双机演练", "fleet rehearse", "仅发送合成项目，不调用模型"),
         ("Go 调度看板", "console", ""),
-        ("多机健康检查", "cluster status", "连接已登记的 SSH 节点"),
         ("新增执行节点", "@enroll", "安装 SSH 受限入口并同步工具"),
         ("同步依赖向导", "@sync", "检查版本与目标，确认后才更新"),
         ("双机离线演练", "@rehearse", "使用临时仓库，不调用模型"),
@@ -457,7 +459,7 @@ class Panel:
         if template in ("@project", "@adopt", "@restore"):
             from router_wizard import local_wizard
             return local_wizard(self, template[1:])
-        if template in ("@integrate", "@resume", "@rework", "@enroll", "@sync", "@dispatch", "@receive", "@rehearse"):
+        if template in ("@status", "@integrate", "@resume", "@rework", "@enroll", "@sync", "@dispatch", "@receive", "@rehearse"):
             from router_wizard import invoke
             return invoke(self, template[1:])
         if template.startswith("@") and template not in ("@select", "@codex"):
@@ -554,6 +556,11 @@ def main(account=None, cluster=False):
             initial = os.getenv("CODEX_ROUTER_PAGE","")
             if initial in ("1","2","3","4","5","6","7"):
                 panel.page = int(initial)-1
+            if initial == "8":
+                from router_wizard import invoke
+                panel.page = 4
+                invoke(panel, "status")
+                return 0
             if cluster:
                 panel.page = 4
             return panel.run()

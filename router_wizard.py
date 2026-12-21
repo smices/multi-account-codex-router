@@ -95,6 +95,9 @@ def build(panel, kind):
                 "已完成项跳过，未完成阶段可能再次发送代码并调用模型")
         return ["resume", b["id"], "--execute"]
     names = list(fleet.registry())
+    if kind == "status":
+        name = nodes(panel, [*names, "全部节点"], "查看状态 · 选择已登记设备")
+        return ["status"] if name == "全部节点" else ["status", "--node", name]
     if kind == "sync":
         name = nodes(panel, ["全部节点", *names], "1/2 · 选择需要对齐的设备")
         targets = names if name == "全部节点" else [name]

@@ -29,13 +29,37 @@ def digest(value):
     return hashlib.sha256(value.encode()).hexdigest()
 
 
+def protected():
+    return (os.path.lexists(router.ROOT / "private" / ".setup") or
+            os.path.lexists(router.ROOT / "private" / "tasks.sqlite3") or
+            os.path.lexists(router.ROOT / "private" / ".vault-required"))
+
+
+def batch_record(file):
+    return file.name == "state.json" and file.parent.parent == router.ROOT / "cluster" / "batches"
+
+
 def read_json(file):
-    data = json.loads(file.read_text(encoding="utf-8"))
+    text = file.read_text(encoding="utf-8")
+    if batch_record(file) and text.startswith("Router encrypted"):
+        import router_vault
+        return router_vault.read(file)
+    data = json.loads(text)
     require(isinstance(data, dict), "JSON 结构错误")
     return data
 
 
 def save(file, data):
+    if protected():
+        if file.parent == router.ROOT / "projects":
+            import router_vault
+            return router_vault.save_project(file, data)
+        if batch_record(file):
+            import router_vault
+            if not file.exists() or file.read_text() == router_vault.MARKER:
+                router_vault.write(file, data)
+                router._atomic_write(file, router_vault.MARKER, 0o600)
+                return
     router._atomic_write(file, json.dumps(data, ensure_ascii=False, indent=2) + "\n", 0o600)
 
 
@@ -208,7 +232,11 @@ def project():
 
 
 def state(file):
-    return read_json(file) if file.exists() else {"tasks": {}, "metrics": {}}
+    legacy = read_json(file) if file.exists() else {"tasks": {}, "metrics": {}}
+    if protected():
+        import router_vault
+        return router_vault.project(file, legacy)
+    return legacy
 
 
 def measured(file, name, command, cwd):
@@ -223,7 +251,7 @@ def measured(file, name, command, cwd):
             item["passed"] += int(code == 0)
             item["seconds"] += round(elapsed, 3)
             save(file, data)
-    except (ValueError, KeyError, OSError, router.RouterError):
+    except (Problem, ValueError, KeyError, OSError, router.RouterError):
         print("无法保存本地统计", file=sys.stderr)
     return code if code >= 0 else 128 - code
 
@@ -257,7 +285,16 @@ def checkpoint():
 def tasks(args, *, return_id=False):
     _, file = project()
     if args.action in (None, "list"):
-        for key, task in state(file)["tasks"].items():
+        if protected():
+            import router_vault as vault
+            if not vault.unlocked():
+                print("新任务已锁定，当前仅显示原有任务")
+                data = read_json(file) if file.exists() else {"tasks": {}}
+            else:
+                data = state(file)
+        else:
+            data = state(file)
+        for key, task in data["tasks"].items():
             if not task["done"]:
                 print(key, task["label"])
         return 0
@@ -267,6 +304,8 @@ def tasks(args, *, return_id=False):
         if args.action == "add":
             key = str(max(map(int, items), default=0) + 1)
             items[key] = {"done": False}
+            if protected():
+                items[key]["project"] = str(project()[0])
         else:
             key = args.id
             require(key in items and not items[key]["done"], "找不到未完成任务")
@@ -281,6 +320,7 @@ def tasks(args, *, return_id=False):
             if accept is not None:
                 require(accept.strip() and len(accept) <= 500 and accept.isprintable(), "验收条件无效")
                 items[key]["accept"] = accept.strip()
+            items[key].pop("background", None)
             items[key].update(checkpoint(), label=label, phase="created", review=None)
         save(file, data)
     print("任务", key, args.action)

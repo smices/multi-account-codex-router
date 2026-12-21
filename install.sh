@@ -100,6 +100,8 @@ ensure_rtk() {
 for required in \
   "$PROJECT_LAUNCHER" \
   "$PROJECT_DIR/router_diagnostics.py" \
+  "$PROJECT_DIR/router_local.py" \
+  "$PROJECT_DIR/router_vault.py" \
   "$PROJECT_DIR/router_flow.py" \
   "$PROJECT_DIR/router_fleet.py" \
   "$PROJECT_DIR/router_cluster.py" \

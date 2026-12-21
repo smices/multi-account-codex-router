@@ -69,6 +69,9 @@ Configuration
   update                       仅更新程序，保留本地配置
 
 Engineering
+  local wizard|status|enqueue  本机任务向导、状态与后台队列
+  local install|serve|once    安装登录服务、常驻调度或处理一项
+  vault status|enable|check   加密存储状态、启用迁移或校验
   fleet wizard|status|rehearse 常驻队列、看板和离线演练
   fleet receive ID             取回已审核的候选分支
   acceptance quick|full|status 隔离验收和当前版本证据
@@ -292,6 +295,10 @@ if (( NATIVE_ARGS == 0 )); then
     esac
   fi
   case "${CODEX_ARGS[0]:-}" in
+    local|vault)
+      [[ -z "$ACCOUNT_ID" ]] || die 2 "请在本机向导中选取账号"
+      exec "$ROUTER_PYTHON" "$SCRIPT_DIR/router_${CODEX_ARGS[0]}.py" "${CODEX_ARGS[@]:1}"
+      ;;
     fleet)
       [[ -z "$ACCOUNT_ID" ]] || die 2 "调度使用执行节点本机账号"
       exec "$ROUTER_PYTHON" "$SCRIPT_DIR/router_fleet.py" "${CODEX_ARGS[@]:1}"

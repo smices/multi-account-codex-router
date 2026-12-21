@@ -653,24 +653,22 @@ def overview(live=False):
             for recent in report["last"]["nodes"]:
                 if current["online"] and recent["name"] == current["name"] and not live:
                     current["quota"] = recent["quota"]
-    report["nodes"].insert(
-        0,
-        dict(
-            name="MacBook",
-            online=True,
-            load=round(os.getloadavg()[0] / (os.cpu_count() or 1), 3),
-            quota=-1,
-            busy=False,
-            account="controller",
-        ),
-    )
+    # Local controls are only packaged on the controller.
+    from router_local import overview as local_overview
+    local = local_overview(live)
+    report["nodes"] = local["nodes"] + report["nodes"]
+    report["service"] = "多机 · " + report["service"]
     known = {j["id"] for j in report["jobs"]}
     for path in sorted(
         (cluster.ROOT / "batches").glob("*/state.json"),
         key=lambda p: p.stat().st_mtime,
         reverse=True,
     )[:20]:
-        batch = read_json(path)
+        try:
+            batch = read_json(path)
+        except Problem:
+            report["service"] += " · 本机批次已锁定或异常"
+            break
         for item in batch["jobs"]:
             if item["job"] not in known:
                 report["jobs"].append(
@@ -686,21 +684,7 @@ def overview(live=False):
                         details=item.get("details", []),
                     )
                 )
-    try:
-        _, file = cluster.ops.project()
-        for key, item in cluster.ops.state(file)["tasks"].items():
-            report["jobs"].append(
-                dict(
-                    id="local-" + key,
-                    title="本项目任务",
-                    phase=item.get("phase", "created"),
-                    developer="MacBook",
-                    auditor="",
-                    error=item.get("error", ""),
-                )
-            )
-    except Problem:
-        pass
+    report["jobs"].extend(local["jobs"])
     return report
 
 

@@ -88,13 +88,17 @@ func dashboard(root string, rows []skill) error {
 	if err != nil {
 		return err
 	}
-	var total, passed, rejected, blocked, offline, invalid int
+	var total, passed, rejected, blocked, offline, invalid, encrypted int
 	for _, p := range states {
 		var b struct {
 			Offline bool
 			Jobs    []struct{ Phase string }
 		}
 		data, e := os.ReadFile(p)
+		if string(data) == "Router encrypted task v1\n" {
+			encrypted++
+			continue
+		}
 		if e != nil || json.Unmarshal(data, &b) != nil {
 			invalid++
 			continue
@@ -116,6 +120,9 @@ func dashboard(root string, rows []skill) error {
 		}
 	}
 	fmt.Printf("多机任务  通过 %d/%d  驳回 %d  阻塞 %d  其他 %d  ·  演练 %d 批  记录异常 %d\n", passed, total, rejected, blocked, total-passed-rejected-blocked, offline, invalid)
+	if encrypted > 0 {
+		fmt.Printf("另有 %d 个加密批次，解锁后按 F 查看\n", encrypted)
+	}
 	if !regular("scripts/verify") {
 		fmt.Println("当前目录缺少 scripts/verify · 在项目根目录打开「质量 → 项目接入向导」")
 	}
@@ -252,6 +259,9 @@ func project(args []string) error {
 func run(args []string) error {
 	if len(args) == 0 {
 		return errors.New("需要指定操作")
+	}
+	if args[0] == "vault-agent" && len(args) == 1 {
+		return vaultAgent()
 	}
 	if args[0] == "acceptance" {
 		return acceptance(args[1:])

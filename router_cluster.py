@@ -128,15 +128,22 @@ def preflight(names, sync=False, real=False, reviewer="codex", reviewers=None):
 
     with ThreadPoolExecutor(max_workers=4) as pool:
         checks = {name: pool.submit(rpc, name, "doctor", **({"live": True} if real else {})) for name in names}
-        snapshots = {name: f.result()[0] for name, f in checks.items()}
+        snapshots = {}
+        for name, result in checks.items():
+            try:
+                snapshots[name] = result.result()[0]
+            except (Problem, OSError, ValueError, subprocess.SubprocessError):
+                if sync:
+                    raise Problem("节点离线，未开始同步") from None
+                print(name, "离线或响应异常")
         if sync:
             for info in snapshots.values():
                 mismatches = {k for k, v in desired.items() if info["versions"].get(k) != v}
                 require(info["os"] == platform.system() == "Darwin" and info["arch"] == platform.machine()
                         and info["workspace"] and mismatches <= {"opencode", "rtk", "hapi", "uv"},
                         "平台、工作目录或运行时不匹配，未开始同步")
-        futures = {name: pool.submit(inspect, name) for name in names}
-        failures = []
+        futures = {name: pool.submit(inspect, name) for name in snapshots}
+        failures = [name for name in names if name not in snapshots]
         for name, future in futures.items():
             try:
                 info, issues = future.result()
@@ -469,7 +476,8 @@ fi
 def main(argv):
     p = argparse.ArgumentParser(prog="codex.sh cluster")
     commands = p.add_subparsers(dest="action", required=True)
-    for name in ("status", "history", "wizard"):
+    commands.add_parser("status").add_argument("--node")
+    for name in ("history", "wizard"):
         commands.add_parser(name)
     enrollment = commands.add_parser("enroll")
     enrollment.add_argument("name")
@@ -516,6 +524,7 @@ def main(argv):
         return receive(args.batch, args.job)
     names = list(registry())
     if args.action in ("status", "sync"):
+        require(not args.node or args.node in names, "请选择已登记的节点")
         preflight([args.node] if getattr(args, "node", None) else names, sync=args.action == "sync" and args.apply)
         return 0
     offline = args.action == "rehearse"

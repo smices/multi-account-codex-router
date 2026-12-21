@@ -155,6 +155,7 @@ def manage(args):
             data = ops.state(file)
             current = data["tasks"][key]
             require(not current["done"], "任务已结束")
+            current.pop("background", None)
             current.update(phase=phase, done=phase == "cancelled", review=None)
             if phase == "cancelled":
                 current.pop("label", None)
@@ -367,6 +368,8 @@ def execute(args):
         if account is None:
             account = available[cfg["last_used"] % len(available)]["id"]
         require(any(a["id"] == account for a in available), "任务账号已暂停或不可用")
+        reviewer = getattr(args, "review_account", None) or item.get("review_account") or account
+        require(any(a["id"] == reviewer for a in available), "审核账号已暂停或不可用")
         path = create(root, file, key)
         expected = item.get("snapshot")
         if expected:
@@ -377,7 +380,19 @@ def execute(args):
         usage = {"tokens": 0}
         goal = item["label"] + "\n验收：" + item.get("accept", "满足任务要求并通过项目验证")
         previous = item.get("reason") or ""
-        update(file, key, phase="starting", account=account, review=None, reason="")
+        with router.config_lock():
+            data = ops.state(file)
+            current = data["tasks"][key]
+            current.setdefault("phase", "created")
+            require(current == item,
+                    "任务刚刚发生变更，请重新确认")
+            if getattr(args, "queued", False):
+                require(current.get("background") and current.get("phase") in {"queued", "starting", *ACTIVE},
+                        "任务已从队列移除")
+            else:
+                current.pop("background", None)
+            current.update(phase="starting", account=account, review_account=reviewer, review=None, reason="")
+            ops.save(file, data)
         def check():
             require(task(file, key)["phase"] not in {"paused", "cancelled"}, "任务已暂停或取消")
             require(time.monotonic() < deadline, "超出任务时限")
@@ -423,7 +438,7 @@ def execute(args):
                     stable()
                     require(snapshot == fingerprint(path), "快速验证改变了工作内容")
                     update(file, key, phase="reviewing")
-                    passed, findings, reviewed = review(path, account, goal, deadline, check, usage)
+                    passed, findings, reviewed = review(path, reviewer, goal, deadline, check, usage)
                     budget()
                     if not passed:
                         previous = "审查未通过 " + json.dumps(findings, ensure_ascii=False)
@@ -496,6 +511,8 @@ def main(argv):
         else:
             cmd.add_argument("id", help="任务编号，run 也可直接传入简短描述")
             cmd.add_argument("--execute", action="store_true", help="显式执行，否则只预览")
+            cmd.add_argument("--queued", action="store_true", help=argparse.SUPPRESS)
+            cmd.add_argument("--review-account", type=int, help="独立只读审核账号")
             cmd.add_argument("--rounds", type=number(8), default=2)
             cmd.add_argument("--tokens", type=number(100000000), help="模型调用结束后核对的总用量上限")
     args = parser.parse_args(argv)
