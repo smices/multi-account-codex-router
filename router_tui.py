@@ -62,6 +62,15 @@ PAGES = {
         ("账号与用量", "status", "查询账号和在线额度，输出可能含个人信息"),
         ("配置状态", "config status", ""),
     ],
+    "集群": [
+        ("多机健康检查", "cluster status", "连接已登记的 SSH 节点"),
+        ("新增执行节点", "@enroll", "安装 SSH 受限入口并同步工具"),
+        ("同步依赖向导", "@sync", "检查版本与目标，确认后才更新"),
+        ("双机离线演练", "@rehearse", "使用临时仓库，不调用模型"),
+        ("新建多机任务", "@dispatch", "选择模式、执行节点和验收任务"),
+        ("查看批次进度", "cluster history", ""),
+        ("导入已审核候选", "@receive", "仅创建本地候选分支"),
+    ],
 }
 
 
@@ -147,7 +156,7 @@ class Panel:
         else:
             x = 2
             for i, page in enumerate(PAGES):
-                label = f" {i+1} {page} "
+                label = f" {i+1} {page} " if w >= 56 else f"{i+1}{page}"
                 self.put(3, x, label, 2 if i == self.page else 0)
                 x += sum(map(width, label)) + 1
         height = h - 10
@@ -212,6 +221,9 @@ class Panel:
 
     def invoke(self, entry):
         title, template, risk = entry
+        if template in ("@enroll", "@sync", "@dispatch", "@receive", "@rehearse"):
+            from router_wizard import invoke
+            return invoke(self, template[1:])
         if template == "@select":
             self.select()
             return
@@ -231,6 +243,9 @@ class Panel:
                 self.note = "已取消"
                 return
         cmd = argv(template, self.account, self.selected, label, accept)
+        self.launch(title, cmd, template)
+
+    def launch(self, title, cmd, template=""):
         curses.def_prog_mode()
         curses.endwin()
         try:
@@ -257,7 +272,7 @@ class Panel:
             if not visible:
                 continue
             try:
-                if k in ("1", "2", "3", "4"):
+                if k in ("1", "2", "3", "4", "5"):
                     self.page, self.row = int(k) - 1, 0
                 elif k in (curses.KEY_LEFT, "h", curses.KEY_RIGHT, "l", "\t"):
                     self.page = (self.page + (-1 if k in (curses.KEY_LEFT, "h") else 1)) % len(PAGES)
@@ -279,7 +294,7 @@ class Panel:
                 elif k in ("t", "T"):
                     self.select()
                 elif k == "?":
-                    self.note = "1–4 分组 · P 切换项目 · A 临时账号 · T 任务 · J/K 上下移动"
+                    self.note = "1–5 分组 · P 切换项目 · A 临时账号 · T 任务 · J/K 上下移动"
                 else:
                     self.row = navigate(k, self.row, len(items))
             except Problem as exc:
@@ -296,10 +311,15 @@ def navigate(k, index, count):
     return index
 
 
-def main(account=None):
+def main(account=None, cluster=False):
     if not sys.stdin.isatty() or not sys.stdout.isatty() or os.environ.get("TERM") in ("", "dumb", None):
         raise Problem("TUI 需要交互式终端，可使用 codex.sh --help 查看命令")
     try:
-        return curses.wrapper(lambda screen: Panel(screen, account).run())
+        def start(screen):
+            panel = Panel(screen, account)
+            if cluster:
+                panel.page = 4
+            return panel.run()
+        return curses.wrapper(start)
     except curses.error:
         raise Problem("当前终端不支持 curses，请使用普通 CLI") from None

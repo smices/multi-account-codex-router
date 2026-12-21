@@ -59,6 +59,8 @@ Configuration
   update                       快进更新仓库，安装并验证共享配置
 
 Engineering
+  cluster wizard               多机向导（面板按 5）
+  cluster status|sync|rehearse|dispatch|history|receive
   tui                          中文交互面板，方向键选择，回车打开
   -- COMMAND                   原样转发同名原生命令，例如 -- doctor
   hooks list|doctor|test|sync  静态检查与显式同步
@@ -262,6 +264,10 @@ fi
 
 if (( NATIVE_ARGS == 0 )); then
   case "${CODEX_ARGS[0]:-}" in
+    cluster)
+      [[ -z "$ACCOUNT_ID" ]] || die 2 "多机任务使用目标机本地账号"
+      exec "$ROUTER_PYTHON" "$SCRIPT_DIR/router_cluster.py" "${CODEX_ARGS[@]:1}"
+      ;;
     tui|hooks|security|context|tasks|worktree|run|retry|gate|review)
       if [[ "${CODEX_ARGS[0]}" != review || "${CODEX_ARGS[1]:-}" == --structured ]]; then
         [[ -x "$ROUTER_PYTHON" ]] || die 1 "请先安装 Router 虚拟环境"

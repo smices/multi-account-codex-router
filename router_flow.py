@@ -244,11 +244,15 @@ def validate_review(report):
     return report["pass"] and not any(f["severity"] in ("critical", "high") for f in report["findings"])
 
 
-def model(cwd, account, prompt, review, deadline, check, usage):
+def model(cwd, account, prompt, review, deadline, check, usage, *, native=False):
     cmd = ["bash", str(LAUNCHER), "-q"]
     if account:
         cmd += ["-a", str(account)]
-    cmd += ["--", "-a", "never", "exec", "--ephemeral", "--json",
+    if native:
+        cmd = ["codex"]
+    else:
+        cmd.append("--")
+    cmd += ["-a", "never", "exec", "--ephemeral", "--json",
             "--sandbox", "read-only" if review else "workspace-write"]
     with tempfile.TemporaryDirectory() as temp:
         result = Path(temp) / "result"
