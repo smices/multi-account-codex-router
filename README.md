@@ -98,6 +98,37 @@ Codex 原生的 `-a` 表示审批策略。交互启动时可用 `codex.sh -- -a 
 
 账号隔离和默认账号链接依赖各账号的 `auth.json`，因此路由器在登录、状态查询和启动 Codex 时指定 `cli_auth_credentials_store="file"`。管理员若强制其他认证存储策略，需要先解决策略冲突。
 
+## 工程命令
+
+### 诊断和工作区检查
+
+- `codex.sh doctor` 检查下一次普通启动会使用的账号，支持 `-a ID doctor`。只检查本地授权文件是否存在，不读取凭据内容或判断在线额度。
+- `codex.sh doctor --all` 检查全部登记账号，报告共享链接差异、配置解析错误和高权限配置。检查本身不会切换账号。
+- `codex.sh doctor --all --sync-hooks` 仅在审核过共享 `hooks.json` 后使用。显式补齐缺失链接，不修改信任状态。遇到独立文件或失效链接时停止，保留原配置。新增账号需要重新执行检查。
+- `codex.sh runners` 使用本机 HAPI 设置连接 Hub，逐个验证工作区目录浏览。只支持 HTTPS 或回环 HTTP，不跟随重定向。输出短摘要和计数。首次确认全部预期机器与目录在线后，用 `codex.sh runners --save-baseline` 保存本地摘要基线。后续检查可发现整机离线、目录丢失或浏览失败，异常返回非零，且不会用异常结果覆盖基线。检查不启动模型，也不代表会话授权可用。
+
+### 验证和审查
+
+在可信 Git 仓库内使用 `codex.sh verify` 或 `codex.sh verify full`。路由器从工作区根目录执行项目提供的 `scripts/verify quick` 或 `scripts/verify full`，沿用项目退出码。缺少可执行入口会明确失败。脚本以当前用户权限执行，使用前请审查项目脚本。
+
+`codex.sh review` 在单独进程中调用原生 Codex 审查，默认使用只读沙箱、禁用交互审批并审查未提交变更。可指定 `review --base main` 或 `review --commit SHA`。此命令可能向当前模型提供方发送代码和上下文。
+
+### 本地任务检查点
+
+```bash
+codex.sh tasks add "检查导出功能的边界条件"
+codex.sh tasks
+codex.sh tasks update 1 "补充空结果的测试"
+codex.sh resume-task 1
+codex.sh resume-task 1 --run
+codex.sh tasks done 1
+codex.sh metrics
+```
+
+任务编号以工作区为单位。仅填写可保存到本机的简短描述，避免写入凭据、私密数据和聊天原文。更新时记录当前分支摘要和提交。预览只读，分支或提交变化后需要核对并更新检查点。显式传入 `--run` 会在干净的工作区启动一次新 Codex 会话，把任务描述作为提示交给模型，不会自动恢复旧聊天或重放工具操作。
+
+本地任务和统计文件权限为 0600。完成任务时移除描述。统计只覆盖路由器登记的任务及本机通过该入口执行的验证和审查，记录次数、退出结果和耗时。审查进程成功退出仍可能报告问题。
+
 ## 共享配置与隔离边界
 
 以下内容位于 `~/.codex-router/shared`，每个账号通过软链接使用同一份：

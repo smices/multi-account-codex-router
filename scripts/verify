@@ -1,0 +1,12 @@
+#!/bin/bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+for script in codex.sh install.sh update.sh scripts/verify; do bash -n "$script"; done
+git diff --check
+git diff --cached --check
+python="${CODEX_ROUTER_PYTHON:-.venv/bin/python}"
+case "${1:-quick}" in
+  quick) exec "$python" -m unittest discover -s tests -p 'test_router*.py' ;;
+  full) exec "$python" -m unittest discover -s tests ;;
+  *) exit 2 ;;
+esac

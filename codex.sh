@@ -58,6 +58,16 @@ Configuration
   config status                只读检查 Astra/Sol/Luna preset 与共享链接
   update                       快进更新仓库，安装并验证共享配置
 
+Engineering
+  doctor [--all]               诊断默认或全部登记账号
+  doctor --all --sync-hooks    仅为缺少 Hooks 的账号建立共享链接
+  runners [--save-baseline]    通过 HAPI 检查机器和目录
+  verify [quick|full]          执行当前项目 scripts/verify
+  review [OPTIONS]             独立只读审查，默认 --uncommitted
+  tasks [list|add|update|done] 管理本项目的本地检查点
+  resume-task ID [--run]       预览或从检查点启动新会话
+  metrics                      本项目的本地统计
+
 Reasoning profiles
   -p efficient                  GPT-6.1 Sol xhigh + GPT-6 Luna xhigh，日常默认模式
   -p quality                    Astra medium + Luna xhigh，高质量模式
@@ -238,6 +248,16 @@ if (( ${#CODEX_ARGS[@]} > 0 )) && [[ "${CODEX_ARGS[0]}" == "config" ]]; then
   exec "$ROUTER_PYTHON" "$ROUTER_SCRIPT" "${CODEX_ARGS[@]}"
 fi
 
+case "${CODEX_ARGS[0]:-}" in
+  doctor|runners|verify|tasks|resume-task|metrics)
+    [[ -x "$ROUTER_PYTHON" ]] || die 1 "请先安装 Router 虚拟环境"
+    if [[ -n "$ACCOUNT_ID" ]]; then
+      exec "$ROUTER_PYTHON" "$SCRIPT_DIR/router_ops.py" --account "$ACCOUNT_ID" "${CODEX_ARGS[@]}"
+    fi
+    exec "$ROUTER_PYTHON" "$SCRIPT_DIR/router_ops.py" "${CODEX_ARGS[@]}"
+    ;;
+esac
+
 # These unambiguous help forms need neither an account nor configuration writes.
 if (( ${#CODEX_ARGS[@]} > 0 )) && {
   [[ "${CODEX_ARGS[0]}" == "help" || "${CODEX_ARGS[0]}" == "--help" || "${CODEX_ARGS[0]}" == "-h" ]] ||
@@ -292,6 +312,9 @@ if ! command -v codex >/dev/null 2>&1; then
 fi
 
 export CODEX_HOME="$SELECTED_CODEX_HOME"
+if [[ "${CODEX_ARGS[0]:-}" == review ]]; then
+  exec "$ROUTER_PYTHON" "$SCRIPT_DIR/router_ops.py" "${CODEX_ARGS[@]}"
+fi
 SELECTED_ID="unknown"
 if [[ "$(basename "$SELECTED_CODEX_HOME")" =~ account-([0-9]+)$ ]]; then
   SELECTED_ID="${BASH_REMATCH[1]}"

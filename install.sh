@@ -96,6 +96,7 @@ ensure_rtk() {
 
 for required in \
   "$PROJECT_LAUNCHER" \
+  "$PROJECT_DIR/router_ops.py" \
   "$PROJECT_DIR/_codex.py" \
   "$PROJECT_DIR/pyproject.toml" \
   "$PROJECT_DIR/uv.lock" \
