@@ -149,3 +149,19 @@ func TestCompatibilityLauncherThroughBinary(t *testing.T) {
 		}
 	}
 }
+
+func TestWizardTaskLabelIsLiteral(t *testing.T) {
+	for _, args := range [][]string{{"--accept", "pass", "--", "导出 🔧"}, {"--accept=pass", "--", "导出", "🔧"}, {"导出 🔧", "--accept", "pass"}} {
+		label, accept, e := flowParseLabel(args, true)
+		if e != nil || label != "导出 🔧" || accept != "pass" {
+			t.Fatalf("label=%q accept=%q err=%v", label, accept, e)
+		}
+	}
+	label, accept, e := flowParseLabel([]string{"--", "--accept", "标题"}, true)
+	if e != nil || label != "--accept 标题" || accept != "" {
+		t.Fatal("literal text treated as options")
+	}
+	if _, _, e = flowParseLabel([]string{"--accept=one", "--accept", "two", "task"}, true); e == nil {
+		t.Fatal("duplicate option accepted")
+	}
+}

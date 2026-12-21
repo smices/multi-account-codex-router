@@ -585,6 +585,18 @@ func flowParseLabel(args []string, required bool) (string, string, error) {
 	hasAccept := false
 	var label []string
 	for i := 0; i < len(args); i++ {
+		if args[i] == "--" {
+			label = append(label, args[i+1:]...)
+			break
+		}
+		if v, ok := strings.CutPrefix(args[i], "--accept="); ok {
+			if hasAccept {
+				return "", "", errors.New("--accept 不能重复")
+			}
+			hasAccept = true
+			accept = strings.TrimSpace(v)
+			continue
+		}
 		if args[i] == "--accept" {
 			if i+1 >= len(args) || hasAccept {
 				return "", "", errors.New("--accept 需要一个值")
