@@ -4,6 +4,8 @@
 
 认证、session 和额度仍各自隔离，因此可以在账号额度不足时切换到另一个账号，而不会出现不同账号拥有不同能力配置的问题。
 
+[本地多开与内嵌 Web 工作台设计（草案）](docs/workbench.md) · [终端功能取舍与验收清单](docs/workbench-delivery.md)。设计中的 Web 入口尚未实现，当前使用方式见下文。
+
 ## 安装
 
 可直接运行适合当前系统和架构的 `codex-router` 单文件程序。执行 `codex-router tui` 打开工作台，执行 `codex-router -a 3` 指定账号。运行 Router 无需 Go、Python、uv 或虚拟环境。启动模型仍需要 Codex CLI。源码安装需要 Git 和 Go 1.24 或更新版本。
