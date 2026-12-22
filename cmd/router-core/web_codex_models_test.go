@@ -90,7 +90,7 @@ func TestWebModelOptionsRejectsOversizedCache(t *testing.T) {
 	}
 }
 
-func TestWebModelOptionsRouterSharedCacheOnly(t *testing.T) {
+func TestWebModelCatalogIsolatesAccountsAndRejectsLegacySharedCache(t *testing.T) {
 	accountTestHome(t)
 	fixture := filepath.Join(webModelTestHome(t), "models_cache.json")
 	data, e := os.ReadFile(fixture)
@@ -112,33 +112,41 @@ func TestWebModelOptionsRouterSharedCacheOnly(t *testing.T) {
 		target := shared
 		if id == 2 {
 			target = filepath.Join("..", "shared", "models_cache.json")
-		}
-		if id == 3 {
+		} else if id == 3 {
 			target = fixture
 		}
 		if e = os.Symlink(target, filepath.Join(home, "models_cache.json")); e != nil {
 			t.Fatal(e)
 		}
 		options := webModelOptions(home)
-		if (len(options) == 1) != (id != 3) {
-			t.Fatalf("unexpected cache decision for fixture %d", id)
+		if len(options) != 0 {
+			t.Fatalf("legacy or unrelated symlink exposed model capabilities for fixture %d", id)
 		}
 	}
 	writeTestAccountConfig(t, M{"id": 1, "name": "one", "home": accountHome(1)}, M{"id": 2, "name": "two", "home": accountHome(2)})
 	catalog := webModelCatalog()
-	if len(catalog[1]) != 1 || len(catalog[2]) != 1 {
-		t.Fatal("shared catalog missing")
+	if len(catalog[1]) != 0 || len(catalog[2]) != 0 {
+		t.Fatal("legacy shared catalog leaked into accounts")
 	}
-	if _, e = webModelArgs(accountHome(1), webModelChoice{Model: "fixture-model", Effort: "high", Speed: "fast"}); e != nil {
+	for id, model := range map[int]string{1: "account-one", 2: "account-two"} {
+		if e = os.Remove(filepath.Join(accountHome(id), "models_cache.json")); e != nil {
+			t.Fatal(e)
+		}
+		if e = writeMap(filepath.Join(accountHome(id), "models_cache.json"), M{"models": []any{M{
+			"slug": model, "visibility": "list", "supported_in_api": true,
+			"supported_reasoning_levels": []any{M{"effort": "medium"}},
+		}}}); e != nil {
+			t.Fatal(e)
+		}
+	}
+	catalog = webModelCatalog()
+	if len(catalog[1]) != 1 || catalog[1][0]["id"] != "account-one" || len(catalog[2]) != 1 || catalog[2][0]["id"] != "account-two" {
+		t.Fatalf("account catalogs were not independent: %#v", catalog)
+	}
+	if _, e = webModelArgs(accountHome(1), webModelChoice{Model: "account-one", Effort: "medium"}); e != nil {
 		t.Fatal(e)
 	}
-	if e = os.Remove(shared); e != nil {
-		t.Fatal(e)
-	}
-	if e = os.Symlink(fixture, shared); e != nil {
-		t.Fatal(e)
-	}
-	if _, err := webModelArgs(accountHome(1), webModelChoice{Model: "fixture-model"}); err == nil {
-		t.Fatal("second link at shared destination followed")
+	if _, e = webModelArgs(accountHome(1), webModelChoice{Model: "account-two"}); e == nil {
+		t.Fatal("another account's model was accepted")
 	}
 }

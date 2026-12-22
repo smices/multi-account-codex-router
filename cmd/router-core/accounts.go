@@ -33,7 +33,7 @@ var (
 	defaultSharedPaths      = []string{
 		"AGENTS.md", ".personality_migration", "ambient-suggestions", "agents", "browser",
 		"CODEX_CAPABILITY_PROFILE.md", "computer-use", "config.toml", "efficient.config.toml",
-		"quality.config.toml", "models_cache.json", "plugins", "realtime-voice-continuity.json",
+		"quality.config.toml", "plugins",
 		"RTK.md", "rules", "skills", "vendor_imports", "visualizations",
 	}
 	legacySharedPaths = []string{"ultra.config.toml", "SOUL.md", "sub.AGENTS.md", "chrome-native-hosts-v2.json"}
@@ -195,10 +195,20 @@ func routerSharedItems() ([]string, error) {
 				return nil, errors.New("CODEX_ROUTER_SHARED_PATHS 只能包含相对于 CODEX_HOME 的安全路径")
 			}
 		}
-		if !seen[item] {
-			items = append(items, item)
-			seen[item] = true
+		if strings.ContainsAny(item, "\x00\r\n") || privateRouterSharePath(item) {
+			return nil, fmt.Errorf("拒绝共享 Codex 私有状态路径: %s", filepath.ToSlash(item))
 		}
+		key := strings.ToLower(item)
+		if seen[key] {
+			continue
+		}
+		for other := range seen {
+			if strings.HasPrefix(key, other+"/") || strings.HasPrefix(other, key+"/") {
+				return nil, errors.New("共享路径不能同时指定目录和它的子项")
+			}
+		}
+		items = append(items, item)
+		seen[key] = true
 	}
 	if len(items) == 0 {
 		return append([]string(nil), defaultSharedPaths...), nil
@@ -210,7 +220,118 @@ func ensureSharedHome() error {
 	if routerSharedDisabled() {
 		return nil
 	}
-	return os.MkdirAll(sharedHome(), 0700)
+	info, err := os.Lstat(sharedHome())
+	if errors.Is(err, os.ErrNotExist) {
+		return os.Mkdir(sharedHome(), 0700)
+	}
+	if err != nil {
+		return err
+	}
+	if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
+		return errors.New("共享目录不是安全目录")
+	}
+	return nil
+}
+
+// Private Codex state is never eligible for sharing, including when it is
+// nested below a caller supplied path or named through a normalized alias.
+func privateRouterSharePath(path string) bool {
+	clean := filepath.Clean(filepath.FromSlash(path))
+	if clean == "." || filepath.IsAbs(clean) || strings.HasPrefix(clean, ".."+string(filepath.Separator)) {
+		return true
+	}
+	for _, part := range strings.Split(filepath.ToSlash(clean), "/") {
+		name := strings.ToLower(part)
+		normalized := strings.NewReplacer("-", "", "_", "", ".", "").Replace(name)
+		switch {
+		case normalized == "auth", normalized == "authjson", normalized == "authfile", strings.HasPrefix(normalized, "authjson") && (strings.HasSuffix(normalized, "bak") || strings.HasSuffix(normalized, "backup") || strings.HasSuffix(normalized, "old")),
+			normalized == "credential", normalized == "credentials", normalized == "credentialjson", normalized == "credentialsjson",
+			normalized == "token", normalized == "tokens", normalized == "tokenjson", normalized == "tokensjson",
+			normalized == "accesstoken", normalized == "refreshtoken", normalized == "oauth", normalized == "oauthjson",
+			normalized == "apikey", normalized == "apikeyjson", normalized == "password", normalized == "passwords",
+			normalized == "secret", normalized == "secrets", normalized == "clientsecret", normalized == "cookie", normalized == "cookies":
+			return true
+		case strings.Contains(normalized, "model") && strings.Contains(normalized, "cache"), name == ".cache":
+			return true
+		case normalized == "session", normalized == "sessions", normalized == "archivedsession", normalized == "archivedsessions", strings.HasPrefix(normalized, "sessionindex"),
+			normalized == "history", normalized == "histories", strings.HasPrefix(normalized, "historyjson") || strings.HasPrefix(normalized, "historysqlite") || strings.HasPrefix(normalized, "historydb"),
+			strings.HasPrefix(name, "logs_") && (strings.Contains(name, ".sqlite") || strings.HasSuffix(name, ".db")):
+			return true
+		case name == "state" || name == "state.json" || name == "state.sqlite" || name == "state.db" || strings.HasPrefix(name, "state_") && (strings.Contains(name, ".sqlite") || strings.HasSuffix(name, ".db")):
+			return true
+		}
+	}
+	if isPersonalAgentsSharePath(clean) && !strings.EqualFold(filepath.ToSlash(clean), "AGENTS.md") {
+		return true
+	}
+	return false
+}
+
+func privateResolvedPath(path string) bool {
+	path = strings.TrimPrefix(path, filepath.VolumeName(path))
+	path = strings.TrimLeft(path, string(filepath.Separator))
+	return privateRouterSharePath(path)
+}
+
+func privateSymlinkTarget(path string) bool {
+	target, err := os.Readlink(path)
+	if err != nil {
+		return true
+	}
+	if !filepath.IsAbs(target) {
+		target = filepath.Join(filepath.Dir(path), target)
+	}
+	if privateResolvedPath(filepath.Clean(target)) {
+		return true
+	}
+	if resolved, err := filepath.EvalSymlinks(path); err == nil && privateResolvedPath(resolved) {
+		return true
+	}
+	return false
+}
+
+func isPersonalAgentsSharePath(item string) bool {
+	base := strings.ToLower(filepath.Base(filepath.FromSlash(item)))
+	return strings.HasPrefix(base, "agents") && strings.HasSuffix(base, ".md") || base == "sub.agents.md"
+}
+
+func existingSharePath(root, item string) string {
+	path := filepath.Join(root, filepath.FromSlash(item))
+	if !isPersonalAgentsSharePath(item) {
+		return path
+	}
+	entries, err := os.ReadDir(filepath.Dir(path))
+	if err != nil {
+		return path
+	}
+	for _, entry := range entries {
+		if strings.EqualFold(entry.Name(), filepath.Base(path)) {
+			return filepath.Join(filepath.Dir(path), entry.Name())
+		}
+	}
+	return path
+}
+
+func sharePathSafe(root, path string) error {
+	relative, err := filepath.Rel(root, path)
+	if err != nil || !filepath.IsLocal(relative) || privateRouterSharePath(relative) {
+		return errors.New("共享路径不安全或包含私有 Codex 状态")
+	}
+	for current := path; ; current = filepath.Dir(current) {
+		info, e := os.Lstat(current)
+		if e == nil && info.Mode()&os.ModeSymlink != 0 {
+			return errors.New("共享路径包含符号链接，拒绝处理")
+		}
+		if e != nil && !errors.Is(e, os.ErrNotExist) {
+			return e
+		}
+		if current == root || filepath.Dir(current) == current {
+			break
+		}
+	}
+	// The component walk rejects symlinks up through root. Classify paths
+	// relative to that root, never by the spelling of a home directory.
+	return nil
 }
 
 func lexists(path string) bool { _, err := os.Lstat(path); return err == nil }
@@ -239,146 +360,50 @@ func sharedBackupPath(path string) string {
 	return candidate
 }
 
-func safeReplaceWithSharedLink(accountPath, sharedPath string) error {
-	if st, err := os.Lstat(accountPath); err == nil {
-		if st.Mode()&os.ModeSymlink != 0 {
-			if sameResolvedPath(accountPath, sharedPath) {
-				return nil
-			}
-			if err = os.Remove(accountPath); err != nil {
-				return err
-			}
-		} else {
-			backup := sharedBackupPath(accountPath)
-			fmt.Fprintf(os.Stderr, "⚠️ 共享配置冲突，已备份: %s -> %s\n", accountPath, backup)
-			if err = os.Rename(accountPath, backup); err != nil {
-				return err
-			}
-		}
-	} else if !errors.Is(err, os.ErrNotExist) {
-		return err
-	}
-	if err := os.MkdirAll(filepath.Dir(accountPath), 0700); err != nil {
-		return err
-	}
-	return os.Symlink(sharedPath, accountPath)
-}
-
-func removeLegacySharedLinks(accountPath string) error {
-	for _, item := range legacySharedPaths {
-		local := filepath.Join(accountPath, item)
-		shared := filepath.Join(sharedHome(), item)
-		if st, err := os.Lstat(local); err == nil && st.Mode()&os.ModeSymlink != 0 && sameResolvedPath(local, shared) {
-			if err := os.Remove(local); err != nil {
-				return err
-			}
-		} else if err != nil && !errors.Is(err, os.ErrNotExist) {
-			return err
-		}
-	}
-	return nil
-}
-
-func syncSharedForAccount(accountPath string, missingOnly bool) error {
+func syncSharedForAccount(accountPath string) error {
 	if routerSharedDisabled() {
 		return nil
 	}
-	if err := ensureSharedHome(); err != nil {
-		return err
-	}
-	st, err := os.Stat(accountPath)
-	if err != nil || !st.IsDir() {
-		if err == nil {
-			err = errors.New("不是目录")
-		}
-		return fmt.Errorf("账号目录不存在: %s", accountPath)
-	}
-	if !missingOnly {
-		if err := removeLegacySharedLinks(accountPath); err != nil {
-			return err
-		}
+	st, err := os.Lstat(accountPath)
+	if err != nil || !st.IsDir() || st.Mode()&os.ModeSymlink != 0 {
+		return fmt.Errorf("账号目录不存在或不安全: %s", accountPath)
 	}
 	items, err := routerSharedItems()
 	if err != nil {
 		return err
 	}
 	for _, item := range items {
-		local := filepath.Join(accountPath, item)
+		local := existingSharePath(accountPath, item)
 		shared := filepath.Join(sharedHome(), item)
-		if (missingOnly || item == "AGENTS.md") && lexists(local) {
+		if localInfo, e := os.Lstat(local); e == nil && localInfo.Mode()&os.ModeSymlink != 0 {
+			continue
+		} else if e != nil && !errors.Is(e, os.ErrNotExist) {
+			return e
+		}
+		if err := sharePathSafe(accountPath, local); err != nil {
+			return err
+		}
+		if err := sharePathSafe(sharedHome(), shared); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+		if lexists(local) {
 			continue
 		}
-		if _, err := os.Stat(shared); err == nil {
-			if err := safeReplaceWithSharedLink(local, shared); err != nil {
+		if sharedInfo, err := os.Lstat(shared); err == nil {
+			if sharedInfo.IsDir() {
+				if err := validateSharedTree(shared, item); err != nil {
+					return err
+				}
+			}
+			if err := os.MkdirAll(filepath.Dir(local), 0700); err != nil {
+				return err
+			}
+			if err := os.Symlink(shared, local); err != nil {
 				return err
 			}
 			continue
 		} else if !errors.Is(err, os.ErrNotExist) {
 			return err
-		}
-		localInfo, err := os.Lstat(local)
-		if errors.Is(err, os.ErrNotExist) {
-			continue
-		}
-		if err != nil {
-			return err
-		}
-		if localInfo.Mode()&os.ModeSymlink != 0 {
-			if err := os.Remove(local); err != nil {
-				return err
-			}
-			continue
-		}
-		if err := os.MkdirAll(filepath.Dir(shared), 0700); err != nil {
-			return err
-		}
-		if err := os.Rename(local, shared); err != nil {
-			return err
-		}
-		if err := safeReplaceWithSharedLink(local, shared); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-func seedSharedFromAccounts(accounts []routerAccount) error {
-	if routerSharedDisabled() || len(accounts) == 0 {
-		return nil
-	}
-	if err := ensureSharedHome(); err != nil {
-		return err
-	}
-	items, err := routerSharedItems()
-	if err != nil {
-		return err
-	}
-	for _, account := range accounts {
-		st, err := os.Stat(account.Home)
-		if err != nil || !st.IsDir() {
-			continue
-		}
-		for _, item := range items {
-			if item == "AGENTS.md" {
-				continue
-			}
-			shared := filepath.Join(sharedHome(), item)
-			if _, err := os.Stat(shared); err == nil {
-				continue
-			} else if !errors.Is(err, os.ErrNotExist) {
-				return err
-			}
-			local := filepath.Join(account.Home, item)
-			info, err := os.Lstat(local)
-			if err != nil || info.Mode()&os.ModeSymlink != 0 {
-				continue
-			}
-			if err := os.MkdirAll(filepath.Dir(shared), 0700); err != nil {
-				return err
-			}
-			if err := os.Rename(local, shared); err != nil {
-				return err
-			}
 		}
 	}
 	return nil
@@ -599,7 +624,7 @@ func loginFirst() error {
 		if err := copyAccountTree(source, target); err != nil {
 			return err
 		}
-		if err := syncSharedForAccount(target, false); err != nil {
+		if err := syncSharedForAccount(target); err != nil {
 			return err
 		}
 		cfg["accounts"] = []any{M{"id": 1, "name": "current", "home": target}}
@@ -653,10 +678,7 @@ func loginAdd() error {
 		if err != nil {
 			return err
 		}
-		if err := seedSharedFromAccounts(accounts); err != nil {
-			return err
-		}
-		if err := syncSharedForAccount(home, false); err != nil {
+		if err := syncSharedForAccount(home); err != nil {
 			return err
 		}
 		if _, exists := accountByID(accounts, id); exists {
@@ -699,26 +721,10 @@ func loginRetry(id int) error {
 	if st, err := os.Stat(account.Home); err != nil || !st.IsDir() {
 		return fmt.Errorf("账号目录不存在: %s", account.Home)
 	}
-	if err := syncSharedForAccount(account.Home, false); err != nil {
-		return err
-	}
 	if err := runCodexLogin(account.Home); err != nil {
 		return err
 	}
-	if err := withConfigLock(func() error {
-		_, accounts, err := readAccountConfig()
-		if err != nil {
-			return err
-		}
-		current, ok := accountByID(accounts, id)
-		if !ok {
-			return fmt.Errorf("账号不存在: %d", id)
-		}
-		return syncSharedForAccount(current.Home, false)
-	}); err != nil {
-		return err
-	}
-	fmt.Println("✅ 登录成功，已同步共享配置")
+	fmt.Println("✅ 登录成功")
 	return nil
 }
 
@@ -849,9 +855,6 @@ func loginSetDefault(id int) error {
 		if err := os.MkdirAll(defaultCodexHome(), 0700); err != nil {
 			return err
 		}
-		if err := syncSharedForAccount(defaultCodexHome(), false); err != nil {
-			return err
-		}
 		if err := replaceDefaultWithSymlink(filepath.Join(defaultCodexHome(), "auth.json"), filepath.Join(account.Home, "auth.json")); err != nil {
 			return err
 		}
@@ -894,24 +897,517 @@ func setAccountPaused(id int, paused bool) error {
 	return nil
 }
 
-func syncShared() error {
+type sharedSyncTarget struct {
+	account routerAccount
+	path    string
+	before  string
+	keep    bool
+}
+
+type sharedSyncEntry struct {
+	item       string
+	sharedPath string
+	sourcePath string
+	source     string
+	seed       bool
+	missing    []sharedSyncTarget
+	conflicts  []sharedSyncTarget
+}
+
+type sharedSyncPlan struct {
+	entries   []sharedSyncEntry
+	conflicts int
+	digest    string
+}
+
+func sharedObjectFingerprint(path, item string) (string, string, bool, error) {
+	if err := validateSharedTree(path, item); err != nil {
+		return "", "", false, err
+	}
+	h := sha256.New()
+	var size int64
+	hasLinks := false
+	err := filepath.WalkDir(path, func(current string, entry os.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
+		}
+		st, err := os.Lstat(current)
+		if err != nil {
+			return errors.New("共享对象包含无法验证的路径")
+		}
+		rel, err := filepath.Rel(path, current)
+		if err != nil {
+			return err
+		}
+		fmt.Fprintf(h, "%s\x00%o\x00", filepath.ToSlash(rel), st.Mode().Perm())
+		if st.Mode()&os.ModeSymlink != 0 {
+			hasLinks = true
+			if privateSymlinkTarget(current) {
+				return errors.New("共享对象包含指向私有 Codex 状态的符号链接")
+			}
+			target, err := os.Readlink(current)
+			if err != nil {
+				return err
+			}
+			fmt.Fprintf(h, "symlink:%s\x00", target)
+			return nil
+		}
+		if st.IsDir() {
+			return nil
+		}
+		if !st.Mode().IsRegular() || st.Size() > 64<<20 {
+			return errors.New("共享对象包含不支持或过大的文件")
+		}
+		file, err := os.Open(current)
+		if err != nil {
+			return err
+		}
+		written, copyErr := io.Copy(h, file)
+		closeErr := file.Close()
+		if copyErr != nil {
+			return copyErr
+		}
+		if closeErr != nil {
+			return closeErr
+		}
+		size += written
+		fmt.Fprint(h, "\x00")
+		return nil
+	})
+	if err != nil {
+		return "", "", false, err
+	}
+	return hex.EncodeToString(h.Sum(nil)), fmt.Sprintf("%d bytes", size), hasLinks, nil
+}
+
+func validateSharedTree(path, item string) error {
+	return filepath.WalkDir(path, func(current string, entry os.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
+		}
+		info, err := os.Lstat(current)
+		if err != nil {
+			return err
+		}
+		if info.Mode()&os.ModeSymlink != 0 {
+			if privateSymlinkTarget(current) {
+				return errors.New("共享目录树包含指向私有 Codex 状态的符号链接")
+			}
+			return nil
+		}
+		rel, err := filepath.Rel(path, current)
+		if err != nil {
+			return err
+		}
+		combined := item
+		if rel != "." {
+			combined = filepath.Join(item, rel)
+		}
+		if privateRouterSharePath(combined) {
+			return fmt.Errorf("共享目录树包含私有 Codex 状态: %s", filepath.ToSlash(combined))
+		}
+		if !info.IsDir() && !info.Mode().IsRegular() {
+			return errors.New("共享目录树包含不支持的文件类型")
+		}
+		return nil
+	})
+}
+
+func sharedSyncPlanFor(accounts []routerAccount) (sharedSyncPlan, error) {
+	plan := sharedSyncPlan{}
+	items, err := routerSharedItems()
+	if err != nil {
+		return plan, err
+	}
+	accounts = usableRouterAccounts(accounts)
+	sort.Slice(accounts, func(i, j int) bool { return accounts[i].ID < accounts[j].ID })
+	if len(accounts) == 0 {
+		return plan, errors.New("没有可用账号")
+	}
+	if err := ensureNoSymlinkParents(routerRoot(), sharedHome()); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return plan, err
+	}
+	for _, item := range items {
+		entry := sharedSyncEntry{item: item, sharedPath: filepath.Join(sharedHome(), filepath.FromSlash(item))}
+		if err := sharePathSafe(sharedHome(), entry.sharedPath); err != nil {
+			return plan, err
+		}
+		sharedInfo, sharedErr := os.Lstat(entry.sharedPath)
+		sharedExists := sharedErr == nil
+		if sharedErr != nil && !errors.Is(sharedErr, os.ErrNotExist) {
+			return plan, sharedErr
+		}
+		if sharedExists {
+			if sharedInfo.Mode()&os.ModeSymlink != 0 {
+				return plan, fmt.Errorf("shared/%s 是符号链接，拒绝跟随", item)
+			}
+			if err := validateSharedTree(entry.sharedPath, item); err != nil {
+				return plan, err
+			}
+			entry.sourcePath, entry.source = entry.sharedPath, "shared/"+item
+		}
+		var sources []sharedSyncTarget
+		for _, account := range accounts {
+			requestedPath := filepath.Join(account.Home, filepath.FromSlash(item))
+			if err := ensureNoSymlinkParents(account.Home, filepath.Dir(requestedPath)); err != nil {
+				return plan, err
+			}
+			local := existingSharePath(account.Home, item)
+			info, e := os.Lstat(local)
+			if errors.Is(e, os.ErrNotExist) {
+				entry.missing = append(entry.missing, sharedSyncTarget{account: account, path: local})
+				continue
+			}
+			if e != nil {
+				return plan, e
+			}
+			if info.Mode()&os.ModeSymlink != 0 {
+				if sharedExists && sameResolvedPath(local, entry.sharedPath) {
+					continue
+				}
+				entry.conflicts = append(entry.conflicts, sharedSyncTarget{account: account, path: local, before: "symlink (kept)", keep: true})
+				continue
+			}
+			fingerprint, size, hasLinks, e := sharedObjectFingerprint(local, item)
+			if e != nil {
+				return plan, e
+			}
+			target := sharedSyncTarget{account: account, path: local, before: fingerprint + ":" + size, keep: hasLinks}
+			if !sharedExists {
+				sources = append(sources, target)
+				continue
+			}
+			sharedFingerprint, sharedSize, _, e := sharedObjectFingerprint(entry.sharedPath, item)
+			if e != nil {
+				return plan, e
+			}
+			if isPersonalAgentsSharePath(item) || fingerprint == sharedFingerprint {
+				continue
+			}
+			entry.conflicts = append(entry.conflicts, target)
+			entry.conflicts[len(entry.conflicts)-1].before += " -> shared " + sharedFingerprint + ":" + sharedSize
+		}
+		if !sharedExists && !isPersonalAgentsSharePath(item) && len(sources) > 0 {
+			entry.seed = true
+			entry.sourcePath = sources[0].path
+			entry.source = fmt.Sprintf("account-%d/%s", sources[0].account.ID, item)
+			entry.conflicts = append(entry.conflicts, sources...)
+		}
+		if !entry.seed && !sharedExists {
+			entry.missing = nil
+		}
+		for _, target := range entry.conflicts {
+			if target.keep && !(entry.seed && entry.sourcePath == target.path) {
+				continue
+			}
+			plan.conflicts++
+		}
+		if entry.seed || len(entry.missing) > 0 || len(entry.conflicts) > 0 {
+			plan.entries = append(plan.entries, entry)
+		}
+	}
+	var identity strings.Builder
+	for _, entry := range plan.entries {
+		fmt.Fprintf(&identity, "%s|%s|%t\n", entry.item, entry.source, entry.seed)
+		for _, target := range entry.missing {
+			fmt.Fprintf(&identity, "missing|%d|%s\n", target.account.ID, target.path)
+		}
+		for _, target := range entry.conflicts {
+			fmt.Fprintf(&identity, "conflict|%d|%s|%s\n", target.account.ID, target.path, target.before)
+		}
+	}
+	plan.digest = digestBytes([]byte(identity.String()))
+	return plan, nil
+}
+
+func ensureNoSymlinkParents(root, path string) error {
+	relative, err := filepath.Rel(root, path)
+	if err != nil || !filepath.IsLocal(relative) {
+		return errors.New("共享路径不受路由器管理")
+	}
+	current := root
+	if info, e := os.Lstat(current); e == nil && info.Mode()&os.ModeSymlink != 0 {
+		return errors.New("共享路径父目录包含符号链接，拒绝处理")
+	} else if e != nil && !errors.Is(e, os.ErrNotExist) {
+		return e
+	}
+	for _, part := range strings.Split(relative, string(filepath.Separator)) {
+		current = filepath.Join(current, part)
+		info, e := os.Lstat(current)
+		if e == nil && info.Mode()&os.ModeSymlink != 0 {
+			return errors.New("共享路径父目录包含符号链接，拒绝处理")
+		}
+		if e != nil && !errors.Is(e, os.ErrNotExist) {
+			return e
+		}
+	}
+	return nil
+}
+
+func printSharedSyncPlan(plan sharedSyncPlan) {
+	fmt.Printf("共享冲突 %d 项\n", plan.conflicts)
+	for _, entry := range plan.entries {
+		if entry.seed {
+			fmt.Printf("  从 %s 创建共享副本，仅复制普通文件和目录\n", cleanUI(entry.source))
+		}
+		for _, target := range entry.missing {
+			fmt.Printf("  补充链接 #%d/%s\n", target.account.ID, cleanUI(entry.item))
+		}
+		for _, target := range entry.conflicts {
+			if target.keep {
+				fmt.Printf("  保留已有链接和个人目录 #%d/%s\n", target.account.ID, cleanUI(entry.item))
+				continue
+			}
+			fmt.Printf("  %s → #%d/%s（%s）\n", cleanUI(entry.source), target.account.ID, cleanUI(entry.item), sharedDifferenceSummary(target.before))
+		}
+	}
+	if plan.conflicts > 0 {
+		fmt.Printf("确认备份并同步请运行 account sync-shared --apply %s\n", plan.digest)
+	}
+}
+
+func seedSharedObject(entry sharedSyncEntry) error {
+	dir, err := os.MkdirTemp(filepath.Dir(entry.sharedPath), ".share-")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(dir)
+	temp := filepath.Join(dir, "new")
+	if err = copySharedObject(entry.sourcePath, temp, entry.item); err != nil {
+		return err
+	}
+	if lexists(entry.sharedPath) {
+		return errors.New("共享状态已变化，请重新预览")
+	}
+	return os.Rename(temp, entry.sharedPath)
+}
+
+func sharedDifferenceSummary(value string) string {
+	if before, after, ok := strings.Cut(value, " -> shared "); ok {
+		left := strings.Split(before, ":")
+		right := strings.Split(after, ":")
+		if len(left) >= 2 && len(right) >= 2 {
+			return fmt.Sprintf("本机 %s (%s)，shared %s (%s)", left[0][:min(12, len(left[0]))], left[1], right[0][:min(12, len(right[0]))], right[1])
+		}
+	}
+	if hash, size, ok := strings.Cut(value, ":"); ok {
+		return fmt.Sprintf("本机内容 %s (%s)", hash[:min(12, len(hash))], size)
+	}
+	return value
+}
+
+func copySharedObject(source, destination, item string) error {
+	info, err := os.Lstat(source)
+	if err != nil {
+		return err
+	}
+	if info.Mode()&os.ModeSymlink != 0 {
+		if privateSymlinkTarget(source) {
+			return errors.New("拒绝复制指向私有 Codex 状态的符号链接")
+		}
+		return nil
+	}
+	if info.IsDir() {
+		if err := validateSharedTree(source, item); err != nil {
+			return err
+		}
+		if err := os.Mkdir(destination, info.Mode().Perm()); err != nil {
+			return err
+		}
+		entries, err := os.ReadDir(source)
+		if err != nil {
+			return err
+		}
+		for _, entry := range entries {
+			if err := copySharedObject(filepath.Join(source, entry.Name()), filepath.Join(destination, entry.Name()), filepath.Join(item, entry.Name())); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	if !info.Mode().IsRegular() {
+		return errors.New("拒绝复制不支持的文件类型")
+	}
+	return copyFileContents(source, destination, info.Mode().Perm())
+}
+
+func backupSharedConflict(path string) (string, error) {
+	backup := sharedBackupPath(path)
+	if err := os.Rename(path, backup); err != nil {
+		return "", err
+	}
+	return backup, nil
+}
+
+func applySharedSyncPlan(plan sharedSyncPlan) error {
+	if err := ensureSharedHome(); err != nil {
+		return err
+	}
+	for _, entry := range plan.entries {
+		if entry.seed {
+			if lexists(entry.sharedPath) {
+				return errors.New("共享状态已变化，请重新预览")
+			}
+			if err := os.MkdirAll(filepath.Dir(entry.sharedPath), 0700); err != nil {
+				return err
+			}
+			if err := seedSharedObject(entry); err != nil {
+				return err
+			}
+		}
+		for _, target := range entry.missing {
+			if lexists(target.path) {
+				return errors.New("账号配置已变化，请重新预览")
+			}
+			if err := os.MkdirAll(filepath.Dir(target.path), 0700); err != nil {
+				return err
+			}
+			if err := os.Symlink(entry.sharedPath, target.path); err != nil {
+				return err
+			}
+		}
+		for _, target := range entry.conflicts {
+			if target.keep {
+				continue
+			}
+			if isPersonalAgentsSharePath(entry.item) {
+				continue
+			}
+			backup, err := backupSharedConflict(target.path)
+			if err != nil {
+				return err
+			}
+			if err := os.Symlink(entry.sharedPath, target.path); err != nil {
+				_ = os.Rename(backup, target.path)
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+func syncShared(args []string) error {
+	if routerSharedDisabled() {
+		return errors.New("已禁用共享配置，未进行同步")
+	}
+	mode := "safe"
+	confirm := ""
+	switch {
+	case len(args) == 1 && args[0] == "--preview":
+		mode = "preview"
+	case len(args) == 2 && args[0] == "--apply":
+		mode, confirm = "apply", args[1]
+	case len(args) != 0:
+		return commandError(2, "用法: account sync-shared [--preview|--apply DIGEST]")
+	}
 	return withConfigLock(func() error {
 		_, accounts, err := readAccountConfig()
 		if err != nil {
 			return err
 		}
-		accounts = usableRouterAccounts(accounts)
-		if len(accounts) == 0 {
-			return errors.New("没有可用账号")
+		plan, err := sharedSyncPlanFor(accounts)
+		if err != nil {
+			return err
 		}
-		for _, account := range accounts {
-			if err := syncSharedForAccount(account.Home, false); err != nil {
+		if mode == "preview" {
+			printSharedSyncPlan(plan)
+			return nil
+		}
+		if mode == "apply" && (plan.conflicts == 0 || confirm != plan.digest) {
+			printSharedSyncPlan(plan)
+			return errors.New("共享配置已变化或确认码不匹配；未修改冲突文件")
+		}
+		if mode == "apply" {
+			if err := applySharedSyncPlan(plan); err != nil {
 				return err
 			}
+		} else {
+			for _, account := range usableRouterAccounts(accounts) {
+				if err := syncSharedForAccount(account.Home); err != nil {
+					return err
+				}
+			}
+			fmt.Println("已补齐可共享的缺失链接，独立配置保持不变。如需核对冲突，运行 account sync-shared --preview。")
+			return nil
 		}
-		fmt.Println("✅ shared config synced")
+		fmt.Println("已按预览结果同步，原有冲突文件已备份。")
 		return nil
 	})
+}
+
+func legacySharedModelLink(account routerAccount) (string, bool) {
+	path := filepath.Join(account.Home, "models_cache.json")
+	info, err := os.Lstat(path)
+	if err != nil || info.Mode()&os.ModeSymlink == 0 {
+		return path, false
+	}
+	target, err := os.Readlink(path)
+	if err != nil {
+		return path, false
+	}
+	if !filepath.IsAbs(target) {
+		target = filepath.Join(filepath.Dir(path), target)
+	}
+	expected := filepath.Join(sharedHome(), "models_cache.json")
+	if filepath.Clean(target) != filepath.Clean(expected) {
+		return path, false
+	}
+	rootInfo, err := os.Lstat(sharedHome())
+	if err != nil || !rootInfo.IsDir() || rootInfo.Mode()&os.ModeSymlink != 0 {
+		return path, false
+	}
+	cacheInfo, err := os.Lstat(expected)
+	if err == nil && (!cacheInfo.Mode().IsRegular() || cacheInfo.Mode()&os.ModeSymlink != 0) {
+		return path, false
+	}
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return path, false
+	}
+	return path, true
+}
+
+func isolateModels(execute bool) error {
+	_, accounts, err := readAccountConfig()
+	if err != nil {
+		return err
+	}
+	var paths []string
+	for _, account := range accounts {
+		if filepath.Clean(account.Home) != filepath.Clean(accountHome(account.ID)) {
+			return errors.New("账号目录无效")
+		}
+		path, legacy := legacySharedModelLink(account)
+		if legacy {
+			paths = append(paths, path)
+		}
+	}
+	if len(paths) == 0 {
+		fmt.Println("没有指向路由器 shared/models_cache.json 的账号链接")
+		return nil
+	}
+	for _, path := range paths {
+		fmt.Printf("  %s\n", mustRelative(routerRoot(), path))
+	}
+	if !execute {
+		fmt.Println("预览完成。运行 account isolate-models --execute 仅移除以上符号链接；shared 缓存文件会保留。")
+		return nil
+	}
+	for _, path := range paths {
+		info, e := os.Lstat(path)
+		if e != nil || info.Mode()&os.ModeSymlink == 0 {
+			return errors.New("模型缓存链接已变化，请重新预览")
+		}
+		if _, ok := legacySharedModelLink(routerAccount{Home: filepath.Dir(path)}); !ok {
+			return errors.New("模型缓存链接目标已变化，请重新预览")
+		}
+	}
+	for _, path := range paths {
+		if err := os.Remove(path); err != nil {
+			return err
+		}
+	}
+	fmt.Printf("已隔离 %d 个账号模型缓存链接；每个账号现在只读取自己的 models_cache.json。\n", len(paths))
+	return nil
 }
 
 func sessionIDFromArgs(args []string) string {
@@ -985,9 +1481,6 @@ func chooseAccount(args []string, emitRouteInfo bool) (routerAccount, string, er
 		if len(accounts) == 0 {
 			return errors.New("没有可参与路由的账号，请检查目录或恢复暂停的账号")
 		}
-		if err := seedSharedFromAccounts(registered); err != nil {
-			return err
-		}
 		if len(args) > 0 && args[0] == "--account" {
 			if len(args) < 2 {
 				return errors.New("--account 缺少账号 ID")
@@ -1000,9 +1493,6 @@ func chooseAccount(args []string, emitRouteInfo bool) (routerAccount, string, er
 			selected, ok = accountByID(accounts, id)
 			if !ok {
 				return fmt.Errorf("账号不存在、目录无效或已暂停: %d", id)
-			}
-			if err := syncSharedForAccount(selected.Home, false); err != nil {
-				return err
 			}
 			mode = "forced"
 			return nil
@@ -1023,15 +1513,12 @@ func chooseAccount(args []string, emitRouteInfo bool) (routerAccount, string, er
 				if err := saveAccountConfig(cfg); err != nil {
 					return err
 				}
-				return syncSharedForAccount(selected.Home, false)
+				return nil
 			}
 		}
 		if id := defaultAccountID(registered); id > 0 {
 			if account, ok := accountByID(accounts, id); ok {
 				selected, mode = account, "default"
-				if err := syncSharedForAccount(selected.Home, false); err != nil {
-					return err
-				}
 				return saveAccountConfig(cfg)
 			}
 		}
@@ -1041,9 +1528,6 @@ func chooseAccount(args []string, emitRouteInfo bool) (routerAccount, string, er
 		}
 		selected = accounts[position%len(accounts)]
 		mode = "rotate"
-		if err := syncSharedForAccount(selected.Home, false); err != nil {
-			return err
-		}
 		cfg["last_used"] = position + 1
 		return saveAccountConfig(cfg)
 	})
@@ -1939,12 +2423,12 @@ func applySolLunaPreset(initialize bool) error {
 			return err
 		}
 		if info, err := os.Stat(defaultCodexHome()); err == nil && info.IsDir() {
-			if err := syncSharedForAccount(defaultCodexHome(), initialize); err != nil {
+			if err := syncSharedForAccount(defaultCodexHome()); err != nil {
 				return err
 			}
 		}
 		for _, account := range usableRouterAccounts(accounts) {
-			if err := syncSharedForAccount(account.Home, initialize); err != nil {
+			if err := syncSharedForAccount(account.Home); err != nil {
 				return err
 			}
 		}
@@ -2064,7 +2548,7 @@ func configStatus() error {
 		for _, item := range statusItems {
 			local := filepath.Join(home.path, item)
 			shared := filepath.Join(sharedHome(), item)
-			if item == "AGENTS.md" {
+			if isPersonalAgentsSharePath(item) {
 				if info, err := os.Lstat(local); err == nil && info.Mode()&os.ModeSymlink == 0 && info.Mode().IsRegular() {
 					fmt.Println("保留账号独立 AGENTS.md")
 					continue
@@ -2243,10 +2727,15 @@ func accountManagementCommand(args []string) error {
 		}
 		return setAccountPaused(id, args[0] == "pause")
 	case "sync-shared":
-		if len(args) != 1 {
-			return commandError(2, "account sync-shared 不接受额外参数")
+		return syncShared(args[1:])
+	case "isolate-models":
+		if len(args) == 1 {
+			return isolateModels(false)
 		}
-		return syncShared()
+		if len(args) == 2 && args[1] == "--execute" {
+			return isolateModels(true)
+		}
+		return commandError(2, "用法: account isolate-models [--execute]")
 	case "default", "retry", "remove":
 		if len(args) != 2 {
 			return commandError(2, "用法: account "+args[0]+" <id>")

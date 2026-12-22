@@ -150,37 +150,38 @@ func webCodexContains(values []string, target string) bool {
 }
 
 func webCodexSortSessionRows(rows []M, sortBy string) {
-	sort.SliceStable(rows, func(i, j int) bool {
-		left, right := rows[i], rows[j]
-		if sortBy == "" || sortBy == "recent" {
-			leftActive := webCodexContains([]string{"managed", "open", "child-active"}, str(left["status"]))
-			rightActive := webCodexContains([]string{"managed", "open", "child-active"}, str(right["status"]))
-			if leftActive != rightActive {
-				return leftActive
-			}
+	sort.SliceStable(rows, func(i, j int) bool { return webCodexSessionLess(rows[i], rows[j], sortBy) })
+}
+
+func webCodexSessionLess(left, right M, sortBy string) bool {
+	if sortBy == "" || sortBy == "recent" {
+		leftActive := webCodexContains([]string{"managed", "open", "child-active"}, str(left["status"]))
+		rightActive := webCodexContains([]string{"managed", "open", "child-active"}, str(right["status"]))
+		if leftActive != rightActive {
+			return leftActive
 		}
-		var a, b int64
-		switch sortBy {
-		case "created":
-			a, b = int64(num(left["created"])), int64(num(right["created"]))
-		case "token":
-			a, b = int64(num(obj(left["progress"])["tokens"])), int64(num(obj(right["progress"])["tokens"]))
-		case "duration":
-			a, b = int64(num(left["duration"])), int64(num(right["duration"]))
-		default:
-			a, b = int64(num(left["updated"])), int64(num(right["updated"]))
-		}
-		if a != b {
-			return a > b
-		}
-		if int64(num(left["updated"])) != int64(num(right["updated"])) {
-			return num(left["updated"]) > num(right["updated"])
-		}
-		if int(num(left["account"])) != int(num(right["account"])) {
-			return num(left["account"]) < num(right["account"])
-		}
-		return str(left["id"]) < str(right["id"])
-	})
+	}
+	var a, b int64
+	switch sortBy {
+	case "created":
+		a, b = int64(num(left["created"])), int64(num(right["created"]))
+	case "token":
+		a, b = int64(num(obj(left["progress"])["tokens"])), int64(num(obj(right["progress"])["tokens"]))
+	case "duration":
+		a, b = int64(num(left["duration"])), int64(num(right["duration"]))
+	default:
+		a, b = int64(num(left["updated"])), int64(num(right["updated"]))
+	}
+	if a != b {
+		return a > b
+	}
+	if int64(num(left["updated"])) != int64(num(right["updated"])) {
+		return num(left["updated"]) > num(right["updated"])
+	}
+	if int(num(left["account"])) != int(num(right["account"])) {
+		return num(left["account"]) < num(right["account"])
+	}
+	return str(left["id"]) < str(right["id"])
 }
 
 func webCodexSortedStrings(values map[string]bool) []string {

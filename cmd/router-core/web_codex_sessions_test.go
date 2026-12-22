@@ -74,6 +74,54 @@ func TestWebCodexSessionPagingFiltersOlderHistory(t *testing.T) {
 	}
 }
 
+func TestWebCodexRecentPagingParsesOnlyFreshPageForThousandSessions(t *testing.T) {
+	fixture := newWebCodexFixture(t)
+	base := time.Now().Unix()
+	for i := 0; i < 1000; i++ {
+		thread := fmt.Sprintf("%08x-1111-4111-8111-%012x", 0xabc000+i, i+1)
+		fixture.add(t, 1, thread, fmt.Sprintf("scale-%04d.jsonl", i), "cli", base+int64(i), 0)
+	}
+	oldDetector := webCodexOpenFileDetector
+	webCodexOpenFileDetector = func() (map[string]bool, error) { return map[string]bool{}, nil }
+	t.Cleanup(func() { webCodexOpenFileDetector = oldDetector })
+	webCodexRolloutCache.clear()
+	t.Cleanup(webCodexRolloutCache.clear)
+
+	query, err := webCodexParseSessionQuery(webCodexSessionQuery{Sort: "recent", Offset: 525, Limit: 25})
+	if err != nil {
+		t.Fatal(err)
+	}
+	freshStart := time.Now()
+	fresh, err := webCodexOverviewWithQuery(query)
+	freshElapsed := time.Since(freshStart)
+	if err != nil {
+		t.Fatal(err)
+	}
+	freshRows := fresh["sessions"].([]M)
+	if fresh["total"] != 1000 || fresh["offset"] != 525 || len(freshRows) != 25 || freshRows[0]["updated"] != base+474 {
+		t.Fatalf("unexpected synthetic page: total=%v offset=%v rows=%d first=%#v", fresh["total"], fresh["offset"], len(freshRows), freshRows[0])
+	}
+	freshReads := webCodexRolloutCache.parseReadCount()
+	if freshReads != 25 {
+		t.Fatalf("fresh page parsed %d rollout tails, want exactly 25", freshReads)
+	}
+
+	warmStart := time.Now()
+	warm, err := webCodexOverviewWithQuery(query)
+	warmElapsed := time.Since(warmStart)
+	if err != nil {
+		t.Fatal(err)
+	}
+	warmRows := warm["sessions"].([]M)
+	if webCodexRolloutCache.parseReadCount() != freshReads {
+		t.Fatalf("warm page reread rollout tails: before=%d after=%d", freshReads, webCodexRolloutCache.parseReadCount())
+	}
+	if len(warmRows) != len(freshRows) || str(warmRows[0]["id"]) != str(freshRows[0]["id"]) {
+		t.Fatalf("warm page changed pagination: fresh=%#v warm=%#v", freshRows[0], warmRows[0])
+	}
+	t.Logf("1000 synthetic rollout records: fresh page %s (%d parsed), warm page %s (0 parsed)", freshElapsed, freshReads, warmElapsed)
+}
+
 func TestWebCodexUnknownAndLiveChildAreNotDeletable(t *testing.T) {
 	fixture := newWebCodexFixture(t)
 	parent := "99999999-1111-4111-8111-111111111111"

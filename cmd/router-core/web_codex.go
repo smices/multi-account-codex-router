@@ -100,12 +100,13 @@ func webCodexOverviewWithQuery(query webCodexSessionQuery) (M, error) {
 		unavailable += len(accounts) - webCodexAccountLimit
 		accounts = accounts[:webCodexAccountLimit]
 	}
+	if webCodexCanPageBeforeRollouts(query) {
+		return webCodexFastOverview(query, accounts, openFiles, openErr, unavailable)
+	}
 
 	type candidate struct {
-		row     M
-		session webCodexSession
-		updated int64
-		thread  string
+		row    M
+		thread string
 	}
 	candidates := make([]candidate, 0, len(accounts)*webCodexPerAccountLimit)
 	for _, account := range accounts {
@@ -114,6 +115,14 @@ func webCodexOverviewWithQuery(query webCodexSessionQuery) (M, error) {
 			unavailable++
 			continue
 		}
+		familyChecks := map[string]webCodexFamilyResult{}
+		if openErr == nil {
+			threads := make([]string, 0, len(records))
+			for _, record := range records {
+				threads = append(threads, record.thread)
+			}
+			familyChecks = webCodexInspectFamilies(account, threads, openFiles)
+		}
 		accountUnavailable := false
 		for _, record := range records {
 			rollout, rolloutErr := webCodexReadRollout(record.account.Home, record.rollout)
@@ -121,93 +130,9 @@ func webCodexOverviewWithQuery(query webCodexSessionQuery) (M, error) {
 				accountUnavailable = true
 			}
 			opaque := webCodexOpaqueID(record.account.Home, record.thread)
-			open := rolloutErr == nil && openFiles[rollout.path]
-			run := webCodexRunning(opaque)
-			managed := run != nil
-			phase := "unknown"
-			if managed {
-				phase = "managed"
-			} else if open {
-				phase = "open"
-			} else if openErr == nil && rolloutErr == nil && rollout.summary.finished {
-				phase = "idle"
-			}
-			dir := webCodexInternalDir(record.cwd)
-			activeAccount := !record.account.Paused && webCodexHasAuth(record.account.Home) && dir != ""
-			actions := make([]string, 0, 3)
-			if managed {
-				actions = append(actions, "codex-stop")
-			} else if activeAccount {
-				switch phase {
-				case "idle":
-					actions = append(actions, "codex-resume")
-				case "open", "unknown":
-					actions = append(actions, "codex-queue")
-				}
-			}
-			progress := webCodexProgressForRecord(rollout.summary.progress, record, (phase == "open" || phase == "managed") && !rollout.summary.finished)
-			if rolloutErr != nil {
-				progress = webCodexEmptyProgress(record)
-			}
-			model := webCodexTurnModel(progress, record.model)
-			project := "项目"
-			if dir != "" {
-				project = cleanUI(filepath.Base(dir))
-				if project == "" || project == "." || project == string(filepath.Separator) {
-					project = "项目"
-				}
-			}
-			reason := webDeleteDisabled(phase, openErr)
-			status := phase
-			if reason == "" {
-				d := sessionDeletion{account: record.account, id: opaque, thread: record.thread}
-				if inspectErr := d.inspect(openFiles); inspectErr != nil {
-					if errors.Is(inspectErr, errDeleteBusy) {
-						reason = "会话或子会话仍在使用，请先退出后刷新"
-						if phase == "idle" {
-							status = "child-active"
-							actions = []string{}
-						}
-					} else {
-						reason = "无法核对会话及子会话，请刷新后重试"
-						if phase == "idle" {
-							status = "unknown"
-							actions = []string{}
-						}
-					}
-				}
-			}
-			result := rollout.summary.result
-			if rolloutErr != nil {
-				result = "unknown"
-			}
-			row := M{"canDelete": reason == "", "deleteReason": reason,
-				"id":       opaque,
-				"account":  record.account.ID,
-				"project":  project,
-				"source":   record.source,
-				"model":    model,
-				"phase":    phase,
-				"status":   status,
-				"result":   result,
-				"created":  record.created,
-				"updated":  record.updated,
-				"duration": progress["elapsed"],
-				"actions":  actions,
-				"progress": progress,
-			}
-			if managed && run.terminal != "" {
-				row["terminal"] = run.terminal
-				row["actions"] = []string{}
-			}
+			row := webCodexOverviewRow(record, opaque, rollout, rolloutErr, openFiles, openErr, familyChecks[record.thread])
 			candidates = append(candidates, candidate{
-				row: row,
-				session: webCodexSession{
-					id: opaque, thread: record.thread, home: record.account.Home,
-					dir: dir, phase: phase, account: record.account.ID,
-				},
-				updated: record.updated,
-				thread:  record.thread,
+				row: row, thread: record.thread,
 			})
 		}
 		if accountUnavailable {
@@ -216,15 +141,7 @@ func webCodexOverviewWithQuery(query webCodexSessionQuery) (M, error) {
 	}
 
 	sort.SliceStable(candidates, func(i, j int) bool {
-		iOpen := candidates[i].session.phase == "open" || candidates[i].session.phase == "managed"
-		jOpen := candidates[j].session.phase == "open" || candidates[j].session.phase == "managed"
-		if iOpen != jOpen {
-			return iOpen
-		}
-		if candidates[i].updated != candidates[j].updated {
-			return candidates[i].updated > candidates[j].updated
-		}
-		return candidates[i].session.account < candidates[j].session.account
+		return webCodexSessionLess(candidates[i].row, candidates[j].row, query.Sort)
 	})
 	seen := make(map[string]bool, len(candidates))
 	sessions := make([]M, 0, len(candidates))
@@ -273,6 +190,260 @@ func webCodexOverviewWithQuery(query webCodexSessionQuery) (M, error) {
 		},
 		"unavailable": unavailable, "detection_unavailable": openErr != nil,
 	}, nil
+}
+
+type webCodexPageCandidate struct {
+	record webCodexRecord
+	id     string
+	path   string
+	active bool
+	family webCodexFamilyResult
+}
+
+func webCodexCanPageBeforeRollouts(query webCodexSessionQuery) bool {
+	sortBy := query.Sort
+	if sortBy == "" {
+		sortBy = "recent"
+	}
+	return query.Query == "" && len(query.Statuses) == 0 && len(query.Results) == 0 &&
+		!query.LiveOnly && query.Deletion == "" && len(query.Models) == 0 &&
+		!query.CompletedDeletable && (sortBy == "recent" || sortBy == "created")
+}
+
+func webCodexProjectName(cwd string) string {
+	dir := webCodexInternalDir(cwd)
+	if dir == "" {
+		return "项目"
+	}
+	project := cleanUI(filepath.Base(dir))
+	if project == "" || project == "." || project == string(filepath.Separator) {
+		return "项目"
+	}
+	return project
+}
+
+func webCodexFastOverview(query webCodexSessionQuery, accounts []routerAccount, openFiles map[string]bool, openErr error, unavailable int) (M, error) {
+	candidates := make([]webCodexPageCandidate, 0)
+	for _, account := range accounts {
+		records, err := webCodexReadAccount(account, openFiles)
+		if err != nil {
+			unavailable++
+			continue
+		}
+		group := make([]webCodexPageCandidate, 0, len(records))
+		threads := make([]string, 0, len(records))
+		accountUnreadable := false
+		for _, record := range records {
+			path, _, pathErr := webCodexResolveRollout(record.account.Home, record.rollout)
+			if pathErr != nil {
+				accountUnreadable = true
+			}
+			opaque := webCodexOpaqueID(record.account.Home, record.thread)
+			run := webCodexRunning(opaque)
+			candidate := webCodexPageCandidate{record: record, id: opaque, path: path}
+			candidate.active = run != nil || pathErr == nil && openFiles[path]
+			group = append(group, candidate)
+			threads = append(threads, record.thread)
+		}
+		if openErr == nil && query.Sort != "created" {
+			families := webCodexInspectFamilies(account, threads, openFiles)
+			for index := range group {
+				group[index].family = families[group[index].record.thread]
+				if errors.Is(group[index].family.err, errDeleteBusy) {
+					rollout, rolloutErr := webCodexReadRollout(group[index].record.account.Home, group[index].record.rollout)
+					if rolloutErr != nil {
+						accountUnreadable = true
+						continue
+					}
+					if rollout.summary.finished {
+						group[index].active = true
+					}
+				}
+			}
+		}
+		if accountUnreadable {
+			unavailable++
+		}
+		candidates = append(candidates, group...)
+	}
+	sortBy := query.Sort
+	if sortBy == "" {
+		sortBy = "recent"
+	}
+	sort.SliceStable(candidates, func(i, j int) bool {
+		left, right := candidates[i], candidates[j]
+		if sortBy == "recent" && left.active != right.active {
+			return left.active
+		}
+		leftValue, rightValue := left.record.updated, right.record.updated
+		if sortBy == "created" {
+			leftValue, rightValue = left.record.created, right.record.created
+		}
+		if leftValue != rightValue {
+			return leftValue > rightValue
+		}
+		if left.record.updated != right.record.updated {
+			return left.record.updated > right.record.updated
+		}
+		if left.record.account.ID != right.record.account.ID {
+			return left.record.account.ID < right.record.account.ID
+		}
+		return left.record.thread < right.record.thread
+	})
+	seen := make(map[string]bool, len(candidates))
+	unique := make([]webCodexPageCandidate, 0, len(candidates))
+	projects, models, accountSet := map[string]bool{}, map[string]bool{}, map[int]bool{}
+	for _, candidate := range candidates {
+		if candidate.record.thread == "" || seen[candidate.record.thread] {
+			continue
+		}
+		seen[candidate.record.thread] = true
+		projects[webCodexProjectName(candidate.record.cwd)] = true
+		if candidate.record.model != "" {
+			models[candidate.record.model] = true
+		}
+		accountSet[candidate.record.account.ID] = true
+		project := webCodexProjectName(candidate.record.cwd)
+		if len(query.Accounts) > 0 && !containsInt(query.Accounts, candidate.record.account.ID) ||
+			len(query.Projects) > 0 && !webCodexContains(query.Projects, project) ||
+			query.fromTime > 0 && candidate.record.created < query.fromTime ||
+			query.toTime > 0 && candidate.record.created >= query.toTime {
+			continue
+		}
+		unique = append(unique, candidate)
+	}
+	total := len(unique)
+	pageSize := query.Limit
+	if pageSize < 1 || pageSize > webCodexSessionPageLimit {
+		pageSize = webCodexSessionPageDefault
+	}
+	offset := min(max(0, query.Offset), total)
+	if offset == total && total > 0 {
+		offset = (total - 1) / pageSize * pageSize
+	}
+	end := min(total, offset+pageSize)
+	pageCandidates := unique[offset:end]
+	pageFamilies := map[int]map[string]webCodexFamilyResult{}
+	if openErr == nil && query.Sort == "created" {
+		byAccount := map[int][]string{}
+		byID := map[int]routerAccount{}
+		for _, candidate := range pageCandidates {
+			byAccount[candidate.record.account.ID] = append(byAccount[candidate.record.account.ID], candidate.record.thread)
+			byID[candidate.record.account.ID] = candidate.record.account
+		}
+		for id, threads := range byAccount {
+			pageFamilies[id] = webCodexInspectFamilies(byID[id], threads, openFiles)
+		}
+	}
+	page := make([]M, 0, len(pageCandidates))
+	for _, candidate := range pageCandidates {
+		rollout, rolloutErr := webCodexReadRollout(candidate.record.account.Home, candidate.record.rollout)
+		family := candidate.family
+		if found := pageFamilies[candidate.record.account.ID][candidate.record.thread]; found.files != nil || found.err != nil {
+			family = found
+		}
+		row := webCodexOverviewRow(candidate.record, candidate.id, rollout, rolloutErr, openFiles, openErr, family)
+		page = append(page, row)
+	}
+	return M{
+		"sessions": page, "total": total, "offset": offset,
+		"nextOffset": func() any {
+			if end < total {
+				return end
+			}
+			return nil
+		}(),
+		"filters": M{
+			"projects": webCodexSortedStrings(projects),
+			"models":   webCodexSortedStrings(models),
+			"accounts": webCodexSortedInts(accountSet),
+		},
+		"unavailable": unavailable, "detection_unavailable": openErr != nil,
+	}, nil
+}
+
+func containsInt(values []int, target int) bool {
+	for _, value := range values {
+		if value == target {
+			return true
+		}
+	}
+	return false
+}
+
+func webCodexOverviewRow(record webCodexRecord, opaque string, rollout webCodexRolloutRead, rolloutErr error, openFiles map[string]bool, openErr error, family webCodexFamilyResult) M {
+	dir := webCodexInternalDir(record.cwd)
+	open := rolloutErr == nil && openFiles[rollout.path]
+	run := webCodexRunning(opaque)
+	managed := run != nil
+	phase := "unknown"
+	if managed {
+		phase = "managed"
+	} else if open {
+		phase = "open"
+	} else if openErr == nil && rolloutErr == nil && rollout.summary.finished {
+		phase = "idle"
+	}
+	activeAccount := !record.account.Paused && webCodexHasAuth(record.account.Home) && dir != ""
+	actions := make([]string, 0, 3)
+	if managed {
+		actions = append(actions, "codex-stop")
+	} else if activeAccount {
+		switch phase {
+		case "idle":
+			actions = append(actions, "codex-resume")
+		case "open", "unknown":
+			actions = append(actions, "codex-queue")
+		}
+	}
+	progress := webCodexProgressForRecord(rollout.summary.progress, record, (phase == "open" || phase == "managed") && !rollout.summary.finished)
+	if rolloutErr != nil {
+		progress = webCodexEmptyProgress(record)
+	}
+	model := webCodexTurnModel(progress, record.model)
+	project := webCodexProjectName(record.cwd)
+	reason := webDeleteDisabled(phase, openErr)
+	status := phase
+	if reason == "" {
+		if family.err != nil {
+			if errors.Is(family.err, errDeleteBusy) {
+				reason = "会话或子会话仍在使用，请先退出后刷新"
+				if phase == "idle" {
+					status = "child-active"
+					actions = []string{}
+				}
+			} else {
+				reason = "无法核对会话及子会话，请刷新后重试"
+				if phase == "idle" {
+					status = "unknown"
+					actions = []string{}
+				}
+			}
+		} else if family.files == nil {
+			reason = "无法核对会话及子会话，请刷新后重试"
+			if phase == "idle" {
+				status = "unknown"
+				actions = []string{}
+			}
+		}
+	}
+	result := rollout.summary.result
+	if rolloutErr != nil {
+		result = "unknown"
+	}
+	row := M{
+		"canDelete": reason == "", "deleteReason": reason,
+		"id": opaque, "account": record.account.ID, "project": project,
+		"source": record.source, "model": model, "phase": phase,
+		"status": status, "result": result, "created": record.created,
+		"updated": record.updated, "duration": progress["elapsed"],
+		"actions": actions, "progress": progress,
+	}
+	if managed && run.terminal != "" {
+		row["terminal"] = run.terminal
+		row["actions"] = []string{}
+	}
+	return row
 }
 
 func webCodexFind(target string) (webCodexSession, error) {
@@ -437,37 +608,9 @@ func webCodexReadRolloutFresh(home, rawPath string) (webCodexRolloutRead, error)
 
 func webCodexReadRolloutWithCache(home, rawPath string, useCache bool) (webCodexRolloutRead, error) {
 	invalid := webCodexRolloutRead{summary: webCodexRolloutSummary{progress: M{"events": []any{}}}}
-	if rawPath == "" || strings.ContainsAny(rawPath, "\x00\r\n") {
-		return invalid, errors.New("Codex 会话记录不可用")
-	}
-	base := filepath.Join(home, "sessions")
-	baseInfo, err := os.Lstat(base)
-	if err != nil || !baseInfo.IsDir() {
-		return invalid, errors.New("Codex 会话记录不可用")
-	}
-	baseResolved, err := filepath.EvalSymlinks(base)
+	resolved, info, err := webCodexResolveRollout(home, rawPath)
 	if err != nil {
-		return invalid, errors.New("Codex 会话记录不可用")
-	}
-	candidate := rawPath
-	if !filepath.IsAbs(candidate) {
-		candidate = filepath.Join(home, candidate)
-	}
-	if !filepath.IsAbs(candidate) {
-		return invalid, errors.New("Codex 会话记录不可用")
-	}
-	candidate = filepath.Clean(candidate)
-	info, err := os.Lstat(candidate)
-	if err != nil || !info.Mode().IsRegular() {
-		return invalid, errors.New("Codex 会话记录不可用")
-	}
-	resolved, err := filepath.EvalSymlinks(candidate)
-	if err != nil {
-		return invalid, errors.New("Codex 会话记录不可用")
-	}
-	rel, err := filepath.Rel(baseResolved, resolved)
-	if err != nil || !filepath.IsLocal(rel) || rel == "." || !strings.EqualFold(filepath.Ext(rel), ".jsonl") {
-		return invalid, errors.New("Codex 会话记录不可用")
+		return invalid, err
 	}
 	if useCache {
 		if metrics, ok := webCodexRolloutCache.get(resolved, info); ok {
@@ -475,14 +618,50 @@ func webCodexReadRolloutWithCache(home, rawPath string, useCache bool) (webCodex
 		}
 	}
 	webCodexRolloutCache.noteParseRead()
-	summary, err := webCodexReadRolloutTail(candidate, info.Size())
+	summary, err := webCodexReadRolloutTail(resolved, info.Size())
 	if err != nil {
 		return invalid, err
 	}
-	if after, statErr := os.Lstat(candidate); statErr == nil && after.Mode().IsRegular() && os.SameFile(info, after) && info.Size() == after.Size() && info.ModTime().Equal(after.ModTime()) {
+	if after, statErr := os.Lstat(resolved); statErr == nil && after.Mode().IsRegular() && os.SameFile(info, after) && info.Size() == after.Size() && info.ModTime().Equal(after.ModTime()) {
 		webCodexRolloutCache.put(resolved, after, webCodexMetricsFromSummary(summary))
 	}
 	return webCodexRolloutRead{path: resolved, summary: summary}, nil
+}
+
+func webCodexResolveRollout(home, rawPath string) (string, os.FileInfo, error) {
+	if rawPath == "" || strings.ContainsAny(rawPath, "\x00\r\n") {
+		return "", nil, errors.New("Codex 会话记录不可用")
+	}
+	base := filepath.Join(home, "sessions")
+	baseInfo, err := os.Lstat(base)
+	if err != nil || !baseInfo.IsDir() {
+		return "", nil, errors.New("Codex 会话记录不可用")
+	}
+	baseResolved, err := filepath.EvalSymlinks(base)
+	if err != nil {
+		return "", nil, errors.New("Codex 会话记录不可用")
+	}
+	candidate := rawPath
+	if !filepath.IsAbs(candidate) {
+		candidate = filepath.Join(home, candidate)
+	}
+	if !filepath.IsAbs(candidate) {
+		return "", nil, errors.New("Codex 会话记录不可用")
+	}
+	candidate = filepath.Clean(candidate)
+	info, err := os.Lstat(candidate)
+	if err != nil || !info.Mode().IsRegular() {
+		return "", nil, errors.New("Codex 会话记录不可用")
+	}
+	resolved, err := filepath.EvalSymlinks(candidate)
+	if err != nil {
+		return "", nil, errors.New("Codex 会话记录不可用")
+	}
+	rel, err := filepath.Rel(baseResolved, resolved)
+	if err != nil || !filepath.IsLocal(rel) || rel == "." || !strings.EqualFold(filepath.Ext(rel), ".jsonl") {
+		return "", nil, errors.New("Codex 会话记录不可用")
+	}
+	return resolved, info, nil
 }
 
 func webCodexReadRolloutTail(path string, size int64) (webCodexRolloutSummary, error) {

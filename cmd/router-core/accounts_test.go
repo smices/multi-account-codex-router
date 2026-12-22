@@ -182,8 +182,8 @@ func TestRouterChooseResumeAndPausedDefaultFallback(t *testing.T) {
 	}
 }
 
-func TestSharedSyncPreservesAccountAgentsAndMovesConfig(t *testing.T) {
-	_, first, _ := setupRoutedAccounts(t)
+func TestSharedSyncPreviewsAndConfirmsWithoutReplacingPersonalAgents(t *testing.T) {
+	_, first, third := setupRoutedAccounts(t)
 	if err := os.MkdirAll(sharedHome(), 0700); err != nil {
 		t.Fatal(err)
 	}
@@ -195,17 +195,222 @@ func TestSharedSyncPreservesAccountAgentsAndMovesConfig(t *testing.T) {
 	if err := os.WriteFile(localConfig, []byte("model = 'local'\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if err := syncSharedForAccount(first, false); err != nil {
+	sharedConfig := filepath.Join(sharedHome(), "config.toml")
+	if err := os.WriteFile(sharedConfig, []byte("model = 'shared'\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := syncSharedForAccount(first); err != nil {
 		t.Fatal(err)
 	}
 	if data, err := os.ReadFile(localAgents); err != nil || string(data) != "account local" {
 		t.Fatalf("account AGENTS.md changed: %q err %v", data, err)
 	}
-	if info, err := os.Lstat(localConfig); err != nil || info.Mode()&os.ModeSymlink == 0 {
-		t.Fatalf("config.toml was not linked: %v %v", info, err)
+	if info, err := os.Lstat(localConfig); err != nil || info.Mode()&os.ModeSymlink != 0 {
+		t.Fatalf("account config was silently replaced: %v %v", info, err)
 	}
-	if data, err := os.ReadFile(filepath.Join(sharedHome(), "config.toml")); err != nil || string(data) != "model = 'local'\n" {
-		t.Fatalf("shared config = %q err %v", data, err)
+	plan, err := sharedSyncPlanFor([]routerAccount{{ID: 1, Home: first}, {ID: 3, Home: third}})
+	if err != nil || plan.conflicts != 1 {
+		t.Fatalf("expected one local config conflict, got %#v err=%v", plan, err)
+	}
+	if err := syncShared([]string{"--preview"}); err != nil {
+		t.Fatal(err)
+	}
+	if info, err := os.Lstat(localConfig); err != nil || info.Mode()&os.ModeSymlink != 0 {
+		t.Fatalf("preview changed local config: %v %v", info, err)
+	}
+	if err := syncShared([]string{"--apply", plan.digest}); err != nil {
+		t.Fatal(err)
+	}
+	if data, err := os.ReadFile(localConfig); err != nil || string(data) != "model = 'shared'\n" {
+		t.Fatalf("confirmed config = %q err %v", data, err)
+	}
+	backups, err := filepath.Glob(localConfig + ".shared-backup*")
+	if err != nil || len(backups) != 1 {
+		t.Fatalf("local config conflict was not backed up: %v err=%v", backups, err)
+	}
+	if data, err := os.ReadFile(backups[0]); err != nil || string(data) != "model = 'local'\n" {
+		t.Fatalf("local config backup = %q err %v", data, err)
+	}
+	if data, err := os.ReadFile(localAgents); err != nil || string(data) != "account local" {
+		t.Fatalf("confirmed sync changed personal AGENTS.md: %q err %v", data, err)
+	}
+}
+
+func TestSharedPathsRejectPrivateStateAndNestedAliases(t *testing.T) {
+	accountTestHome(t)
+	for _, value := range []string{
+		"auth.json", "auth.json.bak", "sessions", "nested/archived_sessions", "session_index.jsonl", "history.jsonl", "state_5.sqlite", "logs_codex.sqlite",
+		"models_cache.json", "nested/model-cache.json", "nested/credentials.json", "nested/.cache/models",
+		"Nested/SESSIONS/private.jsonl", "sub.AGENTS.md", "AGENTS.override.md",
+	} {
+		t.Setenv("CODEX_ROUTER_SHARED_PATHS", value)
+		if _, err := routerSharedItems(); err == nil {
+			t.Errorf("private shared path accepted: %q", value)
+		}
+	}
+	for _, value := range []string{"design-tokens", "state-machine", "state-machine.json"} {
+		t.Setenv("CODEX_ROUTER_SHARED_PATHS", value)
+		if _, err := routerSharedItems(); err != nil {
+			t.Errorf("ordinary path was rejected as private state: %q: %v", value, err)
+		}
+	}
+	t.Setenv("CODEX_ROUTER_SHARED_PATHS", "workspace")
+	account := accountHome(1)
+	if err := os.MkdirAll(filepath.Join(account, "workspace", "sessions"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(account, "workspace", "sessions", "private.jsonl"), []byte("private"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(account, "shared"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := sharedSyncPlanFor([]routerAccount{{ID: 1, Home: account}}); err == nil {
+		t.Fatal("nested private state did not fail closed")
+	}
+}
+
+func TestPersonalAgentsCaseAliasesArePreserved(t *testing.T) {
+	accountTestHome(t)
+	account := accountHome(1)
+	if err := os.MkdirAll(account, 0700); err != nil {
+		t.Fatal(err)
+	}
+	actual := filepath.Join(account, "agents.md")
+	if err := os.WriteFile(actual, []byte("personal"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if got := existingSharePath(account, "AGENTS.md"); got != actual {
+		t.Fatalf("case-insensitive personal AGENTS alias resolved to %q, want %q", got, actual)
+	}
+	if !isPersonalAgentsSharePath("agents.override.md") || !isPersonalAgentsSharePath("sub.AGENTS.md") {
+		t.Fatal("Codex AGENTS variants were not protected")
+	}
+}
+
+func TestSharedSyncPreviewAcceptsUnrelatedSkillSymlinksWithoutChangingThem(t *testing.T) {
+	accountTestHome(t)
+	t.Setenv("CODEX_ROUTER_SHARED_PATHS", "skills")
+	account := accountHome(1)
+	linkTarget := filepath.Join(t.TempDir(), "design-tokens")
+	if err := os.MkdirAll(linkTarget, 0700); err != nil {
+		t.Fatal(err)
+	}
+	skills := filepath.Join(account, "skills")
+	if err := os.MkdirAll(skills, 0700); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(skills, "design-tokens")
+	if err := os.Symlink(linkTarget, link); err != nil {
+		t.Fatal(err)
+	}
+	plan, err := sharedSyncPlanFor([]routerAccount{{ID: 1, Home: account}})
+	if err != nil || plan.conflicts == 0 {
+		t.Fatalf("valid skills symlink blocked sync preview: plan=%#v err=%v", plan, err)
+	}
+	if target, err := os.Readlink(link); err != nil || target != linkTarget {
+		t.Fatalf("sync preview modified existing skills symlink: %q err=%v", target, err)
+	}
+}
+
+func TestSharedSyncPreviewRejectsNestedPrivateSymlinkAlias(t *testing.T) {
+	accountTestHome(t)
+	t.Setenv("CODEX_ROUTER_SHARED_PATHS", "workspace")
+	account := accountHome(1)
+	if err := os.MkdirAll(filepath.Join(account, "workspace"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(account, "sessions"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(account, "sessions"), filepath.Join(account, "workspace", "session-data")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := sharedSyncPlanFor([]routerAccount{{ID: 1, Home: account}}); err == nil {
+		t.Fatal("nested symlink alias to private sessions was accepted")
+	}
+}
+
+func TestIsolateModelsOnlyRemovesExactSharedCacheLinks(t *testing.T) {
+	accountTestHome(t)
+	if err := os.MkdirAll(sharedHome(), 0700); err != nil {
+		t.Fatal(err)
+	}
+	shared := filepath.Join(sharedHome(), "models_cache.json")
+	if err := os.WriteFile(shared, []byte(`{"models":[]}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	outside := filepath.Join(t.TempDir(), "models_cache.json")
+	if err := os.WriteFile(outside, []byte(`{"models":[]}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	for id, target := range map[int]string{1: shared, 2: filepath.Join("..", "shared", "models_cache.json"), 3: outside} {
+		home := accountHome(id)
+		if err := os.MkdirAll(home, 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(target, filepath.Join(home, "models_cache.json")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	writeTestAccountConfig(t,
+		M{"id": 1, "name": "one", "home": accountHome(1)},
+		M{"id": 2, "name": "two", "home": accountHome(2)},
+		M{"id": 3, "name": "three", "home": accountHome(3)},
+	)
+	if err := isolateModels(false); err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []int{1, 2, 3} {
+		if _, err := os.Lstat(filepath.Join(accountHome(id), "models_cache.json")); err != nil {
+			t.Fatalf("preview changed account %d cache link: %v", id, err)
+		}
+	}
+	if err := isolateModels(true); err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []int{1, 2} {
+		if _, err := os.Lstat(filepath.Join(accountHome(id), "models_cache.json")); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("legacy shared cache link for account %d remained: %v", id, err)
+		}
+	}
+	if _, err := os.Lstat(filepath.Join(accountHome(3), "models_cache.json")); err != nil {
+		t.Fatalf("unrelated cache link was removed: %v", err)
+	}
+	if _, err := os.Stat(shared); err != nil {
+		t.Fatalf("shared cache file was modified or removed: %v", err)
+	}
+}
+
+func TestRoutingLeavesAccountLocalSettingsAndSymlinksUntouched(t *testing.T) {
+	_, first, third := setupRoutedAccounts(t)
+	if err := os.WriteFile(filepath.Join(third, "sessions", "0123456789abcdef.jsonl"), []byte("{}"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	for _, home := range []string{first, third, defaultCodexHome()} {
+		if err := os.WriteFile(filepath.Join(home, "config.toml"), []byte("model = 'personal'\n"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(home, "AGENTS.md"), []byte("personal agent rules"), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, route := range [][]string{{"exec"}, {"--account", "3"}, {"resume", "0123456789abcdef"}} {
+		if _, _, err := chooseAccount(route, false); err != nil {
+			t.Fatalf("route %v failed: %v", route, err)
+		}
+	}
+	for _, home := range []string{first, third, defaultCodexHome()} {
+		for _, name := range []string{"config.toml", "AGENTS.md"} {
+			info, err := os.Lstat(filepath.Join(home, name))
+			if err != nil || info.Mode()&os.ModeSymlink != 0 {
+				t.Fatalf("route changed %s in %s: %v %v", name, home, info, err)
+			}
+			data, err := os.ReadFile(filepath.Join(home, name))
+			if err != nil || string(data) != "personal agent rules" && name == "AGENTS.md" || string(data) != "model = 'personal'\n" && name == "config.toml" {
+				t.Fatalf("route changed %s: %q err %v", name, data, err)
+			}
+		}
 	}
 }
 
@@ -313,5 +518,49 @@ func TestPresetChangeRequiresCurrentToken(t *testing.T) {
 	actual, err := os.ReadFile(path)
 	if err != nil || !bytes.Equal(actual, target) {
 		t.Fatalf("adopted content = %q err %v", actual, err)
+	}
+}
+
+func TestSharedSeedKeepsPersonalLinksAndRequiresCurrentPreview(t *testing.T) {
+	_, one, other := setupRoutedAccounts(t)
+	t.Setenv("CODEX_ROUTER_SHARED_PATHS", "skills")
+	path := filepath.Join(one, "skills")
+	wfCheck(t, os.MkdirAll(path, 0700))
+	personal := filepath.Join(path, "independent")
+	origin := t.TempDir()
+	wfCheck(t, os.Symlink(origin, personal))
+	data := filepath.Join(path, "readme.txt")
+	wfCheck(t, os.WriteFile(data, []byte("version 1"), 0600))
+	_, accounts, e := readAccountConfig()
+	wfCheck(t, e)
+	plan, e := sharedSyncPlanFor(accounts)
+	wfCheck(t, e)
+	wfCheck(t, os.WriteFile(data, []byte("version 2"), 0600))
+	if e = syncShared([]string{"--apply", plan.digest}); e == nil || lexists(filepath.Join(other, "skills")) {
+		t.Fatal("outdated or partial confirmation accepted")
+	}
+	plan, e = sharedSyncPlanFor(accounts)
+	wfCheck(t, e)
+	t.Setenv("CODEX_ROUTER_DISABLE_SHARED", "1")
+	if e = syncShared([]string{"--apply", plan.digest}); e == nil || lexists(filepath.Join(other, "skills")) {
+		t.Fatal("disabled synchronization applied a plan")
+	}
+	t.Setenv("CODEX_ROUTER_DISABLE_SHARED", "")
+	wfCheck(t, syncShared([]string{"--apply", plan.digest}))
+	if target, e := os.Readlink(personal); e != nil || target != origin {
+		t.Fatal("personal skill link lost")
+	}
+	if st, e := os.Lstat(path); e != nil || !st.IsDir() {
+		t.Fatal("directory with personal links replaced")
+	}
+	if content, e := os.ReadFile(filepath.Join(other, "skills", "readme.txt")); e != nil || string(content) != "version 2" {
+		t.Fatal("regular files not connected on missing account")
+	}
+	if lexists(filepath.Join(other, "skills", "independent")) {
+		t.Fatal("private external link was copied")
+	}
+	t.Setenv("CODEX_ROUTER_SHARED_PATHS", "skills,skills/conflict")
+	if _, e := routerSharedItems(); e == nil {
+		t.Fatal("overlapping targets accepted")
 	}
 }

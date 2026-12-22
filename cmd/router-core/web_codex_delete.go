@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"os"
@@ -43,74 +44,171 @@ type sessionDeletion struct {
 var errDeleteChanged = errors.New("会话、子会话或活动文件已变化，请刷新并重新选择")
 var errDeleteBusy = errors.New("所选会话或子会话仍在使用，请先退出原会话再刷新")
 
+type webCodexFamilyResult struct {
+	files map[string]deletionFile
+	err   error
+}
+
+const webCodexFamilyBatchSize = 128
+
 // Codex also deletes spawned descendants. Bind the complete tree to the
 // preview and check every file under the account, including archived children.
 func (d *sessionDeletion) inspect(open map[string]bool) error {
-	db, err := webCodexDB(d.account)
-	if err != nil {
-		return errDeleteChanged
+	result := webCodexInspectFamilies(d.account, []string{d.thread}, open)[d.thread]
+	if result.err != nil {
+		return result.err
 	}
-	defer db.Close()
-	rows, err := db.Query(`WITH RECURSIVE family(id) AS (
- SELECT ? UNION SELECT child_thread_id FROM thread_spawn_edges JOIN family ON parent_thread_id=family.id
- ) SELECT threads.id,rollout_path,updated_at,archived FROM threads JOIN family USING(id) LIMIT 4097`, d.thread)
-	if err != nil {
-		return errors.New("无法核对 Codex 子会话，请检查本机 CLI 版本和会话索引")
-	}
-	defer rows.Close()
-	files := map[string]deletionFile{}
-	home, err := filepath.EvalSymlinks(d.account.Home)
-	if err != nil {
-		return errDeleteChanged
-	}
-	for rows.Next() {
-		var thread, path string
-		var updated int64
-		var archived bool
-		if rows.Scan(&thread, &path, &updated, &archived) != nil || !webThreadID.MatchString(thread) || len(files) >= 4096 || thread == d.thread && archived {
-			return errDeleteChanged
-		}
-		clean := filepath.Clean(path)
-		if !filepath.IsAbs(path) || clean != path || !strings.HasSuffix(path, ".jsonl") {
-			return errDeleteChanged
-		}
-		relative, err := filepath.Rel(d.account.Home, path)
-		if err != nil || !filepath.IsLocal(relative) {
-			return errDeleteChanged
-		}
-		root, _, ok := strings.Cut(relative, string(os.PathSeparator))
-		if !ok || root != "sessions" && root != "archived_sessions" {
-			return errDeleteChanged
-		}
-		// Missing rollouts are valid stale index entries. Reject symlink escapes
-		// even when only an ancestor still exists.
-		canonical := filepath.Join(home, relative)
-		for parent := canonical; parent != home; parent = filepath.Dir(parent) {
-			st, e := os.Lstat(parent)
-			if os.IsNotExist(e) {
-				continue
-			}
-			if e != nil || st.Mode()&os.ModeSymlink != 0 {
-				return errDeleteChanged
-			}
-		}
-		info, err := os.Lstat(canonical)
-		if err != nil && !os.IsNotExist(err) || info != nil && !info.Mode().IsRegular() {
-			return errDeleteChanged
-		}
-		if open[canonical] || open[path] || webCodexManaged(webCodexOpaqueID(d.account.Home, thread)) {
-			return errDeleteBusy
-		}
-		files[thread] = deletionFile{canonical, updated, archived, info}
-	}
-	if rows.Err() != nil || files[d.thread].path == "" {
-		return errDeleteChanged
-	}
+	files := result.files
 	if d.files != nil && !d.sameFiles(files) {
 		return errDeleteChanged
 	}
 	d.files = files
 	return nil
+}
+
+// Inspect multiple parent sessions with one recursive query per bounded batch.
+// This keeps overview work proportional to accounts and batches instead of
+// opening a SQLite connection and walking the same family for each session.
+func webCodexInspectFamilies(account routerAccount, threads []string, open map[string]bool) map[string]webCodexFamilyResult {
+	results := make(map[string]webCodexFamilyResult, len(threads))
+	unique := make([]string, 0, len(threads))
+	seen := map[string]bool{}
+	for _, thread := range threads {
+		if !webThreadID.MatchString(thread) || seen[thread] {
+			continue
+		}
+		seen[thread] = true
+		unique = append(unique, thread)
+		results[thread] = webCodexFamilyResult{files: map[string]deletionFile{}}
+	}
+	if len(unique) == 0 {
+		return results
+	}
+	db, err := webCodexDB(account)
+	if err != nil {
+		for _, thread := range unique {
+			results[thread] = webCodexFamilyResult{err: errDeleteChanged}
+		}
+		return results
+	}
+	defer db.Close()
+	home, err := filepath.EvalSymlinks(account.Home)
+	if err != nil {
+		for _, thread := range unique {
+			results[thread] = webCodexFamilyResult{err: errDeleteChanged}
+		}
+		return results
+	}
+	for start := 0; start < len(unique); start += webCodexFamilyBatchSize {
+		end := min(start+webCodexFamilyBatchSize, len(unique))
+		batch := unique[start:end]
+		rootSelect := make([]string, len(batch))
+		args := make([]any, len(batch))
+		for i, thread := range batch {
+			rootSelect[i], args[i] = "SELECT ?", thread
+		}
+		query := `WITH RECURSIVE roots(root_id) AS (` + strings.Join(rootSelect, " UNION ALL ") + `),
+ family(root_id,id) AS (
+  SELECT root_id,root_id FROM roots
+  UNION
+  SELECT family.root_id,thread_spawn_edges.child_thread_id
+  FROM thread_spawn_edges JOIN family ON thread_spawn_edges.parent_thread_id=family.id
+ )
+ SELECT family.root_id,threads.id,threads.rollout_path,threads.updated_at,threads.archived
+ FROM family LEFT JOIN threads ON threads.id=family.id LIMIT 524289`
+		rows, err := db.Query(query, args...)
+		if err != nil {
+			for _, thread := range batch {
+				results[thread] = webCodexFamilyResult{err: errors.New("无法核对 Codex 子会话，请检查本机 CLI 版本和会话索引")}
+			}
+			continue
+		}
+		for rows.Next() {
+			var root string
+			var thread, path sql.NullString
+			var updated, archived sql.NullInt64
+			if rows.Scan(&root, &thread, &path, &updated, &archived) != nil {
+				for _, id := range batch {
+					results[id] = webCodexFamilyResult{err: errDeleteChanged}
+				}
+				continue
+			}
+			result, ok := results[root]
+			if !ok || result.err != nil {
+				continue
+			}
+			if !thread.Valid || !webThreadID.MatchString(thread.String) || result.files == nil || len(result.files) >= 4096 || root == thread.String && archived.Valid && archived.Int64 != 0 {
+				result.err = errDeleteChanged
+				results[root] = result
+				continue
+			}
+			rollout := path.String
+			clean := filepath.Clean(rollout)
+			if !path.Valid || !filepath.IsAbs(rollout) || clean != rollout || !strings.HasSuffix(rollout, ".jsonl") {
+				result.err = errDeleteChanged
+				results[root] = result
+				continue
+			}
+			relative, err := filepath.Rel(account.Home, rollout)
+			if err != nil || !filepath.IsLocal(relative) {
+				result.err = errDeleteChanged
+				results[root] = result
+				continue
+			}
+			rootName, _, ok := strings.Cut(relative, string(os.PathSeparator))
+			if !ok || rootName != "sessions" && rootName != "archived_sessions" {
+				result.err = errDeleteChanged
+				results[root] = result
+				continue
+			}
+			canonical := filepath.Join(home, relative)
+			for parent := canonical; parent != home; parent = filepath.Dir(parent) {
+				info, e := os.Lstat(parent)
+				if errors.Is(e, os.ErrNotExist) {
+					continue
+				}
+				if e != nil || info.Mode()&os.ModeSymlink != 0 {
+					result.err = errDeleteChanged
+					break
+				}
+			}
+			if result.err != nil {
+				results[root] = result
+				continue
+			}
+			info, e := os.Lstat(canonical)
+			if e != nil && !errors.Is(e, os.ErrNotExist) || info != nil && !info.Mode().IsRegular() {
+				result.err = errDeleteChanged
+				results[root] = result
+				continue
+			}
+			result.files[thread.String] = deletionFile{path: canonical, updated: updated.Int64, archived: archived.Valid && archived.Int64 != 0, file: info}
+			results[root] = result
+		}
+		queryErr := rows.Err()
+		_ = rows.Close()
+		if queryErr != nil {
+			for _, thread := range batch {
+				results[thread] = webCodexFamilyResult{err: errDeleteChanged}
+			}
+		}
+		for _, root := range batch {
+			result := results[root]
+			if result.err == nil && result.files[root].path == "" {
+				result.err = errDeleteChanged
+			}
+			if result.err == nil {
+				for thread, file := range result.files {
+					if open[file.path] || open[filepath.Clean(file.path)] || webCodexManaged(webCodexOpaqueID(account.Home, thread)) {
+						result.err = errDeleteBusy
+						break
+					}
+				}
+			}
+			results[root] = result
+		}
+	}
+	return results
 }
 
 func (d sessionDeletion) sameFiles(files map[string]deletionFile) bool {

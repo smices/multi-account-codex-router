@@ -20,10 +20,14 @@ type webModelChoice struct {
 	Speed  string `json:"speed"`
 }
 
-// Router links each account to this one shared cache. Read only the
-// fixed destination, never a file named by an arbitrary account symlink.
+// Model capabilities belong to the account whose local cache records them.
+// Legacy shared symlinks are intentionally treated as unavailable.
 func webModelSource(home string) string {
 	if strings.TrimSpace(home) == "" {
+		return ""
+	}
+	homeInfo, err := os.Lstat(home)
+	if err != nil || !homeInfo.IsDir() || homeInfo.Mode()&os.ModeSymlink != 0 {
 		return ""
 	}
 	path := filepath.Join(home, "models_cache.json")
@@ -34,25 +38,7 @@ func webModelSource(home string) string {
 	if info.Mode().IsRegular() {
 		return path
 	}
-	if info.Mode()&os.ModeSymlink == 0 {
-		return ""
-	}
-	target, e := os.Readlink(path)
-	if e != nil {
-		return ""
-	}
-	if !filepath.IsAbs(target) {
-		target = filepath.Join(home, target)
-	}
-	expected := filepath.Join(sharedHome(), "models_cache.json")
-	if filepath.Clean(target) != expected {
-		return ""
-	}
-	dir, e := os.Lstat(sharedHome())
-	if e != nil || !dir.IsDir() {
-		return ""
-	}
-	return expected
+	return ""
 }
 
 func webModelCache(path string) M {
@@ -207,15 +193,10 @@ func webModelContains(value any, want string) bool {
 
 func webModelCatalog() map[int][]M {
 	models := map[int][]M{}
-	byPath := map[string][]M{}
 	if _, accounts, err := readAccountConfig(); err == nil {
 		for _, a := range accounts[:min(len(accounts), webCodexAccountLimit)] {
 			if !a.Paused && a.ID > 0 && a.Home == accountHome(a.ID) {
-				path := webModelSource(a.Home)
-				if _, ok := byPath[path]; !ok {
-					byPath[path] = webModelOptionsAt(path)
-				}
-				models[a.ID] = byPath[path]
+				models[a.ID] = webModelOptions(a.Home)
 			}
 		}
 	}
