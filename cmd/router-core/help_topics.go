@@ -261,7 +261,8 @@ var routerTopics = []helpTopic{
 		Forms: []helpForm{
 			{"submit PLAN.json [--id ID] [--execute]", "预览工作流。确认后按计划运行项目脚本、模型及跨机传输。", "workflow submit plan.json"},
 			{"rehearse [local|fleet] [--execute]", "用示例仓库演练分叉与汇合，不调用模型。", "workflow rehearse local"},
-			{"status [ID]", "列出本地记录，指定编号时核对常驻节点并查看各阶段。", "workflow status"},
+			{"status [ID]", "列出本地记录，指定编号时核对常驻节点并输出 JSON。", "workflow status"},
+			{"status ID --summary", "按步骤查看开发、审核及每次尝试的阶段、插件报告的 Token 和 Codex 耗时。离线演练不调用模型。", "workflow status 0123456789abcdef --summary"},
 			{"advance ID [--execute]", "无常驻服务时推进一轮本机或混合工作流。", ""},
 			{"pause ID [--execute]", "在当前并行步骤结束后暂停，保留候选与执行记录。", ""},
 			{"resume ID [--execute]", "恢复暂停的工作流。老版本候选可能需先重新验收。", ""},

@@ -396,6 +396,32 @@ func (w *workbench) workflowState(state M) {
 	}
 	state["workflows"] = out
 }
+func loadWorkflowStatus(id string) (*workflow, error) {
+	if err := workflowRefresh(id); err != nil {
+		return nil, err
+	}
+	return (workflowStore{}).read(id)
+}
+
+func workflowStatus(out io.Writer, args []string, load func(string) (*workflow, error)) error {
+	summary := len(args) == 2 && args[1] == "--summary"
+	if (len(args) != 1 && !summary) || !fleetID.MatchString(args[0]) {
+		return errors.New("用法：workflow status ID [--summary]")
+	}
+	w, err := load(args[0])
+	if err != nil {
+		if summary {
+			return errors.New("无法刷新或读取工作流状态")
+		}
+		return err
+	}
+	if summary {
+		_, err = io.WriteString(out, workflowSummary(w))
+		return err
+	}
+	return json.NewEncoder(out).Encode(workflowView(w))
+}
+
 func workflowCommand(a []string) error {
 	if len(a) == 0 {
 		return errors.New("请使用 workflow submit、status、pause、resume 等命令，详见 help workflow")
@@ -409,20 +435,9 @@ func workflowCommand(a []string) error {
 	if a[0] == "prune" {
 		return workflowPrune(a)
 	}
-	exec := len(a) > 1 && a[len(a)-1] == "--execute"
-	if exec {
-		a = a[:len(a)-1]
-	}
-	if a[0] == "status" && len(a) <= 2 && !exec {
-		if len(a) == 2 {
-			if err := workflowRefresh(a[1]); err != nil {
-				return err
-			}
-			w, e := (workflowStore{}).read(a[1])
-			if e != nil {
-				return e
-			}
-			return json.NewEncoder(os.Stdout).Encode(workflowView(w))
+	if a[0] == "status" {
+		if len(a) > 1 {
+			return workflowStatus(os.Stdout, a[1:], loadWorkflowStatus)
 		}
 		rows, e := (workflowStore{}).list()
 		if e != nil {
@@ -432,6 +447,10 @@ func workflowCommand(a []string) error {
 			fmt.Println(r.ID, r.Spec.Executor, r.Phase, webFleetSafeText(r.Reason, 100))
 		}
 		return nil
+	}
+	exec := len(a) > 1 && a[len(a)-1] == "--execute"
+	if exec {
+		a = a[:len(a)-1]
 	}
 	var summary string
 	var run func() (string, error)
