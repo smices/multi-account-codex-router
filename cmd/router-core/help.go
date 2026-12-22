@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/rivo/uniseg"
 	"golang.org/x/term"
 )
 
@@ -127,37 +128,41 @@ type helpPage struct {
 	color   bool
 }
 
+// Use Unicode line breaks for Chinese prose while keeping CLI flags,
+// paths and hyphenated command names intact whenever they fit.
 func wrapHelp(text string, width int) []string {
 	var lines []string
-	for _, raw := range strings.Split(text, "\n") {
-		fields := strings.Fields(raw)
-		if len(fields) == 0 {
-			lines = append(lines, "")
-			continue
-		}
-		line := ""
-		flush := func() {
-			if line != "" {
-				lines = append(lines, line)
-				line = ""
+	for _, line := range strings.Split(text, "\n") {
+		line = strings.TrimSpace(line)
+		for inkWidth(line) > width {
+			g := uniseg.NewGraphemes(line)
+			cells, end, split := 0, 0, 0
+			for g.Next() {
+				if cells+g.Width() > width {
+					break
+				}
+				cells += g.Width()
+				end += len(g.Str())
+				if g.LineBreak() == uniseg.LineDontBreak {
+					continue
+				}
+				if end < len(line) && line[end-1] > ' ' && line[end-1] < 128 && line[end] > ' ' && line[end] < 128 {
+					continue
+				}
+				split = end
 			}
-		}
-		for _, word := range fields {
-			if inkWidth(word) > width {
-				flush()
-				lines = append(lines, wrapped(word, width)...)
-				continue
+			if split == 0 || (end < len(line) && line[end] == ' ') {
+				split = end
 			}
-			if line == "" {
-				line = word
-			} else if inkWidth(line)+1+inkWidth(word) <= width {
-				line += " " + word
-			} else {
-				flush()
-				line = word
+			if split == 0 {
+				break
 			}
+			lines = append(lines, strings.TrimSpace(line[:split]))
+			line = strings.TrimSpace(line[split:])
 		}
-		flush()
+		if line != "" {
+			lines = append(lines, line)
+		}
 	}
 	return lines
 }

@@ -209,3 +209,25 @@ func assertLinesFit(t *testing.T, label, text string, width int) {
 		}
 	}
 }
+
+func TestRouterHelpChineseLineBreaks(t *testing.T) {
+	for _, cols := range []int{72, 80, 84, 92, 100, 114} {
+		text, err := renderRouterHelp([]string{"workbench"}, "~/codex.sh", cols, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		assertLinesFit(t, "workbench", text, cols)
+		if !strings.Contains(text, "6 位数字配对码") || !strings.Contains(text, "Web 控制台") {
+			t.Errorf("missing pairing instructions at width %d", cols)
+		}
+		for _, part := range strings.Split(text, "\n") {
+			if strings.HasPrefix(strings.TrimSpace(part), "。") {
+				t.Errorf("orphan punctuation at width %d", cols)
+			}
+		}
+	}
+	mixed := wrapHelp("先运行 workbench --no-open 获取配对码，再在浏览器打开 Web 控制台。", 26)
+	if !strings.Contains(strings.Join(mixed, "\n"), "--no-open") || len(mixed) < 2 || inkWidth(mixed[0]) < 20 {
+		t.Fatalf("unexpected line breaks: %q", mixed)
+	}
+}

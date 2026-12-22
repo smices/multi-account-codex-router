@@ -42,16 +42,16 @@ var routerTopics = []helpTopic{
 	{
 		Name:    "workbench",
 		Group:   "工作台与会话",
-		Summary: "启动本机 Web 工作台，集中查看任务并使用调度和协作功能。",
+		Summary: "在本机浏览器操作 Codex CLI、查看任务和调度多机协作。",
 		Forms: []helpForm{
 			{"", "启动工作台并在浏览器中打开。", "workbench"},
 			{"--no-open", "启动工作台但不自动打开浏览器。", ""},
 			{"status", "查看本机工作台状态。", ""},
-			{"stop", "停止本机工作台，并终止工作台创建或恢复的交互终端。", ""},
+			{"stop", "停止工作台及其托管的交互终端。", ""},
 		},
 		Notes: []string{
-			"浏览器 CLI 使用 6 位配对码进入工作台会话，可新建交互终端或恢复空闲会话，不会接管工作台外正在运行的终端。",
-			"workbench stop 会同时终止工作台的交互终端。浏览器 CLI 没有新增命令行参数。",
+			"输入终端显示的 6 位数字配对码，两分钟内有效，仅可使用一次。",
+			"在「Web 控制台」新建终端，或从「本地 Codex」接管空闲会话。",
 		},
 	},
 	{
@@ -111,7 +111,7 @@ var routerTopics = []helpTopic{
 			{"delete ID [--confirm]", "先预览单条历史记录删除；加 --confirm 后永久删除记录，保留工作区和分支。", ""},
 			{"purge cancelled|done|all [--confirm]", "先预览批量历史记录删除；加 --confirm 后永久删除所选记录，保留工作区和分支。", ""},
 		},
-		Notes: []string{"history、delete 和 purge 只处理已取消或已完成任务。清理记录不可撤销，也不会删除关联工作区、Git 分支或 Codex 会话。"},
+		Notes: []string{"使用 tasks show ID 核对任务状态。清理记录不可撤销，工作区、分支和会话会保留。"},
 	},
 	{
 		Name:    "worktree",
