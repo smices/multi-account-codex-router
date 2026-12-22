@@ -36,4 +36,8 @@ if [[ "$level" == release ]]; then
   for use_bundle in 0 1; do
     ROUTER_TEST_UI="$use_bundle" ROUTER_TEST_BROWSER=1 CGO_ENABLED=0 GOTOOLCHAIN=local go test ./cmd/router-core -count=1 -timeout=120s -run '^TestWorkbenchBrowser$'
   done
+  CGO_ENABLED=1 GOTOOLCHAIN=local go test -race -count=1 -timeout=6m ./cmd/router-core \
+    -run '^Test(Workflow|WorkbenchUI|WorkbenchReadOnly|WebPTY|WebSessionWatch|UIConcurrent|UIActivation|WebCodexRecentPaging|Shared|PersonalAgents|AccountCommand|Routing|IsolateModels|WebModel)'
+  CGO_ENABLED=0 GOTOOLCHAIN=local go test -count=10 ./cmd/router-core \
+    -run '^TestWebPTY(WriteCancellationAndGroupTermination|RepeatedParentExit)$'
 fi
