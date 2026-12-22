@@ -281,7 +281,7 @@ func fleetHistory() (M, error) {
 			if m["offline"] == true {
 				row["title"] = "离线演练"
 			}
-			for _, k := range []string{"id", "phase", "developer", "auditor", "findings", "details", "sha", "offline"} {
+			for _, k := range []string{"id", "phase", "developer", "auditor", "findings", "details", "sha", "base", "offline"} {
 				if v, ok := m[k]; ok {
 					row[k] = v
 				}

@@ -48,7 +48,7 @@ Engineering
   cluster wizard               独立多机向导
   cluster status|sync|rehearse|dispatch|history|receive
   tui                          选择账号、登录、额度、默认与暂停管理
-  workbench [--no-open]        本机只读 Web 工作台（内嵌页面）
+  workbench [--no-open]        本机 Web 工作台（任务、调度和 HAPI 协作）
   workbench status|stop        查询或停止本机工作台
   router-version               查看 Router 二进制 SHA256
   -- COMMAND                   原样转发同名原生命令，例如 -- doctor

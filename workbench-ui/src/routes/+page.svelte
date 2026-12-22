@@ -27,31 +27,17 @@
     X,
   } from '@lucide/svelte';
 
-  type Task = {
-    id: string;
-    project: string;
-    title: string;
-    phase: string;
-    group: string;
-    developer: string;
-    reviewer: string;
-    base: string;
-    accept: string;
-  };
-  type State = {
-    service: string;
-    encrypted: boolean;
-    scheduler: boolean;
-    accounts: { id: number; alias: string; default: boolean; paused: boolean; auth: boolean }[];
-    skills: { name: string; status: string; kind: string }[];
-    skillsError: boolean;
-    tasks: Task[];
-  };
+  import Controls from '$lib/Controls.svelte';
+  import { labels, type State } from '$lib/operations';
+  import { Network, Radio, Plus } from '@lucide/svelte';
+  let controls = $state<Controls>()!;
   const pages = [
     { label: '任务', icon: ListChecks },
     { label: '账号', icon: Users },
     { label: 'Skills', icon: Puzzle },
     { label: '本机环境', icon: Monitor },
+    { label: '多机调度', icon: Network },
+    { label: 'HAPI', icon: Radio },
   ];
   const groups = [
     { id: 'all', label: '全部任务', icon: Layers },
@@ -85,6 +71,7 @@
   );
   function navigate(i: number) {
     page = i;
+    if (i >= 4) void controls.loadRemote(i);
     query = '';
     filter = 'all';
     current = '';
@@ -98,6 +85,25 @@
     busy = false;
     navigate(0);
   }
+  async function post<T>(path: string, payload: object): Promise<T> {
+    const active = token;
+    let r: Response;
+    try {
+      r = await fetch('/api/v1/' + path, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + active },
+        body: JSON.stringify(payload),
+        signal: AbortSignal.timeout(115000),
+      });
+    } catch {
+      throw new Error('未收到工作台回执。请先刷新并核对目标状态，避免重复提交。');
+    }
+    if (active !== token) throw new Error('已断开');
+    if (r.status === 401) clearSession('授权已失效，请重新配对。');
+    const body = await r.json().catch(() => null);
+    if (!r.ok || !body) throw new Error(body?.error ?? '无法完成操作，请刷新后检查授权和连接。');
+    return body;
+  }
   async function refresh() {
     if (!token || busy) return;
     const active = token;
@@ -110,7 +116,13 @@
       if (!r.ok) throw new Error();
       const next: State = await r.json();
       if (active !== token) return;
+      const completed = next.receipts.some(
+        (r) =>
+          r.phase !== 'running' &&
+          data?.receipts.some((old) => old.id === r.id && old.phase === 'running'),
+      );
       data = next;
+      if (completed && page >= 4) void controls.loadRemote(page);
       updated = new Date().toLocaleTimeString('zh-CN', { hour12: false });
       message = '';
     } catch {
@@ -161,16 +173,25 @@
     }
   }
   onMount(() => {
+    let ticks = 0,
+      remoteTicks = 0;
     const id = setInterval(() => {
-      if (!document.hidden) void refresh();
-    }, 10000);
+      if (!document.hidden && data && page === 4 && ++remoteTicks >= 6) {
+        remoteTicks = 0;
+        controls.updateRemote();
+      }
+      if (!document.hidden && (data?.receipts.some((r) => r.phase === 'running') || ++ticks >= 5)) {
+        ticks = 0;
+        void refresh();
+      }
+    }, 2000);
     return () => clearInterval(id);
   });
 </script>
 
-<svelte:head
-  ><title>Codex Router · 本机工作台</title><meta name="robots" content="noindex" /></svelte:head
->
+<svelte:head>
+  <title>Codex Router · 本机工作台</title><meta name="robots" content="noindex" />
+</svelte:head>
 <svelte:document
   onvisibilitychange={() => {
     if (!document.hidden) void refresh();
@@ -212,12 +233,13 @@
           spellcheck="false"
           placeholder="输入配对码"
         />
-        <Button type="submit" disabled={busy || code.trim().length !== 12}
-          >{busy ? '连接中…' : '连接工作台'} <ArrowRight data-icon="inline-end" /></Button
-        >
+        <Button type="submit" disabled={busy || code.trim().length !== 12}>
+          {busy ? '连接中…' : '连接工作台'}
+          <ArrowRight data-icon="inline-end" />
+        </Button>
       </form>
       {#if message}<p class="error" role="alert">{message}</p>{/if}
-      <small><ShieldCheck size={16} /> 仅本机访问 · 只读 · 不读取聊天记录</small>
+      <small><ShieldCheck size={16} /> 仅本机访问 · 执行前确认 · 不读取聊天正文</small>
     </div>
   </main>
 {:else}
@@ -226,37 +248,57 @@
       {@render brand()}
       <div class="nav-label">工作空间</div>
       <nav>
-        {#each pages as p, i (p.label)}
+        {#each [0, 4, 5, 1, 2, 3].map((i) => ({ p: pages[i], i })) as { p, i } (i)}
           <button
             class={{ active: page === i }}
             aria-current={page === i ? 'page' : undefined}
             onclick={() => navigate(i)}
           >
             <p.icon size={18} />{p.label}
-            {#if i < 3}<span>{[data.tasks.length, data.accounts.length, data.skills.length][i]}</span
-              >{/if}
+            {#if i < 3}<span>
+                {[data.tasks.length, data.accounts.length, data.skills.length][i]}
+              </span>{/if}
           </button>
         {/each}
       </nav>
-      <div class="foot"><i></i> 本机已连接 <Badge variant="outline">只读</Badge></div>
+      <div class="foot"><i></i> 本机已连接 <Badge variant="outline">已配对</Badge></div>
     </aside>
     <main class="workspace">
       <header>
         <span class="crumb">工作台 <ChevronRight size={15} /> {pages[page].label}</span>
         <small>更新于 {updated}</small>
-        <Button variant="outline" size="sm" disabled={busy} onclick={refresh}
-          ><RefreshCw data-icon="inline-start" />刷新</Button
+        <Button
+          variant="outline"
+          size="sm"
+          disabled={busy}
+          onclick={() => {
+            void refresh();
+            if (page >= 4) void controls.loadRemote(page);
+          }}
         >
-        <Button variant="ghost" size="icon-sm" onclick={logout} title="断开连接" aria-label="断开连接"
-          ><LogOut /></Button
-        >
+          <RefreshCw data-icon="inline-start" />刷新
+        </Button>
+        <Button variant="ghost" size="icon-sm" onclick={logout} title="断开连接" aria-label="断开连接">
+          <LogOut />
+        </Button>
       </header>
       <section class="content">
         <div class="title">
-          <h1>{['任务总览', '本机账号', '共享 Skills', '本机环境'][page]}</h1>
-          <span><Monitor size={15} />{data.service}</span>
+          <h1>{['任务总览', '本机账号', '共享 Skills', '本机环境', '多机调度', 'HAPI 协作'][page]}</h1>
+          <div class="controls-row">
+            {#if page === 0}
+              <span><Monitor size={15} />{data.service}</span>
+              {#if data.canPick}<Button variant="outline" onclick={() => controls.open('terminal')}>
+                  <Terminal data-icon="inline-start" />启动 Codex
+                </Button>{/if}
+              <Button onclick={() => controls.open('draft')}>
+                <Plus data-icon="inline-start" />新建任务
+              </Button>
+            {/if}
+          </div>
         </div>
         {#if message}<p role="alert" class="error">{message}</p>{/if}
+        {#key token}<Controls bind:this={controls} {data} {page} {post} reload={refresh} />{/key}
         {#if page === 0}
           <div class="stats">
             {#each groups as group (group.id)}
@@ -269,18 +311,18 @@
                 }}
               >
                 <span class={'symbol ' + group.id}><group.icon size={19} /></span>
-                <span
-                  >{group.label}<strong
-                    >{group.id === 'all'
+                <span>
+                  {group.label}<strong>
+                    {group.id === 'all'
                       ? data.tasks.length
-                      : data.tasks.filter((t) => t.group === group.id).length}</strong
-                  ></span
-                >
+                      : data.tasks.filter((t) => t.group === group.id).length}
+                  </strong>
+                </span>
               </button>
             {/each}
           </div>
         {/if}
-        {#if page !== 3}
+        {#if page < 3}
           <div class="toolbar">
             <h2>{['任务列表', '账号列表', 'Skills 列表'][page]}</h2>
             <div class="search">
@@ -294,8 +336,10 @@
                   variant="ghost"
                   size="icon-xs"
                   aria-label="清除搜索"
-                  onclick={() => (query = '')}><X /></Button
-                >{/if}
+                  onclick={() => (query = '')}
+                >
+                  <X />
+                </Button>{/if}
             </div>
           </div>
         {/if}
@@ -335,12 +379,46 @@
                   <dt>基准版本</dt>
                   <dd><GitCommitHorizontal size={16} />{selected.base || '未记录'}</dd>
                 </dl>
+                {#if selected.reason || selected.advice}
+                  <div
+                    class={[
+                      'diagnosis',
+                      {
+                        neutral:
+                          selected.group !== 'attention' && !selected.actions?.includes('recreate'),
+                      },
+                    ]}
+                  >
+                    {#if selected.reason}<b>{selected.reason}</b>{/if}
+                    {#if selected.advice}<p>{selected.advice}</p>{/if}
+                  </div>
+                {/if}
+                <div class="controls-row actions">
+                  {#each selected.actions ?? [] as op, index (op)}
+                    <Button
+                      size="sm"
+                      variant={op === 'cancel' ? 'outline' : index === 0 ? 'default' : 'outline'}
+                      onclick={() => controls.open(op, selected)}
+                    >
+                      {op === 'draft' ? '编辑草稿' : (labels[op] ?? op)}
+                    </Button>
+                  {/each}
+                  {#if selected.title && selected.group !== 'running' && selected.group !== 'done'}
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      onclick={() => controls.open('fleet', selected)}
+                    >
+                      复制到双机
+                    </Button>
+                  {/if}
+                </div>
                 <h4>验收条件</h4>
                 <p>{selected.accept || '未填写单独的验收条件'}</p>
               {:else}
                 <h2><Terminal size={17} /> 本机任务向导</h2>
-                <p>在项目目录的终端中运行以下命令，选择保存草稿、立即执行或后台排队。</p>
-                {@render command('~/codex.sh local wizard')}
+                <p>先保存草稿，或选择开发和审核账号直接执行。两台机器可以自动分工，也可手动指定。</p>
+                <Button onclick={() => controls.open('draft')}>创建第一项任务</Button>
               {/if}
             </section>
           </div>
@@ -349,8 +427,10 @@
             {#each accounts as a (a.id)}
               <div class="line account">
                 <b>#{a.id}　{a.alias}</b><span>{a.default ? '默认账号' : '普通账号'}</span><Badge
-                  variant="outline">{a.paused ? '已暂停' : a.auth ? '有认证文件' : '待登录'}</Badge
+                  variant="outline"
                 >
+                  {a.paused ? '已暂停' : a.auth ? '有认证文件' : '待登录'}
+                </Badge>
               </div>
             {:else}<div class="empty">没有匹配的账号</div>{/each}
           </div>
@@ -362,12 +442,14 @@
             {#each skills as s (s.name)}
               <div class="line account">
                 <b>{s.name}</b><span>{s.kind}</span><Badge
-                  variant={s.status === '失效链接' ? 'destructive' : 'secondary'}>{s.status}</Badge
+                  variant={s.status === '失效链接' ? 'destructive' : 'secondary'}
                 >
+                  {s.status}
+                </Badge>
               </div>
             {:else}<div class="empty">没有匹配的 Skills</div>{/each}
           </div>
-        {:else}
+        {:else if page === 3}
           <section class="panel detail">
             <h2><Monitor size={18} /> 本机服务</h2>
             <dl>
@@ -376,7 +458,7 @@
               <dt>新任务加密</dt>
               <dd>{data.encrypted ? '已启用' : '未启用'}</dd>
               <dt>工作台</dt>
-              <dd>仅本机 · 只读</dd>
+              <dd>仅本机 · 操作前预览</dd>
             </dl>
             <h4>本地多开</h4>
             <p>在不同终端运行 Codex。普通终端的聊天和输入不会出现在这里。</p>

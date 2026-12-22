@@ -38,6 +38,9 @@ type workbench struct {
 	until, expires time.Time
 	attempts       int
 	vault          os.FileInfo
+	plan           *webPlan
+	receipts       []webReceipt
+	projects       map[string]string
 }
 
 func newWorkbench(host string) (*workbench, error) {
@@ -81,6 +84,8 @@ func (w *workbench) pair(code string) string {
 		return ""
 	}
 	w.code = ""
+	w.forgetPlan()
+	w.projects = nil
 	w.token = randomHex(32)
 	w.expires = time.Now().Add(8 * time.Hour)
 	w.vault, _ = os.Lstat(privatePath(".vault.sock"))
@@ -97,6 +102,7 @@ func (w *workbench) authorized(token string) bool {
 		current, err := os.Lstat(privatePath(".vault.sock"))
 		if err != nil || w.vault == nil || !os.SameFile(w.vault, current) || !isUnlocked() {
 			w.token = ""
+			w.forgetPlan()
 			return false
 		}
 	}
@@ -144,7 +150,9 @@ func (w *workbench) ServeHTTP(out http.ResponseWriter, r *http.Request) {
 		_ = json.NewEncoder(out).Encode(M{"token": token})
 		return
 	}
-	if r.URL.Path != "/api/v1/state" && r.URL.Path != "/api/v1/logout" {
+	switch r.URL.Path {
+	case "/api/v1/state", "/api/v1/logout", "/api/v1/preview", "/api/v1/confirm", "/api/v1/fleet", "/api/v1/hapi", "/api/v1/pick":
+	default:
 		out.WriteHeader(404)
 		return
 	}
@@ -161,16 +169,30 @@ func (w *workbench) ServeHTTP(out http.ResponseWriter, r *http.Request) {
 		w.mu.Lock()
 		if token == w.token {
 			w.token = ""
+			w.forgetPlan()
 		}
 		w.mu.Unlock()
 		out.WriteHeader(204)
+		return
+	}
+	if r.URL.Path != "/api/v1/state" {
+		w.control(out, r, token)
 		return
 	}
 	if r.Method != "GET" {
 		out.WriteHeader(405)
 		return
 	}
+	// Snapshot receipts before reading projects. A completion must never be
+	// published alongside a task list read before that operation committed.
+	w.mu.Lock()
+	receipts := append([]webReceipt{}, w.receipts...)
+	w.mu.Unlock()
 	state, err := workbenchState()
+	if err == nil {
+		state["receipts"] = receipts
+		w.addControls(state)
+	}
 	if !w.authorized(token) {
 		out.WriteHeader(401)
 		return
@@ -212,7 +234,8 @@ func workbenchState() (M, error) {
 			}
 		}
 		project := filepath.Base(j.localRoot)
-		jobs = append(jobs, M{"id": j.ID, "project": project, "title": cleanUI(strings.TrimPrefix(j.Title, project+" · ")), "phase": stageText(j.Phase), "group": group, "developer": j.Developer, "reviewer": j.Auditor, "base": j.Sha[:min(12, len(j.Sha))], "accept": cleanUI(j.accept)})
+		info := webLocalInfo(j)
+		jobs = append(jobs, M{"localRoot": j.localRoot, "reason": info["reason"], "advice": info["advice"], "actions": info["actions"], "id": j.ID, "project": project, "title": cleanUI(strings.TrimPrefix(j.Title, project+" · ")), "phase": stageText(j.Phase), "group": group, "developer": j.Developer, "reviewer": j.Auditor, "base": j.Sha[:min(12, len(j.Sha))], "accept": cleanUI(j.accept)})
 	}
 	skills := []M{}
 	catalog, err := skillsCatalog()
@@ -279,6 +302,9 @@ func showWeb(reply webReply, open bool) {
 	}
 }
 func workbenchCommand(args []string) error {
+	if len(args) == 1 && args[0] == "--plan-worker" {
+		return webPlanWorker()
+	}
 	op, open := "open", true
 	if len(args) == 1 {
 		switch args[0] {
@@ -341,7 +367,7 @@ func workbenchCommand(args []string) error {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	srv := &http.Server{Handler: w, ReadTimeout: 5 * time.Second, WriteTimeout: 30 * time.Second, IdleTimeout: 45 * time.Second, MaxHeaderBytes: 8192}
+	srv := &http.Server{Handler: w, ReadTimeout: 5 * time.Second, WriteTimeout: 2 * time.Minute, IdleTimeout: 45 * time.Second, MaxHeaderBytes: 8192}
 	go serveWebControl(ctx, control, w, stop)
 	go func() { <-ctx.Done(); _ = srv.Close() }()
 	showWeb(webReply{"http://" + w.host, w.issue()}, open)

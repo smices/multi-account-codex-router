@@ -19,7 +19,9 @@ scripts/verify full
 |---|---|
 | 命令分发和原生启动 | [dispatch.go](../cmd/router-core/dispatch.go)、[accounts.go](../cmd/router-core/accounts.go) |
 | 单页账号选择器和额度摘要 | [picker.go](../cmd/router-core/picker.go)、[picker_view.go](../cmd/router-core/picker_view.go) |
-| 本机浏览器配对、只读数据和进程控制 | [workbench.go](../cmd/router-core/workbench.go) |
+| 本机浏览器配对、状态和进程控制 | [workbench.go](../cmd/router-core/workbench.go) |
+| 操作预览、一次确认与跨项目执行 | [web_actions.go](../cmd/router-core/web_actions.go) |
+| 本机任务、双机队列与 HAPI | [web_local.go](../cmd/router-core/web_local.go)、[web_fleet.go](../cmd/router-core/web_fleet.go)、[web_hapi.go](../cmd/router-core/web_hapi.go) |
 | 独立 CLI 向导 | [panel.go](../cmd/router-core/panel.go)、[cluster_wizard.go](../cmd/router-core/cluster_wizard.go) |
 
 ## 回归检查
@@ -33,10 +35,6 @@ scripts/verify full
 | 本机配对 | 不允许非本机 Host、跨站请求、失效配对码、未经授权的查询或任意命令。锁库、退出和新配对会撤销访问 |
 | 单文件 | 从不含 Node.js、npm 和 pnpm 的 PATH 启动，浏览器完成配对、搜索、筛选、切换页面和断开，全程无外部资源请求 |
 | 多机 | 先确认服务空闲，校验三机 Router 摘要一致，再用合成仓库执行并行演练和独立开发审核 |
-
-## 后续设计
-
-- 保持普通终端独立。持久会话只通过已明确选择并能验证归属的后端接回。
-- 编辑任务、计划预览与入队功能需要额外的权限检查、版本校验和重复提交保护。代码差异、审查反馈、逐条验收证据与候选接收分阶段接入。
-- 受管任务并发需要独立工作区、账号预算和失败恢复。普通 CLI 多开无法替代这些检查。
-- 手机访问需另行授权入口并在目标设备验收。窄屏浏览器检查只验证排版。
+| 任务操作 | 隔离任务库中测试新建、编辑、跨项目操作、过期基准复制、暂停和取消。重复确认只产生一次执行 |
+| HAPI | 使用模拟机器和会话核对发送目标、默认权限、送达异常和已失效目录。真实环境只在明确授权后发送任务 |
+| 候选接收 | 拒绝演练、未通过审核和基准不匹配的候选。导入通过的候选时保持当前分支不变 |

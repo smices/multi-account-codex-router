@@ -4,7 +4,7 @@
 
 认证、session 和额度仍各自隔离，因此可以在账号额度不足时切换到另一个账号，而不会出现不同账号拥有不同能力配置的问题。
 
-直接运行 `~/codex.sh`，或以 `~/codex.sh -a 3` 指定账号。每个终端可以独立启动。`~/codex.sh tui` 打开账号选择器，`~/codex.sh workbench` 打开本机只读工作台。[查看工作台用法和画面](docs/workbench.md)。
+直接运行 `~/codex.sh`，或以 `~/codex.sh -a 3` 指定账号。每个终端可以独立启动。`~/codex.sh tui` 打开账号选择器，`~/codex.sh workbench` 打开本机工作台。[查看工作台用法和画面](docs/workbench.md)。
 
 ## 安装
 
@@ -124,7 +124,7 @@ Codex 原生的 `-a` 表示审批策略。交互启动时可用 `codex.sh -- -a 
 
 ### 本机 Web 工作台
 
-在项目目录执行 `~/codex.sh workbench`。在浏览器输入本机终端显示的一次性配对码。工作台只读展示本机任务、账号、Skills 和服务状态，不接管普通终端。其他终端可同时运行多个 Codex。`~/codex.sh workbench stop` 仅停止工作台。
+在项目目录执行 `~/codex.sh workbench`。在浏览器输入本机终端显示的一次性配对码。配对后可以新建任务、处理阻塞、选择双机分工、向 HAPI 在线会话转发任务，或在授权目录启动 Codex。操作先预览再确认。工作台不会接管普通终端。其他终端可同时运行多个 Codex。`~/codex.sh workbench stop` 仅停止工作台。
 
 页面已随 Go 二进制内嵌，安装和运行都不需要 Node.js。查看 [工作台用法](docs/workbench.md) 和 [构建及验收](docs/workbench-delivery.md)。可用 `~/codex.sh router-version` 查询当前 Router 二进制摘要，`--version` 仍交给 Codex。
 
