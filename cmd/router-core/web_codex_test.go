@@ -11,14 +11,20 @@ import (
 )
 
 type webCodexFixture struct {
-	homes   map[int]string
-	dbs     map[int]*sql.DB
-	project string
+	homes    map[int]string
+	dbs      map[int]*sql.DB
+	project  string
+	finished bool
 }
 
 func newWebCodexFixture(t *testing.T) webCodexFixture {
 	t.Helper()
 	accountTestHome(t)
+	return webCodexFixtureInTestHome(t)
+}
+
+func webCodexFixtureInTestHome(t *testing.T) webCodexFixture {
+	t.Helper()
 	fixture := webCodexFixture{homes: map[int]string{}, dbs: map[int]*sql.DB{}}
 	fixture.project = filepath.Join(t.TempDir(), "private-project-name")
 	if err := os.MkdirAll(fixture.project, 0700); err != nil {
@@ -48,6 +54,9 @@ func newWebCodexFixture(t *testing.T) webCodexFixture {
 		if err != nil {
 			t.Fatal(err)
 		}
+		if _, err = db.Exec(`CREATE TABLE thread_spawn_edges (parent_thread_id TEXT, child_thread_id TEXT)`); err != nil {
+			t.Fatal(err)
+		}
 		fixture.dbs[id] = db
 		t.Cleanup(func() { _ = db.Close() })
 	}
@@ -61,7 +70,11 @@ func (f webCodexFixture) add(t *testing.T, account int, id, rollout, source stri
 	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(path, []byte(`{"type":"event_msg","payload":{"type":"task_started"}}`+"\n"), 0600); err != nil {
+	lines := []string{`{"type":"event_msg","payload":{"type":"task_started"}}`}
+	if f.finished {
+		lines = append(lines, `{"type":"event_msg","payload":{"type":"task_complete"}}`)
+	}
+	if err := os.WriteFile(path, []byte(strings.Join(lines, "\n")), 0600); err != nil {
 		t.Fatal(err)
 	}
 	_, err := f.dbs[account].Exec(`INSERT INTO threads
@@ -71,6 +84,20 @@ func (f webCodexFixture) add(t *testing.T, account int, id, rollout, source stri
 		t.Fatal(err)
 	}
 	return path
+}
+
+func (f webCodexFixture) complete(t *testing.T, account int, id string) {
+	t.Helper()
+	var path string
+	if err := f.dbs[account].QueryRow("SELECT rollout_path FROM threads WHERE id=?", id).Scan(&path); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(strings.Join([]string{
+		`{"type":"event_msg","payload":{"type":"task_started"}}`,
+		`{"type":"event_msg","payload":{"type":"task_complete"}}`,
+	}, "\n")), 0600); err != nil {
+		t.Fatal(err)
+	}
 }
 
 func TestWebCodexOverviewProjectsSafeSessionMetadata(t *testing.T) {
@@ -150,7 +177,7 @@ func TestWebCodexOverviewProjectsSafeSessionMetadata(t *testing.T) {
 	if idle == nil || idle["phase"] != "idle" || len(idle["actions"].([]string)) != 1 || idle["actions"].([]string)[0] != "codex-resume" {
 		t.Fatalf("idle session actions are unsafe or incomplete: %#v", idle)
 	}
-	if unknown == nil || unknown["phase"] != "unknown" || obj(unknown["progress"])["activity"] != "缺少活动文件或无法读取" || unknown["actions"].([]string)[0] != "codex-queue" {
+	if unknown == nil || unknown["phase"] != "unknown" || unknown["canDelete"] != false || unknown["result"] != "unknown" || obj(unknown["progress"])["activity"] != "缺少活动文件或无法读取" || unknown["actions"].([]string)[0] != "codex-queue" {
 		t.Fatalf("unknown session should only allow queue: %#v", unknown)
 	}
 	if paused == nil || len(paused["actions"].([]string)) != 0 {

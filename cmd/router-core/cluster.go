@@ -13,6 +13,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"runtime"
 	"sort"
@@ -25,6 +26,16 @@ var clusterNamePattern = regexp.MustCompile(`^[A-Za-z0-9_.-]{1,48}$`)
 var clusterTargetPattern = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9_.-]*@[A-Za-z0-9][A-Za-z0-9.-]*$`)
 var clusterHex16 = regexp.MustCompile(`^[0-9a-f]{16}$`)
 var clusterHex40 = regexp.MustCompile(`^[0-9a-f]{40}$`)
+
+type clusterIntegrationReceiptCacheEntry struct {
+	signature string
+	valid     bool
+}
+
+var clusterIntegrationReceiptCache = struct {
+	sync.Mutex
+	entries map[string]clusterIntegrationReceiptCacheEntry
+}{entries: map[string]clusterIntegrationReceiptCacheEntry{}}
 
 func clusterRoot() string         { return dataPath("cluster") }
 func clusterRegistryPath() string { return filepath.Join(clusterRoot(), "nodes.json") }
@@ -163,7 +174,8 @@ func clusterRPC(name, op string, fields M, body []byte) (M, []byte, error) {
 	return clusterTransport(command, name, op, fields, body)
 }
 
-func clusterFixture() (string, []byte, error) {
+func clusterFixture() (string, []byte, error) { return clusterFixtureWithState("pending") }
+func clusterFixtureWithState(initial string) (string, []byte, error) {
 	tmp, err := os.MkdirTemp("", "router-fixture-*")
 	if err != nil {
 		return "", nil, err
@@ -182,7 +194,7 @@ func clusterFixture() (string, []byte, error) {
 	if err = os.WriteFile(filepath.Join(repo, "scripts", "verify"), []byte("#!/bin/sh\nset -eu\ntest \"$(cat fixture.txt)\" = ready\n"), 0700); err != nil {
 		return "", nil, err
 	}
-	if err = os.WriteFile(filepath.Join(repo, "fixture.txt"), []byte("pending\n"), 0600); err != nil {
+	if err = os.WriteFile(filepath.Join(repo, "fixture.txt"), []byte(initial+"\n"), 0600); err != nil {
 		return "", nil, err
 	}
 	if _, err = nodeGit(repo, "add", "."); err != nil {
@@ -1247,21 +1259,12 @@ func clusterHistory() error {
 			}
 		}
 		receipt, err := readMap(filepath.Join(filepath.Dir(path), "integration.json"))
-		if err == nil {
-			heads := list(receipt["heads"])
-			valid := len(heads) == len(list(batch["jobs"]))
-			for i, raw := range list(batch["jobs"]) {
-				if i >= len(heads) || str(heads[i]) != str(obj(raw)["sha"]) {
-					valid = false
-				}
+		if err == nil && clusterIntegrationReceiptValid(filepath.Dir(path), batch, receipt) {
+			tree := str(receipt["tree"])
+			if len(tree) > 12 {
+				tree = tree[:12]
 			}
-			if valid {
-				tree := str(receipt["tree"])
-				if len(tree) > 12 {
-					tree = tree[:12]
-				}
-				fmt.Println("  联合验证通过", tree)
-			}
+			fmt.Println("  联合验证通过", tree)
 		}
 		for _, raw := range list(batch["jobs"]) {
 			job := obj(raw)
@@ -1286,24 +1289,41 @@ func clusterHistory() error {
 	return nil
 }
 
-func clusterIntegrate(ident string) error {
+func clusterIntegrate(ident string) (resultErr error) {
 	folder := clusterBatchDir(ident)
 	if folder == "" {
 		return errors.New("批次编号无效")
 	}
+	unlock, err := lockFile(filepath.Join(folder, "owner.lock"), true)
+	if err != nil {
+		return errors.New("批次正在调度，请稍后重新预览")
+	}
+	defer unlock()
+	var attemptedBatch M
+	defer func() {
+		if resultErr != nil && attemptedBatch != nil {
+			_ = clusterRecordIntegrationFailure(folder, attemptedBatch, resultErr)
+		} else if resultErr == nil {
+			_ = os.Remove(filepath.Join(folder, "integration-failure.json"))
+		}
+	}()
 	batch, err := readMap(filepath.Join(folder, "state.json"))
 	if err != nil {
 		return err
 	}
-	jobs := list(batch["jobs"])
-	if str(batch["id"]) != ident || len(jobs) == 0 {
+	attemptedBatch = batch
+	if str(batch["id"]) != ident {
 		return errors.New("批次无效")
 	}
-	for _, raw := range jobs {
-		if str(obj(raw)["phase"]) != "passed" {
-			return errors.New("需要全部任务先通过独立验收")
-		}
+	if err = clusterIntegrationCheckBase(batch); err != nil {
+		return err
 	}
+	binding, err := clusterIntegrationBinding(folder, batch)
+	if err != nil {
+		return err
+	}
+	snapshot := cloneMap(batch)
+	jobs := list(batch["jobs"])
 	tmp, err := os.MkdirTemp("", "router-integrate-*")
 	if err != nil {
 		return err
@@ -1365,13 +1385,233 @@ func clusterIntegrate(ident string) error {
 	if err != nil || after != tree {
 		return errors.New("联合测试修改了候选")
 	}
-	heads := []any{}
-	for _, raw := range jobs {
-		heads = append(heads, obj(raw)["sha"])
+	latest, err := readMap(filepath.Join(folder, "state.json"))
+	if err != nil || !reflect.DeepEqual(latest, snapshot) {
+		return errors.New("批次在联合验证期间已变化，请重新预览")
 	}
-	if err = writeMap(filepath.Join(folder, "integration.json"), M{"tree": tree, "heads": heads, "verified": time.Now().Unix()}); err != nil {
+	latestBinding, err := clusterIntegrationBinding(folder, latest)
+	if err != nil || !reflect.DeepEqual(latestBinding, binding) {
+		return errors.New("候选包在联合验证期间已变化，请重新预览")
+	}
+	if err = clusterIntegrationCheckBase(latest); err != nil {
+		return err
+	}
+	heads := []any{}
+	checksums := []any{}
+	for _, raw := range jobs {
+		job := obj(raw)
+		heads = append(heads, job["sha"])
+		checksums = append(checksums, job["checksum"])
+	}
+	receipt := M{
+		"base": str(batch["base"]), "binding": clusterChecksum([]byte(mustJSON(binding))),
+		"checksums": checksums, "heads": heads, "tree": tree, "verified": time.Now().Unix(), "verified_ms": time.Now().UnixMilli(),
+	}
+	if err = writeMap(filepath.Join(folder, "integration.json"), receipt); err != nil {
 		return err
 	}
 	fmt.Println("联合验证通过", tree[:12], "原工作区未修改")
 	return nil
+}
+
+func clusterIntegrationCheckBase(batch M) error {
+	if batch["offline"] == true {
+		return nil
+	}
+	root, err := repoTop()
+	if err != nil {
+		return errors.New("请在原项目目录中联合验证")
+	}
+	head, err := gitAt(root, "rev-parse", "HEAD")
+	if err != nil || head != str(batch["base"]) {
+		return errors.New("项目基准已变化，请在原项目和基准中重新预览")
+	}
+	projectID := str(batch["web_project_id"])
+	if projectID != "" && projectID != webBatchProjectID(root) {
+		return errors.New("项目与批次不符，请在原项目中重新预览")
+	}
+	return nil
+}
+
+func clusterIntegrationBinding(folder string, batch M) (M, error) {
+	jobs := list(batch["jobs"])
+	if !clusterHex16.MatchString(str(batch["id"])) || len(jobs) == 0 || !clusterHex40.MatchString(str(batch["base"])) {
+		return nil, errors.New("批次记录无效")
+	}
+	if mode := str(batch["mode"]); mode != "parallel" && mode != "serial" && mode != "chain" {
+		return nil, errors.New("批次模式无效")
+	}
+	jobBindings := make([]any, 0, len(jobs))
+	seen := map[string]bool{}
+	for _, raw := range jobs {
+		job := obj(raw)
+		id, sha, checksum := str(job["job"]), str(job["sha"]), str(job["checksum"])
+		if job == nil || str(job["phase"]) != "passed" || !clusterHex16.MatchString(id) || seen[id] || !clusterHex40.MatchString(sha) {
+			return nil, errors.New("需要全部任务先通过独立验收")
+		}
+		seen[id] = true
+		path, err := clusterArtifactPath(folder, job)
+		if err != nil {
+			return nil, err
+		}
+		body, err := os.ReadFile(path)
+		if err != nil || checksum == "" || clusterChecksum(body) != checksum {
+			return nil, errors.New("候选包已变化")
+		}
+		jobBindings = append(jobBindings, M{"job": id, "sha": sha, "checksum": checksum})
+	}
+	input := str(batch["input"])
+	if batch["offline"] == true {
+		baseBundle, err := os.ReadFile(filepath.Join(folder, "fixture.bundle"))
+		if err != nil || input == "" || clusterChecksum(baseBundle) != input {
+			return nil, errors.New("演练包校验失败")
+		}
+	}
+	return M{
+		"id": str(batch["id"]), "base": str(batch["base"]), "mode": str(batch["mode"]),
+		"offline": batch["offline"] == true, "project": str(batch["web_project_id"]), "input": input,
+		"jobs": jobBindings,
+	}, nil
+}
+
+func clusterIntegrationReceiptValid(folder string, batch, receipt M) bool {
+	signature, ok := clusterIntegrationDisplaySignature(folder, batch, receipt)
+	if !ok {
+		return false
+	}
+	clusterIntegrationReceiptCache.Lock()
+	if cached, found := clusterIntegrationReceiptCache.entries[folder]; found && cached.signature == signature {
+		clusterIntegrationReceiptCache.Unlock()
+		return cached.valid
+	}
+	clusterIntegrationReceiptCache.Unlock()
+	valid := clusterIntegrationReceiptContentValid(folder, batch, receipt)
+	clusterIntegrationReceiptCache.Lock()
+	if len(clusterIntegrationReceiptCache.entries) >= 256 {
+		clusterIntegrationReceiptCache.entries = map[string]clusterIntegrationReceiptCacheEntry{}
+	}
+	clusterIntegrationReceiptCache.entries[folder] = clusterIntegrationReceiptCacheEntry{signature: signature, valid: valid}
+	clusterIntegrationReceiptCache.Unlock()
+	return valid
+}
+
+func clusterIntegrationDisplaySignature(folder string, batch, receipt M) (string, bool) {
+	if !clusterHex40.MatchString(str(receipt["tree"])) || num(receipt["verified"]) <= 0 || str(receipt["base"]) != str(batch["base"]) {
+		return "", false
+	}
+	jobs := list(batch["jobs"])
+	headValues, checksumValues := list(receipt["heads"]), list(receipt["checksums"])
+	if len(jobs) == 0 || len(headValues) != len(jobs) || len(checksumValues) != len(jobs) {
+		return "", false
+	}
+	jobValues := make([]any, 0, len(jobs))
+	for i, raw := range jobs {
+		job := obj(raw)
+		id, sha, checksum := str(job["job"]), str(job["sha"]), str(job["checksum"])
+		if job == nil || str(job["phase"]) != "passed" || !clusterHex16.MatchString(id) || !clusterHex40.MatchString(sha) || str(headValues[i]) != sha || str(checksumValues[i]) != checksum {
+			return "", false
+		}
+		path, err := clusterArtifactPath(folder, job)
+		if err != nil {
+			return "", false
+		}
+		info, err := os.Lstat(path)
+		if err != nil || !info.Mode().IsRegular() || info.Mode()&os.ModeSymlink != 0 {
+			return "", false
+		}
+		jobValues = append(jobValues, M{"job": id, "sha": sha, "checksum": checksum, "size": info.Size(), "modified": info.ModTime().UnixNano()})
+	}
+	var fixtureValue any
+	if batch["offline"] == true {
+		info, err := os.Lstat(filepath.Join(folder, "fixture.bundle"))
+		if err != nil || !info.Mode().IsRegular() || info.Mode()&os.ModeSymlink != 0 {
+			return "", false
+		}
+		fixtureValue = M{"size": info.Size(), "modified": info.ModTime().UnixNano()}
+	}
+	signature := M{
+		"id": str(batch["id"]), "base": str(batch["base"]), "mode": str(batch["mode"]),
+		"offline": batch["offline"] == true, "project": str(batch["web_project_id"]), "input": str(batch["input"]),
+		"jobs": jobValues, "fixture": fixtureValue, "binding": str(receipt["binding"]), "tree": str(receipt["tree"]),
+		"verified": num(receipt["verified"]), "verified_ms": num(receipt["verified_ms"]),
+	}
+	return clusterChecksum([]byte(mustJSON(signature))), true
+}
+
+// This cache is only used for dashboard/history projection. Preview and apply
+// call clusterIntegrationBinding directly and re-hash every candidate bundle.
+func clusterIntegrationReceiptContentValid(folder string, batch, receipt M) bool {
+	binding, err := clusterIntegrationBinding(folder, batch)
+	if err != nil || str(receipt["binding"]) != clusterChecksum([]byte(mustJSON(binding))) {
+		return false
+	}
+	jobs := list(binding["jobs"])
+	heads, checksums := list(receipt["heads"]), list(receipt["checksums"])
+	if len(heads) != len(jobs) || len(checksums) != len(jobs) {
+		return false
+	}
+	for i, raw := range jobs {
+		job := obj(raw)
+		if str(heads[i]) != str(job["sha"]) || str(checksums[i]) != str(job["checksum"]) {
+			return false
+		}
+	}
+	return true
+}
+
+func clusterIntegrationFailurePath(folder string) string {
+	return filepath.Join(folder, "integration-failure.json")
+}
+
+func clusterIntegrationFailureReason(err error) string {
+	if err == nil {
+		return ""
+	}
+	message := err.Error()
+	switch {
+	case strings.Contains(message, "冲突"):
+		return "联合验证存在合并冲突"
+	case strings.Contains(message, "验证失败"), strings.Contains(message, "完整验证"):
+		return "联合完整验证未通过"
+	case strings.Contains(message, "候选包"), strings.Contains(message, "提交不一致"):
+		return "候选包或审核结果已变化"
+	case strings.Contains(message, "项目基准"), strings.Contains(message, "批次在"), strings.Contains(message, "重新预览"), strings.Contains(message, "批次记录"):
+		return "批次或项目基准已变化"
+	case strings.Contains(message, "准备"), strings.Contains(message, "依赖"):
+		return "联合验证准备失败"
+	default:
+		return "联合验证未通过"
+	}
+}
+
+func clusterRecordIntegrationFailure(folder string, batch M, err error) error {
+	if folder == "" || batch == nil || !clusterHex16.MatchString(str(batch["id"])) {
+		return errors.New("批次记录无效")
+	}
+	return writeMap(clusterIntegrationFailurePath(folder), M{
+		"id": str(batch["id"]), "base": str(batch["base"]),
+		"reason": clusterIntegrationFailureReason(err), "attempted": time.Now().UnixMilli(),
+	})
+}
+
+func clusterIntegrationStoredFailure(folder string, batch M, receipt M, receiptValid bool) string {
+	failure, err := readMap(clusterIntegrationFailurePath(folder))
+	if err != nil || str(failure["id"]) != str(batch["id"]) || str(failure["base"]) != str(batch["base"]) {
+		return ""
+	}
+	reason := str(failure["reason"])
+	if !map[string]bool{
+		"联合验证存在合并冲突": true, "联合完整验证未通过": true, "候选包或审核结果已变化": true,
+		"批次或项目基准已变化": true, "联合验证准备失败": true, "联合验证未通过": true,
+	}[reason] {
+		return ""
+	}
+	verifiedAt := num(receipt["verified_ms"])
+	if verifiedAt <= 0 {
+		verifiedAt = num(receipt["verified"]) * 1000
+	}
+	if receiptValid && num(failure["attempted"]) <= verifiedAt {
+		return ""
+	}
+	return reason
 }

@@ -120,12 +120,21 @@ func fleetCall(pair M, name, op string, fields M, blob []byte) (M, []byte, error
 	}
 	return clusterTransport(args, name, op, fields, blob)
 }
+
+const fleetIncomplete = "节点已有执行记录但结果未确认，请先核对，再手动重试"
+const fleetAttemptFailed = "节点执行未通过"
+
 func fleetRecorded(req M, body []byte) (M, []byte, error) {
 	id, op := str(req["job"]), str(req["op"])
 	if !fleetID.MatchString(id) || (op != "develop" && op != "review") {
 		return nil, nil, errors.New("任务编号错误")
 	}
 	dir := fleetDir("receipts", id+"-"+op)
+	unlock, err := lockFile(filepath.Join(dir, ".lock"), true)
+	if err != nil {
+		return nil, nil, errors.New("节点忙，请稍后重试")
+	}
+	defer unlock()
 	receipt := filepath.Join(dir, "result.json")
 	file := filepath.Join(dir, "body")
 	canonical, e := json.Marshal(req)
@@ -144,11 +153,20 @@ func fleetRecorded(req M, body []byte) (M, []byte, error) {
 		}
 		return obj(r["info"]), blob, nil
 	}
+	// Persist intent before starting any model or project script. A worker
+	// that dies before the final receipt may already have done billable work.
+	started := filepath.Join(dir, "started.json")
+	if existsEntry(started) {
+		return nil, nil, errors.New(fleetIncomplete)
+	}
 	current := maps.Clone(req)
 	current["job"] = randomHex(8)
+	if e = writeMap(started, M{"request": sig, "job": current["job"]}); e != nil {
+		return nil, nil, e
+	}
 	info, out, e := nodeJob(current, body)
 	if e != nil {
-		return nil, nil, e
+		return nil, nil, errors.New(fleetAttemptFailed + " · " + webActionError(e))
 	}
 	if e = atomicWrite(file, out, 0600); e != nil {
 		return nil, nil, e
@@ -307,6 +325,9 @@ func fleetBundle(m M, kind, key string) ([]byte, error) {
 func fleetControl(req M, blob []byte) (M, []byte, error) {
 	if e := os.MkdirAll(fleetDir(), 0700); e != nil {
 		return nil, nil, e
+	}
+	if strings.HasPrefix(str(req["op"]), "fleet-workflow-") {
+		return workflowNodeControl(req, blob)
 	}
 	switch str(req["op"]) {
 	case "fleet-probe":
@@ -529,6 +550,9 @@ func serveFleet() error {
 	for {
 		if st, e := os.Stat(peerBinary()); e != nil || !os.SameFile(st, started) {
 			return nil
+		}
+		if _, e := (workflowStore{pair: pair}).tick(); e != nil {
+			return e
 		}
 		st, e := os.Stat(fleetDir("queue"))
 		if os.IsNotExist(e) || e == nil && st.ModTime().Equal(stamp) {

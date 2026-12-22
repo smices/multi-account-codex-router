@@ -21,86 +21,216 @@
     remove: (items: CodexSession[]) => void;
   } = $props();
 
-  let offset = 0;
+  let listScrollOffset = 0;
+  let offset = $state(0);
   function restorePosition(node: HTMLDivElement) {
-    node.scrollTop = offset;
+    node.scrollTop = listScrollOffset;
     const remember = () => {
-      offset = node.scrollTop;
+      listScrollOffset = node.scrollTop;
     };
     node.addEventListener('scroll', remember);
     return () => node.removeEventListener('scroll', remember);
   }
 
-  let current = $state(''),
+  let pageResult = $state.raw<CodexOverview | undefined>(undefined),
+    current = $state(''),
     query = $state(''),
     liveOnly = $state(false),
+    statusFilters = $state<string[]>([]),
+    resultFilter = $state(''),
+    projectFilters = $state<string[]>([]),
+    accountFilters = $state<string[]>([]),
+    modelFilters = $state<string[]>([]),
+    deletionFilter = $state(''),
+    completedDeletable = $state(false),
+    dateFrom = $state(''),
+    dateTo = $state(''),
+    sort = $state('recent'),
+    loadingPage = $state(false),
+    pageError = $state(''),
     selectedIds = $state<string[]>([]),
+    selectedSnapshots = $state<Record<string, CodexSession>>({}),
     selectionListExpanded = $state(false);
+  let pageSize = 50;
+  let requestNumber = 0;
+  let searchTimer: ReturnType<typeof setTimeout> | undefined;
+  let seenOverview: CodexOverview | undefined;
 
-  const sessions = $derived(
-    overview.sessions.filter(
-      (session) =>
-        (!liveOnly || ['managed', 'open'].includes(session.phase)) &&
-        [session.project, session.model, session.source, '#' + session.account, session.id.slice(0, 8)]
-          .join(' ')
-          .toLowerCase()
-          .includes(query.toLowerCase().trim()),
-    ),
-  );
+  // During a background refresh keep the filtered page visible. The parent
+  // overview contains the unfiltered first page, including protected rows.
+  const pageData = $derived(pageResult ?? overview);
+  const sessions = $derived(pageData.sessions ?? []);
+  const options = $derived(pageData.filters ?? { projects: [], models: [], accounts: [] });
   const selected = $derived(sessions.find((session) => session.id === current) ?? sessions[0]);
-  const selectedRows = $derived(
-    overview.sessions.filter((session) => selectedIds.includes(session.id)),
-  );
-  const selectedCanDelete = $derived(selectedRows.filter((session) => session.canDelete));
-  const selectedCannotDelete = $derived(selectedRows.filter((session) => !session.canDelete));
   const visibleIds = $derived(new Set(sessions.map((session) => session.id)));
-  const selectedOutsideFilter = $derived(selectedRows.filter((session) => !visibleIds.has(session.id)));
-  const availableInFilter = $derived(sessions.filter((session) => session.canDelete).length);
-  const selectedInFilter = $derived(
+  const selectedRows = $derived(
+    selectedIds
+      .map((id) => selectedSnapshots[id])
+      .filter((session): session is CodexSession => !!session),
+  );
+  const staleSelectionIds = $derived(
+    selectedIds.filter((id) => {
+      const saved = selectedSnapshots[id];
+      const fresh = sessions.find((session) => session.id === id);
+      return (
+        !!fresh &&
+        (fresh.canDelete !== saved?.canDelete || fresh.deleteReason !== saved?.deleteReason)
+      );
+    }),
+  );
+  const selectedCanDelete = $derived(
+    selectedRows.filter((session) => session.canDelete && !staleSelectionIds.includes(session.id)),
+  );
+  const selectedCannotDelete = $derived(
+    selectedRows.filter((session) => !session.canDelete || staleSelectionIds.includes(session.id)),
+  );
+  const selectedInPage = $derived(
     sessions.filter((session) => selectedIds.includes(session.id)).length,
   );
+  const availableInPage = $derived(sessions.filter((session) => session.canDelete).length);
+  const selectionOutsidePage = $derived(
+    selectedRows.filter((session) => !visibleIds.has(session.id)),
+  );
+
+  function activeFilters() {
+    return !!(
+      query.trim() ||
+      liveOnly ||
+      statusFilters.length ||
+      resultFilter ||
+      projectFilters.length ||
+      accountFilters.length ||
+      modelFilters.length ||
+      deletionFilter ||
+      completedDeletable ||
+      dateFrom ||
+      dateTo ||
+      sort !== 'recent' ||
+      offset > 0
+    );
+  }
+
+  async function loadPage(nextOffset = offset) {
+    const request = ++requestNumber;
+    loadingPage = true;
+    pageError = '';
+    try {
+      const result = await post<CodexOverview>('codex', {
+        query: query.trim(),
+        statuses: statusFilters,
+        results: resultFilter ? [resultFilter] : [],
+        liveOnly,
+        deletion: deletionFilter,
+        projects: projectFilters,
+        accounts: accountFilters.map(Number),
+        models: modelFilters,
+        from: dateFrom,
+        to: dateTo,
+        completedDeletable,
+        sort,
+        offset: nextOffset,
+        limit: pageSize,
+      });
+      if (request !== requestNumber) return;
+      pageResult = result;
+      offset = result.offset;
+      if (current && !result.sessions.some((session) => session.id === current)) current = '';
+    } catch (error) {
+      if (request === requestNumber) {
+        pageError = error instanceof Error ? error.message : '会话列表读取失败';
+      }
+    } finally {
+      if (request === requestNumber) loadingPage = false;
+    }
+  }
+
+  function clearSelection() {
+    selectedIds = [];
+    selectedSnapshots = {};
+  }
+
+  function filtersChanged() {
+    clearTimeout(searchTimer);
+    clearSelection();
+    offset = 0;
+    queueMicrotask(() => void loadPage(0));
+  }
+
+  function queryChanged() {
+    clearTimeout(searchTimer);
+    requestNumber++;
+    loadingPage = true;
+    clearSelection();
+    offset = 0;
+    searchTimer = setTimeout(() => void loadPage(0), 250);
+  }
+
+  function setSelected(id: string, checked: boolean) {
+    const next = { ...selectedSnapshots };
+    if (checked) {
+      const row = sessions.find((session) => session.id === id);
+      if (row) {
+        next[id] = { ...row };
+        selectedSnapshots = next;
+        if (!selectedIds.includes(id)) selectedIds = [...selectedIds, id];
+      }
+      return;
+    }
+    delete next[id];
+    selectedSnapshots = next;
+    selectedIds = selectedIds.filter((selectedId) => selectedId !== id);
+  }
+
+  function toggleStatus(status: string, checked: boolean) {
+    statusFilters = checked
+      ? [...new Set([...statusFilters, status])]
+      : statusFilters.filter((value) => value !== status);
+    filtersChanged();
+  }
+
+  function selectVisible() {
+    for (const session of sessions) setSelected(session.id, true);
+  }
+
+  function clearVisible() {
+    for (const session of sessions) setSelected(session.id, false);
+  }
+
+  function removeSelected() {
+    if (staleSelectionIds.length || selectedCanDelete.length > 100) return;
+    if (selectedCanDelete.length) remove(selectedCanDelete);
+  }
 
   $effect(() => {
-    const liveIds = new Set(overview.sessions.map((session) => session.id));
-    const stillPresent = selectedIds.filter((id) => liveIds.has(id));
-    if (stillPresent.length !== selectedIds.length) selectedIds = stillPresent;
-    if (current && !liveIds.has(current)) current = '';
+    const incoming = overview;
+    if (incoming !== seenOverview) {
+      seenOverview = incoming;
+      if (activeFilters()) void loadPage(offset);
+      else pageResult = undefined;
+    }
   });
 
   let focused = $state('');
   $effect(() => {
-    if (focusId && focused !== focusId && overview.sessions.some((v) => v.id === focusId)) {
+    if (focusId && focused !== focusId) {
       focused = focusId;
-      query = '';
+      clearSelection();
+      statusFilters = [];
+      resultFilter = '';
       liveOnly = false;
+      projectFilters = [];
+      accountFilters = [];
+      modelFilters = [];
+      deletionFilter = '';
+      completedDeletable = false;
+      dateFrom = dateTo = '';
+      sort = 'recent';
+      query = pageData.sessions.some((session) => session.id === focusId) ? '' : focusId;
+      offset = 0;
       current = focusId;
+      void loadPage(0);
     }
   });
-  function setSelected(id: string, checked: boolean) {
-    if (checked) {
-      if (!selectedIds.includes(id)) selectedIds = [...selectedIds, id];
-      return;
-    }
-    selectedIds = selectedIds.filter((selectedId) => selectedId !== id);
-  }
-
-  function selectVisible() {
-    const next = new Set(selectedIds);
-    for (const session of sessions) next.add(session.id);
-    selectedIds = [...next];
-  }
-
-  function clearVisible() {
-    selectedIds = selectedIds.filter((id) => !visibleIds.has(id));
-  }
-
-  function removeSelected() {
-    const liveRows = new Map(overview.sessions.map((session) => [session.id, session]));
-    const removable = selectedIds
-      .map((id) => liveRows.get(id))
-      .filter((session): session is CodexSession => !!session?.canDelete);
-    if (removable.length) remove(removable);
-  }
 
   function chooseSession(id: string) {
     current = id;
@@ -117,6 +247,14 @@
   function sessionName(session: CodexSession) {
     return `${session.project} · #${session.account} · ${session.id.slice(0, 8)}`;
   }
+
+  const resultNames: Record<string, string> = {
+    running: '进行中',
+    completed: '已完成',
+    stopped: '已停止',
+    failed: '已失败',
+    unknown: '未知',
+  };
 </script>
 
 {#if active}
@@ -131,17 +269,159 @@
     <section class="panel session-list-panel" aria-label="本机会话列表">
       <div class="session-list-tools">
         <div class="session-filter-line">
-          <label class="session-live-filter">
-            <input type="checkbox" bind:checked={liveOnly} />
-            <span>只看已打开</span>
-          </label>
           <span class="session-count" aria-live="polite">
-            {sessions.length} 条 · 可删 {availableInFilter}
+            {pageData.total} 条 · 当前页 {sessions.length} · 可删 {availableInPage}
           </span>
         </div>
         <div class="search session-search">
           <Search size={16} />
-          <Input aria-label="筛选会话" placeholder="搜索项目、账号或模型" bind:value={query} />
+          <Input
+            aria-label="筛选会话"
+            placeholder="搜索项目、账号、模型或会话编号"
+            bind:value={query}
+            oninput={queryChanged}
+          />
+        </div>
+
+        <div class="session-filter-grid" aria-label="会话筛选">
+          <fieldset class="session-status-filter" aria-label="会话状态">
+            <legend>状态</legend>
+            {#each Object.entries(phases).filter( ([key]) => ['managed', 'open', 'idle', 'child-active', 'unknown'].includes(key) ) as [key, label] (key)}
+              <label class="session-filter-chip">
+                <input
+                  type="checkbox"
+                  checked={statusFilters.includes(key)}
+                  onchange={(event) => toggleStatus(key, event.currentTarget.checked)}
+                />
+                <span>{label}</span>
+              </label>
+            {/each}
+          </fieldset>
+          <label>
+            <span>结果</span>
+            <select aria-label="会话结果" bind:value={resultFilter} onchange={filtersChanged}>
+              <option value="">全部结果</option>
+              {#each Object.entries(resultNames) as [key, label] (key)}
+                <option value={key}>{label}</option>
+              {/each}
+            </select>
+          </label>
+          <label>
+            <span>删除资格</span>
+            <select aria-label="会话删除资格" bind:value={deletionFilter} onchange={filtersChanged}>
+              <option value="">全部</option>
+              <option value="eligible">可删除</option>
+              <option value="blocked">受保护</option>
+            </select>
+          </label>
+          <label>
+            <span>排序</span>
+            <select aria-label="会话排序" bind:value={sort} onchange={filtersChanged}>
+              <option value="recent">最近活动</option>
+              <option value="created">创建时间</option>
+              <option value="token">Token 用量</option>
+              <option value="duration">执行时长</option>
+            </select>
+          </label>
+        </div>
+        <details class="session-advanced-filters">
+          <summary>项目、账号、模型和日期</summary>
+          <div class="session-filter-grid">
+            <label>
+              <span>项目</span>
+              <select
+                aria-label="会话项目"
+                multiple
+                bind:value={projectFilters}
+                onchange={filtersChanged}
+              >
+                {#each options.projects as project (project)}<option value={project}>
+                    {project}
+                  </option>{/each}
+              </select>
+            </label>
+            <label>
+              <span>账号</span>
+              <select
+                aria-label="会话账号"
+                multiple
+                bind:value={accountFilters}
+                onchange={filtersChanged}
+              >
+                {#each options.accounts as account (account)}<option value={String(account)}>
+                    #{account}
+                  </option>{/each}
+              </select>
+            </label>
+            <label>
+              <span>模型</span>
+              <select
+                aria-label="会话模型"
+                multiple
+                bind:value={modelFilters}
+                onchange={filtersChanged}
+              >
+                {#each options.models as model (model)}<option value={model}>{model}</option>{/each}
+              </select>
+            </label>
+            <label>
+              <span>开始日期</span>
+              <input
+                aria-label="开始日期"
+                type="date"
+                bind:value={dateFrom}
+                onchange={filtersChanged}
+              />
+            </label>
+            <label>
+              <span>结束日期</span>
+              <input
+                aria-label="结束日期"
+                type="date"
+                bind:value={dateTo}
+                onchange={filtersChanged}
+              />
+            </label>
+          </div>
+        </details>
+        <div class="session-quick-filters">
+          <label class="session-completed-filter">
+            <input type="checkbox" bind:checked={liveOnly} onchange={filtersChanged} />
+            <span>只看已打开或有活动子会话</span>
+          </label>
+          <label class="session-completed-filter">
+            <input type="checkbox" bind:checked={completedDeletable} onchange={filtersChanged} />
+            <span>已完成且可删除</span>
+          </label>
+        </div>
+
+        {#if pageError}<p class="error session-page-error" role="alert">{pageError}</p>{/if}
+        <div class="session-pager">
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            disabled={loadingPage || offset === 0}
+            onclick={() => void loadPage(Math.max(0, offset - pageSize))}
+          >
+            上一页
+          </Button>
+          <span role="status" aria-label="会话分页状态" aria-live="polite">
+            {loadingPage
+              ? '正在读取…'
+              : pageData.total === 0
+                ? '0 条'
+                : `${offset + 1}–${Math.min(offset + sessions.length, pageData.total)} / ${pageData.total}`}
+          </span>
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            disabled={loadingPage || pageData.nextOffset == null}
+            onclick={() => void loadPage(pageData.nextOffset ?? offset)}
+          >
+            下一页
+          </Button>
         </div>
 
         <div class="session-selection-actions" aria-label="批量删除选择">
@@ -149,9 +429,12 @@
             type="button"
             size="sm"
             variant="outline"
-            disabled={sessions.length === 0 || selectedInFilter === sessions.length}
-            aria-label="全选当前筛选"
-            title="全选当前筛选"
+            disabled={loadingPage ||
+              !!pageError ||
+              sessions.length === 0 ||
+              selectedInPage === sessions.length}
+            aria-label="全选本页"
+            title="全选本页"
             onclick={selectVisible}
           >
             全选
@@ -160,9 +443,9 @@
             type="button"
             size="sm"
             variant="outline"
-            disabled={selectedInFilter === 0}
-            aria-label="清除筛选内选择"
-            title="清除筛选内选择"
+            disabled={selectedInPage === 0}
+            aria-label="清除本页选择"
+            title="清除本页选择"
             onclick={clearVisible}
           >
             清除
@@ -171,7 +454,11 @@
             type="button"
             size="sm"
             variant="destructive"
-            disabled={selectedCanDelete.length === 0 || selectedCanDelete.length > 100}
+            disabled={loadingPage ||
+              !!pageError ||
+              selectedCanDelete.length === 0 ||
+              selectedCanDelete.length > 100 ||
+              staleSelectionIds.length > 0}
             onclick={removeSelected}
           >
             删除所选 {selectedCanDelete.length}
@@ -183,12 +470,15 @@
             <p class="session-selection-counts">
               已选 {selectedRows.length} 条 · 可删除 {selectedCanDelete.length} 条
             </p>
+            {#if staleSelectionIds.length > 0}<p class="session-selection-note">
+                {staleSelectionIds.length} 条的删除资格发生变化，请取消选择并重新选择。
+              </p>{/if}
             {#if selectedCanDelete.length > 100}<p class="session-selection-note">
                 一次最多删除 100 条，请缩小选择范围。
               </p>{/if}
-            {#if selectedOutsideFilter.length > 0}
+            {#if selectionOutsidePage.length > 0}
               <p class="session-selection-note">
-                筛选外 {selectedOutsideFilter.length} 条仍计入批量删除。
+                其他页 {selectionOutsidePage.length} 条仍属于当前筛选并计入批量删除。
               </p>
             {/if}
             {#if selectedCannotDelete.length > 0}
@@ -245,10 +535,14 @@
       </div>
       <div class="session-rows" {@attach restorePosition}>
         {#each sessions as row (row.id)}
-          <div class={['session-row', { chosen: selected?.id === row.id }]}>
+          <div
+            class={['session-row', { chosen: selected?.id === row.id }]}
+            data-session-id={row.id}
+          >
             <input
               class="session-checkbox"
               type="checkbox"
+              disabled={loadingPage || !!pageError}
               checked={selectedIds.includes(row.id)}
               aria-label={'在批量删除中选择 ' + sessionName(row)}
               onchange={(event) => setSelected(row.id, event.currentTarget.checked)}
@@ -263,10 +557,13 @@
               <small class="session-row-meta">
                 {row.id.slice(0, 8)} · {row.progress?.activity || row.source}
               </small>
+              <small class="session-row-result">
+                结果：{resultNames[row.result] ?? resultNames.unknown}
+              </small>
               <small class="session-row-usage">
-                {row.model || '模型未记录'} · {row.progress?.turn?.tokens != null
-                  ? '本轮 ' + row.progress.turn.tokens.toLocaleString('zh-CN') + ' tokens'
-                  : '本轮用量未上报'}
+                {row.model || '模型未记录'} · {row.progress?.tokens != null
+                  ? row.progress.tokens.toLocaleString('zh-CN') + ' tokens'
+                  : '用量未上报'}
               </small>
               {#if !row.canDelete}
                 <small class="session-row-reason" title={row.deleteReason}>
@@ -278,13 +575,17 @@
               <span
                 class={[
                   'session-status',
-                  row.phase === 'managed' ? 'running' : row.phase === 'open' ? 'done' : 'pending',
+                  row.phase === 'managed' || row.status === 'child-active'
+                    ? 'running'
+                    : row.phase === 'open'
+                      ? 'done'
+                      : 'pending',
                 ]}
-                title={phases[row.phase] ?? row.phase}
+                title={phases[row.status || row.phase] ?? row.status ?? row.phase}
               >
-                <i></i><span>{phases[row.phase] ?? row.phase}</span>
+                <i></i><span>{phases[row.status || row.phase] ?? row.status ?? row.phase}</span>
               </span>
-              {#if row.phase === 'open' || row.phase === 'managed'}
+              {#if row.phase === 'open' || row.phase === 'managed' || row.status === 'child-active'}
                 <Button
                   type="button"
                   size="sm"
@@ -344,6 +645,9 @@
   }
 
   .session-list-tools {
+    max-height: 66%;
+    overflow-y: auto;
+    flex-shrink: 0;
     padding: 13px;
     border-bottom: 1px solid var(--hairline);
   }
@@ -357,22 +661,8 @@
     font-size: 12px;
   }
 
-  .session-live-filter {
-    display: inline-flex;
-    align-items: center;
-    gap: 7px;
-    cursor: pointer;
-  }
-
-  .session-live-filter input,
   .session-checkbox {
     accent-color: var(--brand);
-  }
-
-  .session-live-filter input {
-    width: 16px;
-    height: 16px;
-    margin: 0;
   }
 
   .session-search {
@@ -381,6 +671,155 @@
 
   .session-search :global(input) {
     min-width: 0;
+  }
+
+  .session-filter-grid {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 8px;
+    margin-top: 10px;
+  }
+
+  .session-filter-grid label {
+    display: grid;
+    min-width: 0;
+    gap: 4px;
+    color: var(--secondary-ink);
+    font-size: 10px;
+  }
+
+  .session-status-filter {
+    grid-column: 1 / -1;
+    display: flex;
+    min-width: 0;
+    flex-wrap: wrap;
+    align-content: start;
+    gap: 4px;
+    border: 0;
+    margin: 0;
+    padding: 0;
+  }
+
+  .session-status-filter legend {
+    width: 100%;
+    margin-bottom: 1px;
+    color: var(--secondary-ink);
+    font-size: 10px;
+  }
+
+  .session-filter-grid .session-filter-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    border: 1px solid var(--hairline);
+    border-radius: 5px;
+    padding: 4px 5px;
+    color: var(--ink);
+    font-size: 11px;
+    min-height: 27px;
+    white-space: nowrap;
+    cursor: pointer;
+  }
+
+  .session-filter-chip:has(:checked) {
+    color: var(--brand);
+    background: color-mix(in srgb, var(--brand) 7%, white);
+    border-color: var(--brand);
+  }
+
+  .session-filter-chip input {
+    width: 14px;
+    height: 14px;
+    flex-shrink: 0;
+    min-height: 0;
+    margin: 0;
+    accent-color: var(--brand);
+  }
+
+  .session-filter-grid select,
+  .session-filter-grid input:not([type='checkbox']) {
+    width: 100%;
+    min-width: 0;
+    min-height: 32px;
+    border: 1px solid var(--hairline);
+    border-radius: 6px;
+    padding: 5px 7px;
+    background: var(--panel, white);
+    color: var(--ink);
+    font: inherit;
+    font-size: 11px;
+  }
+
+  .session-filter-grid select[multiple] {
+    height: 58px;
+    padding: 3px;
+  }
+
+  .session-advanced-filters {
+    margin-top: 8px;
+    border-top: 1px solid var(--hairline);
+    padding-top: 7px;
+  }
+
+  .session-advanced-filters summary {
+    color: var(--brand);
+    font-size: 11px;
+    cursor: pointer;
+  }
+
+  .session-advanced-filters .session-filter-grid {
+    margin-top: 7px;
+  }
+
+  .session-quick-filters {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 2px 14px;
+  }
+
+  .session-filter-grid select:focus-visible,
+  .session-filter-grid input:focus-visible,
+  .session-completed-filter input:focus-visible {
+    outline: 2px solid var(--brand);
+    outline-offset: 2px;
+  }
+
+  .session-completed-filter {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    margin-top: 9px;
+    color: var(--ink);
+    font-size: 11px;
+  }
+
+  .session-completed-filter input {
+    width: 15px;
+    height: 15px;
+    margin: 0;
+    accent-color: var(--brand);
+  }
+
+  .session-page-error {
+    margin: 7px 0 0;
+    font-size: 11px;
+  }
+
+  .session-pager {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 8px;
+    margin-top: 9px;
+  }
+
+  .session-pager > span {
+    min-width: 0;
+    color: var(--secondary-ink);
+    font-size: 10px;
+    text-align: center;
+    font-variant-numeric: tabular-nums;
   }
 
   .session-selection-actions {
@@ -497,6 +936,9 @@
   }
 
   .session-list-heading {
+    position: sticky;
+    top: 0;
+    z-index: 1;
     flex: 0 0 auto;
     overflow: hidden;
     scrollbar-gutter: stable;
@@ -563,6 +1005,7 @@
   .session-row-name,
   .session-row-name b,
   .session-row-meta,
+  .session-row-result,
   .session-row-usage,
   .session-row-reason {
     display: block;
@@ -578,11 +1021,16 @@
   }
 
   .session-row-meta,
+  .session-row-result,
   .session-row-usage,
   .session-row-reason {
     margin-top: 3px;
     font-size: 10px;
     line-height: 1.4;
+  }
+
+  .session-row-result {
+    color: var(--secondary-ink);
   }
 
   .session-status {
@@ -655,6 +1103,9 @@
       grid-template-columns: minmax(0, 1fr);
     }
 
+    .session-list-tools {
+      max-height: none;
+    }
     .session-list-panel {
       position: static;
       height: auto;
@@ -668,6 +1119,10 @@
 
     .session-list-heading {
       flex: 0 0 auto;
+    }
+
+    .session-filter-grid {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
     }
   }
 
@@ -711,6 +1166,10 @@
       grid-template-columns: 19px minmax(0, 1fr) minmax(82px, auto);
       gap: 6px;
       padding-inline: 10px;
+    }
+
+    .session-filter-grid {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
     }
   }
 </style>

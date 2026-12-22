@@ -20,6 +20,8 @@ func webDeleteDisabled(phase string, detection error) string {
 		return "请先停止本轮，等待进程退出"
 	case phase == "open":
 		return "请先在原终端退出会话，再刷新列表"
+	case phase == "unknown":
+		return "无法确认会话结果，暂不允许删除"
 	case detection != nil:
 		return "无法确认会话占用，请恢复进程检测后刷新"
 	}
@@ -157,6 +159,10 @@ func webCodexDeleteSelection(ids []string) ([]sessionDeletion, error) {
 			id := webCodexOpaqueID(account.Home, record.thread)
 			if !wanted[id] {
 				continue
+			}
+			rollout, rolloutErr := webCodexReadRolloutFresh(account.Home, record.rollout)
+			if rolloutErr != nil || !rollout.summary.finished {
+				return nil, errors.New("无法确认会话是否已结束，未删除任何会话")
 			}
 			d := sessionDeletion{account: account, id: id, thread: record.thread, project: cleanUI(filepath.Base(record.cwd))}
 			if e = d.inspect(open); e != nil {

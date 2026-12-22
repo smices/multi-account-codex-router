@@ -190,6 +190,141 @@ func TestWebLocalRunPreviewUsesOfflineAccountValidationAndCreatesTask(t *testing
 	}
 }
 
+func webLocalReadyTask(t *testing.T, root, file string) (string, string) {
+	t.Helper()
+	key, err := flowAdd("Reviewed task", "Review and validation pass")
+	if err != nil {
+		t.Fatal(err)
+	}
+	path, err := flowCreateTree(root, file, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = os.WriteFile(filepath.Join(path, "change.txt"), []byte("accepted\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	fingerprint, err := flowFingerprint(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = flowUpdateTask(file, key, M{"phase": "ready", "review": fingerprint, "snapshot": fingerprint}); err != nil {
+		t.Fatal(err)
+	}
+	return key, path
+}
+
+func TestWebLocalDoneRejectsPreAndPostPreviewWorktreeMutation(t *testing.T) {
+	root, file := newWebLocalTestProject(t)
+	webLocalUnlockTest(t)
+	key, path := webLocalReadyTask(t, root, file)
+	if err := os.WriteFile(filepath.Join(path, "change.txt"), []byte("changed before preview\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, execute, err := webLocalPlan("done", webLocalIDPrefix+key, "", "", 0, 0); err == nil || execute != nil {
+		t.Fatalf("stale worktree passed completion preview: execute=%v err=%v", execute != nil, err)
+	}
+	if err := os.WriteFile(filepath.Join(path, "change.txt"), []byte("accepted\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	fingerprint, err := flowFingerprint(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = flowUpdateTask(file, key, M{"review": fingerprint, "snapshot": fingerprint}); err != nil {
+		t.Fatal(err)
+	}
+	_, execute, err := webLocalPlan("done", webLocalIDPrefix+key, "", "", 0, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = os.WriteFile(filepath.Join(path, "change.txt"), []byte("changed after preview\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = execute(); err == nil || !strings.Contains(err.Error(), "已偏离验收记录") {
+		t.Fatalf("stale post-preview worktree error = %v", err)
+	}
+	item, err := flowStateTask(file, key)
+	if err != nil || item["phase"] != "ready" || item["done"] == true {
+		t.Fatalf("failed completion changed the accepted task: %#v err=%v", item, err)
+	}
+}
+
+func TestWebLocalDoneRejectsChangedProjectBase(t *testing.T) {
+	root, file := newWebLocalTestProject(t)
+	webLocalUnlockTest(t)
+	key, _ := webLocalReadyTask(t, root, file)
+	webLocalCommitFile(t, root, "later.txt", "new base\n")
+	if _, execute, err := webLocalPlan("done", webLocalIDPrefix+key, "", "", 0, 0); err == nil || execute != nil {
+		t.Fatalf("task with a stale base passed completion preview: execute=%v err=%v", execute != nil, err)
+	}
+	key, _ = webLocalReadyTask(t, root, file)
+	_, execute, err := webLocalPlan("done", webLocalIDPrefix+key, "", "", 0, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	webLocalCommitFile(t, root, "later-again.txt", "base changed after preview\n")
+	if _, err = execute(); err == nil || !strings.Contains(err.Error(), "项目分支或 HEAD 已变化") {
+		t.Fatalf("post-preview base mutation error = %v", err)
+	}
+}
+
+func TestWebLocalReadyStatusSeparatesCurrentAndStaleAcceptance(t *testing.T) {
+	root, file := newWebLocalTestProject(t)
+	webLocalUnlockTest(t)
+	verifyPath := filepath.Join(root, "scripts", "verify")
+	if err := os.MkdirAll(filepath.Dir(verifyPath), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(verifyPath, []byte("#!/bin/sh\nexit 0\n"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	for _, args := range [][]string{{"add", "scripts/verify"}, {"commit", "-qm", "add verifier"}} {
+		if err := exec.Command("git", args...).Run(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	key, path := webLocalReadyTask(t, root, file)
+	info := webLocalInfo(taskRow{localRoot: root, localKey: key})
+	actions, ok := info["actions"].([]string)
+	if !ok || !containsString(actions, "done") || workbenchTaskGroup("ready", actions) != "done" {
+		t.Fatalf("current ready task lost its completion action or group: %#v", info)
+	}
+
+	if err := os.WriteFile(filepath.Join(path, "change.txt"), []byte("changed after review\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	info = webLocalInfo(taskRow{localRoot: root, localKey: key})
+	actions, ok = info["actions"].([]string)
+	if !ok || containsString(actions, "done") || !containsString(actions, "checkpoint") || !strings.Contains(str(info["reason"]), "审查通过后工作区内容已变化") || workbenchTaskGroup("ready", actions) != "attention" {
+		t.Fatalf("stale ready task did not move to actionable attention: %#v", info)
+	}
+	_, execute, err := webLocalPlan("checkpoint", webLocalIDPrefix+key, "", "", 0, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = execute(); err != nil {
+		t.Fatalf("stale ready task could not take a reviewed checkpoint: %v", err)
+	}
+	updated, err := flowStateTask(file, key)
+	if err != nil || updated["phase"] != "paused" || updated["review"] != nil {
+		t.Fatalf("checkpoint did not invalidate the old acceptance: %#v err=%v", updated, err)
+	}
+}
+
+func TestWebLocalReadyBaseDriftHasNoDoneAction(t *testing.T) {
+	root, file := newWebLocalTestProject(t)
+	key, _ := webLocalReadyTask(t, root, file)
+	webLocalCommitFile(t, root, "base-moved.txt", "later base\n")
+	info := webLocalInfo(taskRow{localRoot: root, localKey: key})
+	actions, ok := info["actions"].([]string)
+	if !ok || containsString(actions, "done") || !containsString(actions, "recreate") || !strings.Contains(str(info["reason"]), "偏离任务检查点") || workbenchTaskGroup("ready", actions) != "attention" {
+		t.Fatalf("stale ready base did not offer the recreate path in attention: %#v", info)
+	}
+	if containsString(webLocalActions("ready", true, false, false, true, false), "done") {
+		t.Fatal("locked ready task still offers done")
+	}
+}
+
 func TestWebChangeSummaryOnlyAggregates(t *testing.T) {
 	if got := webChangeSummary([]byte("?? private-dir/\n M private-name\nD  removed\nA  new\n")); got != "工作区变更 · 新增 2 项 · 修改 1 项 · 删除 1 项" {
 		t.Fatalf("unexpected summary %q", got)

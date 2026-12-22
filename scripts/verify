@@ -4,19 +4,33 @@ cd "$(dirname "$0")/.."
 for script in codex.sh install.sh update.sh scripts/verify; do bash -n "$script"; done
 git diff --check
 git diff --cached --check
-[[ $# -le 1 ]] || { printf 'Usage: scripts/verify [quick|full]\n' >&2; exit 2; }
+[[ $# -le 1 ]] || { printf 'Usage: scripts/verify [quick|full|release]\n' >&2; exit 2; }
 level="${1:-quick}"
 case "$level" in
-  quick|full) ;;
+  quick|full|release) ;;
   *) exit 2 ;;
 esac
 command -v go >/dev/null 2>&1 || { printf 'Go 1.24 or newer is required for verification.\n' >&2; exit 1; }
 CGO_ENABLED=0 GOTOOLCHAIN=local go test ./...
-if [[ "$level" == full ]]; then
+if [[ "$level" != quick ]]; then
   CGO_ENABLED=0 GOTOOLCHAIN=local go vet ./...
   unformatted="$(gofmt -l resources.go cmd/router-core)"
   if [[ -n "$unformatted" ]]; then
     printf 'Go files need gofmt:\n%s\n' "$unformatted" >&2
     exit 1
   fi
+fi
+
+if [[ "$level" == release ]]; then
+  (
+    cd workbench-ui
+    npm run check
+    before="$(git hash-object embedded.html.gz)"
+    npm run build
+    if [[ "$before" != "$(git hash-object embedded.html.gz)" ]]; then
+      printf 'The embedded workbench changed. Review the rebuilt asset and repeat verification.\n' >&2
+      exit 1
+    fi
+  )
+  ROUTER_TEST_BROWSER=1 CGO_ENABLED=0 GOTOOLCHAIN=local go test ./cmd/router-core -count=1 -timeout=120s -run '^TestWorkbenchBrowser$'
 fi

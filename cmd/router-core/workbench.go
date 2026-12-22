@@ -175,7 +175,7 @@ func (w *workbench) ServeHTTP(out http.ResponseWriter, r *http.Request) {
 		return
 	}
 	switch r.URL.Path {
-	case "/api/v1/state", "/api/v1/logout", "/api/v1/preview", "/api/v1/confirm", "/api/v1/fleet", "/api/v1/hapi", "/api/v1/pick", "/api/v1/project", "/api/v1/codex", "/api/v1/codex-console", "/api/v1/codex-git", "/api/v1/codex-models", "/api/v1/directories":
+	case "/api/v1/state", "/api/v1/logout", "/api/v1/preview", "/api/v1/workflow-refresh", "/api/v1/confirm", "/api/v1/fleet", "/api/v1/hapi", "/api/v1/pick", "/api/v1/project", "/api/v1/codex", "/api/v1/codex-console", "/api/v1/codex-git", "/api/v1/codex-models", "/api/v1/directories":
 	default:
 		out.WriteHeader(404)
 		return
@@ -247,25 +247,18 @@ func workbenchState() (M, error) {
 	}
 	jobs := []M{}
 	for _, j := range b.Jobs {
-		group := "pending"
-		switch j.Phase {
-		case "cancelled":
-			group = "cancelled"
-		case "failed", "blocked", "rejected", "retry":
-			group = "attention"
-		case "done", "ready", "passed":
-			group = "done"
-		default:
-			if activePhase(j.Phase) || j.Phase == "queued" {
-				group = "running"
-			}
-		}
 		project := filepath.Base(j.localRoot)
 		info := webLocalInfo(j)
+		actions, _ := info["actions"].([]string)
+		group := workbenchTaskGroup(j.Phase, actions)
+		phase := stageText(j.Phase)
+		if j.Phase == "ready" && group == "attention" {
+			phase = "待复核"
+		}
 		if j.progress != nil {
 			j.progress["changes"] = str(info["changes"])
 		}
-		jobs = append(jobs, M{"progress": j.progress, "history": finalPhases[j.Phase], "localRoot": j.localRoot, "reason": info["reason"], "advice": info["advice"], "recovery": info["recovery"], "actions": info["actions"], "id": j.ID, "project": project, "title": cleanUI(strings.TrimPrefix(j.Title, project+" · ")), "phase": stageText(j.Phase), "group": group, "developer": j.Developer, "reviewer": j.Auditor, "base": j.Sha[:min(12, len(j.Sha))], "accept": cleanUI(j.accept)})
+		jobs = append(jobs, M{"progress": j.progress, "history": finalPhases[j.Phase], "localRoot": j.localRoot, "reason": info["reason"], "waitingReason": info["waitingReason"], "attempts": info["attempts"], "advice": info["advice"], "recovery": info["recovery"], "actions": info["actions"], "id": j.ID, "project": project, "title": cleanUI(strings.TrimPrefix(j.Title, project+" · ")), "phase": phase, "group": group, "developer": j.Developer, "reviewer": j.Auditor, "base": j.Sha[:min(12, len(j.Sha))], "accept": cleanUI(j.accept)})
 	}
 	skills := []M{}
 	catalog, err := skillsCatalog()
@@ -273,6 +266,27 @@ func workbenchState() (M, error) {
 		skills = append(skills, M{"name": s.name, "status": s.status, "kind": s.kind})
 	}
 	return M{"service": b.Service, "accounts": users, "tasks": jobs, "skills": skills, "skillsError": err != nil, "encrypted": protected(), "scheduler": held(privatePath("scheduler.lock"))}, nil
+}
+
+func workbenchTaskGroup(phase string, actions []string) string {
+	switch phase {
+	case "cancelled":
+		return "cancelled"
+	case "failed", "blocked", "rejected", "retry":
+		return "attention"
+	case "ready":
+		if !containsString(actions, "done") {
+			return "attention"
+		}
+		return "done"
+	case "done", "passed":
+		return "done"
+	default:
+		if activePhase(phase) || phase == "queued" {
+			return "running"
+		}
+		return "pending"
+	}
 }
 
 type webReply struct{ URL, Code string }

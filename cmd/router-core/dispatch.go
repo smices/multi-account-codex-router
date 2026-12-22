@@ -78,6 +78,8 @@ func run(args []string) (err error) {
 		return nil
 	case "local":
 		return localCommand(rest)
+	case "workflow":
+		return workflowCommand(rest)
 	case "fleet":
 		return fleetCommand(rest)
 	case "cluster":

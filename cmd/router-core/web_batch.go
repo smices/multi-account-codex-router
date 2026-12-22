@@ -180,7 +180,12 @@ func webBatchPlan(action, mode string, goals []string, dev, review, target strin
 		if err = webBatchIntegrationReady(batch, projectID, head); err != nil {
 			return "", nil, err
 		}
+		binding, err := clusterIntegrationBinding(folder, batch)
+		if err != nil {
+			return "", nil, err
+		}
 		snapshot := cloneMap(batch)
+		bindingSnapshot := cloneMap(binding)
 		summary := fmt.Sprintf("联合验证批次 %s · %d 项均已通过独立审核 · 基准 %s · 在临时目录准备依赖并运行完整验证", target, len(list(batch["jobs"])), head[:12])
 		if batch["offline"] == true {
 			summary = fmt.Sprintf("联合验证离线演练批次 %s · %d 项均已通过独立审核 · 在示例仓库中运行完整验证", target, len(list(batch["jobs"])))
@@ -188,13 +193,23 @@ func webBatchPlan(action, mode string, goals []string, dev, review, target strin
 		execute := func() (string, error) {
 			current, err := readMap(filepath.Join(folder, "state.json"))
 			if err != nil || !reflect.DeepEqual(current, snapshot) {
-				return "", errors.New("批次进度已变化，请重新预览")
+				err = errors.New("批次进度已变化，请重新预览")
+				_ = clusterRecordIntegrationFailure(folder, snapshot, err)
+				return "", err
 			}
 			currentProject, currentHead, err := webBatchCurrentBinding(current)
 			if err != nil {
+				_ = clusterRecordIntegrationFailure(folder, current, err)
 				return "", err
 			}
 			if err = webBatchIntegrationReady(current, currentProject, currentHead); err != nil {
+				_ = clusterRecordIntegrationFailure(folder, current, err)
+				return "", err
+			}
+			currentBinding, err := clusterIntegrationBinding(folder, current)
+			if err != nil || !reflect.DeepEqual(currentBinding, bindingSnapshot) {
+				err = errors.New("候选包已变化，请重新预览")
+				_ = clusterRecordIntegrationFailure(folder, current, err)
 				return "", err
 			}
 			if err = clusterIntegrate(target); err != nil {

@@ -19,6 +19,10 @@ import (
 
 const localLabel = "local.codex-router.local-queue"
 
+var localAccountQuota = accountQuota
+var localSelfPath = selfPath
+var localWaitResource = waitResource
+
 type capacity struct {
 	id       int
 	name     string
@@ -61,7 +65,7 @@ func accountCapacities(live, requireAuth bool) ([]capacity, error) {
 			rec.priority = auth != nil && e == nil && os.SameFile(auth, st)
 			if live {
 				limit <- struct{}{}
-				rec.left, e = accountQuota(path)
+				rec.left, e = localAccountQuota(path)
 				<-limit
 				if e != nil {
 					rec.left = 0
@@ -232,10 +236,13 @@ func queueLocal(key string, d, r int) error {
 		if r == 0 {
 			r = num(m["review_account"])
 		}
-		if _, _, ok := rolePair(all, d, r); !ok {
-			return errors.New("请检查可用账号")
+		if d > 0 || r > 0 {
+			if _, _, ok := rolePair(all, d, r); !ok {
+				return errors.New("请检查可用账号")
+			}
 		}
 		m["background"], m["phase"], m["queued_at"], m["reason"], m["recoveries"] = true, "queued", nowSecs(), "", 0
+		m["waiting_reason"] = ""
 		if d > 0 {
 			m["account"] = d
 		}
@@ -264,7 +271,7 @@ func execLocal(root, key string, d, r int, retry, queued bool) error {
 	if queued {
 		args = append(args, "--queued")
 	}
-	cmd := exec.Command(selfPath(), args...)
+	cmd := exec.Command(localSelfPath(), args...)
 	cmd.Dir = root
 	if !queued {
 		cmd.Stdin = os.Stdin
@@ -276,10 +283,52 @@ func execLocal(root, key string, d, r int, retry, queued bool) error {
 func blockLocal(j localItem, reason string) error {
 	return modifyLocal(j, func(m M) error {
 		if pendingTask(m) && m["queued_at"] == j.task["queued_at"] {
+			flowAttemptCompleteInterrupted(m, int64(time.Now().Unix()))
 			m["phase"], m["background"], m["reason"] = "blocked", false, reason
+			m["waiting_reason"] = ""
 		}
 		return nil
 	})
+}
+
+func localSetWaiting(j localItem, reason string) error {
+	return modifyLocal(j, func(m M) error {
+		if pendingTask(m) && m["queued_at"] == j.task["queued_at"] && str(m["waiting_reason"]) != reason {
+			m["waiting_reason"], m["updated"] = reason, nowSecs()
+		}
+		return nil
+	})
+}
+
+func localAccountWaitReason(all []capacity, task M) string {
+	if len(all) == 0 {
+		return "等待可用账号"
+	}
+	available := map[int]bool{}
+	for _, account := range all {
+		if account.left != 0 {
+			available[account.id] = true
+		}
+	}
+	if d := num(task["account"]); d > 0 && !available[d] {
+		return "等待开发账号额度"
+	}
+	if r := num(task["review_account"]); r > 0 && !available[r] {
+		return "等待审查账号额度"
+	}
+	if len(available) == 0 {
+		return "等待账号额度恢复"
+	}
+	return "等待可用账号或额度"
+}
+
+func localWaitAll(pending []localItem, reason string) error {
+	for _, j := range pending {
+		if err := localSetWaiting(j, reason); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 func localTick() (string, error) {
 	jobs, e := localRecords()
@@ -298,7 +347,10 @@ func localTick() (string, error) {
 	if len(pending) == 0 {
 		return "空闲", nil
 	}
-	if reason := waitResource(); reason != "" {
+	if reason := localWaitResource(); reason != "" {
+		if e = localWaitAll(pending, reason); e != nil {
+			return "", e
+		}
 		return reason, nil
 	}
 	all, e := currentAccounts(true)
@@ -311,6 +363,9 @@ func localTick() (string, error) {
 	for _, j := range pending {
 		d, r, ok := rolePair(all, num(j.task["account"]), num(j.task["review_account"]))
 		if !ok {
+			if e = localSetWaiting(j, localAccountWaitReason(all, j.task)); e != nil {
+				return "", e
+			}
 			continue
 		}
 		if p, e := filepath.EvalSymlinks(j.root); e != nil || p != j.root || !existsEntry(filepath.Join(j.root, ".git")) {
@@ -330,6 +385,9 @@ func localTick() (string, error) {
 			}); e != nil {
 				return "", e
 			}
+		}
+		if e = localSetWaiting(j, ""); e != nil {
+			return "", e
 		}
 		if e = execLocal(j.root, j.key, d, r, retry, true); e != nil {
 			if !j.busy() {
@@ -373,6 +431,9 @@ func serveLocal(once bool) error {
 			} else {
 				stamp = st.ModTime()
 				status, e = localTick()
+				if e == nil && status != "运行中" {
+					status, e = workflowAfterLocal(status)
+				}
 				if e != nil {
 					if once {
 						return e
@@ -482,7 +543,11 @@ func localOverview(live bool) (board, error) {
 			prefix = filepath.Base(j.file)[:6]
 			title = filepath.Base(j.root) + " · " + title
 		}
-		report.Jobs = append(report.Jobs, taskRow{progress: webProgress(m), localRoot: j.root, localKey: j.key, accept: str(m["accept"]), ID: prefix + "-" + j.key, Title: title, Phase: phase, Developer: accountLabel(m["account"]), Auditor: accountLabel(m["review_account"]), Error: str(m["reason"]), Sha: str(m["base"])})
+		reason := str(m["reason"])
+		if phase == "queued" && reason == "" {
+			reason = str(m["waiting_reason"])
+		}
+		report.Jobs = append(report.Jobs, taskRow{progress: webProgress(m), localRoot: j.root, localKey: j.key, accept: str(m["accept"]), ID: prefix + "-" + j.key, Title: title, Phase: phase, Developer: accountLabel(m["account"]), Auditor: accountLabel(m["review_account"]), Error: reason, Sha: str(m["base"])})
 	}
 	if n.Busy && held(privatePath("scheduler.lock")) {
 		service = "常驻 · 运行中"

@@ -28,6 +28,14 @@ scripts/verify full
 | 可选的 Gemini 工具 | [gemini.go](../cmd/router-core/gemini.go)、[gemini_session.go](../cmd/router-core/gemini_session.go) |
 | 独立 CLI 向导 | [panel.go](../cmd/router-core/panel.go)、[cluster_wizard.go](../cmd/router-core/cluster_wizard.go) |
 
+## 发布前复测
+
+开发机进入 `workbench-ui` 执行 `npm ci`，回到仓库根目录运行 `./scripts/verify release`。需要本机 Chromium 或 Chrome，非标准安装位置可设置 `ROUTER_TEST_CHROME`。Playwright 仅用于开发验收。发布包的运行环境不需要 Node.js。命令会重建内嵌页面并比对构建前后的内容，如有差异，检查新产物后重新运行。
+
+浏览器用临时任务库、合成会话和回环测试服务，覆盖配对、状态组合、分页、跨页删除预览、固定表头、键盘、工作流向导、恢复入口与窄屏。删除预览结束后核对全部合成会话仍在。Go 测试另外覆盖真实 Git 合并、审核后漂移、模拟节点、回执丢失和队列重启。
+
+真实节点验收单独运行。先确认服务空闲和程序摘要一致，在示例仓库运行 `codex.sh workflow rehearse local --execute` 与 `codex.sh workflow rehearse fleet --execute`，按返回的编号核对 `workflow status ID`。检查开发与审核分机、两条分支汇合、阶段回执和最终验收。演练不验证真实模型质量、供应商额度或断电重启。
+
 ## 回归检查
 
 | 场景 | 预期 |

@@ -20,6 +20,8 @@ import (
 // A paired client can specify business operations and opaque targets only.
 // It cannot supply a working directory, program, environment or argument vector.
 type webRequest struct {
+	Workflow  workflowSpec   `json:"workflow"`
+	Step      int            `json:"step"`
 	Gemini    bool           `json:"gemini"`
 	Action    string         `json:"action"`
 	Phase     string         `json:"phase"`
@@ -92,6 +94,7 @@ func (w *workbench) projectFromDirectory(path string) (M, error) {
 }
 
 func (w *workbench) addControls(state M) {
+	w.workflowState(state)
 	current, _ := repoTop()
 	state["project"] = w.rememberProject(current)
 	state["canGemini"] = geminiReady()
@@ -119,6 +122,10 @@ func webOperation(r webRequest) (string, func() (string, error), error) {
 		return "", nil, errors.New("当前操作不接受会话列表")
 	}
 	switch r.Action {
+	case "workflow-submit":
+		return workflowSubmitPlan(r.Workflow)
+	case "workflow-receive", "workflow-advance", "workflow-retry", "workflow-resend":
+		return workflowControlPlan(r.Action, r.Target, r.Step)
 	case "delete", "purge", "cleanup":
 		if r.Action == "purge" && r.Task == "" {
 			return taskHistoryPlan(r.Action, "", r.Phase)
@@ -344,6 +351,16 @@ func (w *workbench) control(out http.ResponseWriter, r *http.Request, token stri
 			return
 		}
 		answer, e = w.confirm(token, in.ID)
+	case "/api/v1/workflow-refresh":
+		var in struct {
+			ID string `json:"id"`
+		}
+		if webRead(r, out, &in) != nil {
+			out.WriteHeader(400)
+			return
+		}
+		e = workflowRefresh(in.ID)
+		answer = M{"ok": e == nil}
 	case "/api/v1/codex-git":
 		var req struct {
 			Target string `json:"target"`
@@ -382,7 +399,18 @@ func (w *workbench) control(out http.ResponseWriter, r *http.Request, token stri
 		}
 		answer, e = w.projectFromDirectory(req.Path)
 	case "/api/v1/fleet", "/api/v1/hapi", "/api/v1/pick", "/api/v1/codex", "/api/v1/codex-models":
-		if webRead(r, out, &struct{}{}) != nil {
+		var codexQuery webCodexSessionQuery
+		if r.URL.Path == "/api/v1/codex" {
+			if webRead(r, out, &codexQuery) != nil {
+				out.WriteHeader(400)
+				return
+			}
+			codexQuery, e = webCodexParseSessionQuery(codexQuery)
+			if e != nil {
+				out.WriteHeader(400)
+				return
+			}
+		} else if webRead(r, out, &struct{}{}) != nil {
 			out.WriteHeader(400)
 			return
 		}
@@ -391,7 +419,7 @@ func (w *workbench) control(out http.ResponseWriter, r *http.Request, token stri
 			answer = webModelCatalog()
 		case "/api/v1/codex":
 			var overview M
-			overview, e = webCodexOverview()
+			overview, e = webCodexOverviewWithQuery(codexQuery)
 			if e == nil {
 				overview["models"] = webModelCatalog()
 			}

@@ -398,7 +398,7 @@
 {:else if page === 6}
   {#if !codex && fetching}<p role="status">正在读取本机会话…</p>{/if}
   {#if remoteError}<p class="error" role="alert">{remoteError}</p>{/if}
-{:else if page >= 4}
+{:else if page === 4 || page === 5}
   <div class="controls-row remote-heading">
     <h2>{page === 4 ? (fleet?.service ?? '双机队列') : 'HAPI Runner'}</h2>
     <Button size="sm" variant="outline" disabled={fetching} onclick={() => loadRemote(page)}>
@@ -459,6 +459,7 @@
         <div class="controls-row batch-heading">
           <b>{modeNames[job.mode ?? ''] ?? '协作批次'} · {job.batchId.slice(0, 8)}</b>
           {#if job.base}<small>基准 {job.base}</small>{/if}
+          {#if job.integration?.reason}<span class="attention">{job.integration.reason}</span>{/if}
           {#if job.integration?.verified}<Badge variant="secondary">
               联合验证通过 · {job.integration.tree?.slice(0, 8)}
             </Badge>
@@ -472,7 +473,7 @@
             </Button>{/if}
         </div>
       {/if}
-      <article class="remote-job">
+      <article class="remote-job" tabindex="-1" id={"fleet-"+job.id}>
         <div>
           <b>{job.title || '未命名任务'}</b>
           {#if job.offline}<Badge variant="outline">演练</Badge>{/if}

@@ -365,6 +365,12 @@ func nodeJob(req M, blob []byte) (M, []byte, error) {
 }
 
 func nodeJobAt(req M, blob []byte, workspace string) (M, []byte, error) {
+	return nodeJobAs(req, blob, workspace, "")
+}
+
+// The local dispatcher selects the account. Incoming node requests never
+// supply an account path.
+func nodeJobAs(req M, blob []byte, workspace, account string) (M, []byte, error) {
 	token := str(req["job"])
 	op := str(req["op"])
 	if !regexp.MustCompile(`^[0-9a-f]{16}$`).MatchString(token) || (op != "develop" && op != "review") {
@@ -425,7 +431,7 @@ func nodeJobAt(req M, blob []byte, workspace string) (M, []byte, error) {
 			}
 		} else {
 			goal := "仅修改当前任务项目文件，保留验证入口。禁止提交、部署、推送和访问凭据。\n" + str(req["goal"])
-			if usage, e = nodeRunModel(repo, goal, false, time.Now().Add(20*time.Minute)); e != nil {
+			if usage, e = nodeRunModel(repo, goal, false, time.Now().Add(20*time.Minute), account); e != nil {
 				return nil, nil, e
 			}
 		}
@@ -514,10 +520,15 @@ func nodeJobAt(req M, blob []byte, workspace string) (M, []byte, error) {
 		report = M{"pass": true, "findings": []any{}}
 	} else {
 		prompt := "仅只读审查 git diff HEAD^ HEAD 的改动，核对以下需求，不修改代码。未满足需求或无法确认时 pass=false，禁止返回机密信息。\n" + str(req["goal"])
-		if reviewer := str(req["reviewer"]); reviewer != "" && reviewer != "codex" {
-			return nil, nil, errors.New("仅支持 Codex 审核")
+		deadline := time.Now().Add(20 * time.Minute)
+		reviewer := str(req["reviewer"])
+		if account == "" {
+			report, err = nodeAudit(repo, prompt, reviewer, deadline)
+		} else if reviewer == "" || reviewer == "codex" {
+			report, err = nodeRunModel(repo, prompt, true, deadline, account)
+		} else {
+			return nil, nil, errors.New("本机指定账号仅支持 Codex 审核")
 		}
-		report, err = nodeAudit(repo, prompt, str(req["reviewer"]), time.Now().Add(20*time.Minute))
 		if err != nil {
 			return nil, nil, err
 		}
@@ -537,7 +548,7 @@ func nodeJobAt(req M, blob []byte, workspace string) (M, []byte, error) {
 
 func nodeAudit(repo, prompt, reviewer string, deadline time.Time) (M, error) {
 	if reviewer == "" || reviewer == "codex" {
-		return nodeRunModel(repo, prompt, true, deadline)
+		return nodeRunModel(repo, prompt, true, deadline, "")
 	}
 	if !regexp.MustCompile(`^deepseek/[A-Za-z0-9._-]+$`).MatchString(reviewer) {
 		return nil, errors.New("不支持的审核模型")
@@ -629,7 +640,7 @@ func nodeSanitized(findings []any) []any {
 	return result
 }
 
-func nodeRunModel(repo, prompt string, review bool, deadline time.Time) (M, error) {
+func nodeRunModel(repo, prompt string, review bool, deadline time.Time, account string) (M, error) {
 	if time.Now().After(deadline) {
 		return nil, errors.New("超出任务时限")
 	}
@@ -657,11 +668,17 @@ func nodeRunModel(repo, prompt string, review bool, deadline time.Time) (M, erro
 		}
 		args = append(args, "--output-schema", schemaPath, "-o", resultPath)
 	}
+	if account != "" {
+		args = append([]string{"-c", `cli_auth_credentials_store="file"`}, args...)
+	}
 	args = append(args, "-")
 	ctx, cancel := context.WithDeadline(context.Background(), deadline)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, exe, args...)
 	cmd.Dir = repo
+	if account != "" {
+		cmd.Env = setEnv(os.Environ(), "CODEX_HOME", account)
+	}
 	cmd.Stdin = strings.NewReader(prompt)
 	usage := new(nodeUsageWriter)
 	cmd.Stdout, cmd.Stderr = usage, io.Discard

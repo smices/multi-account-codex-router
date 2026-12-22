@@ -288,10 +288,11 @@ func TestWebFleetManualRowsExposeProgressAndBoundIntegration(t *testing.T) {
 	if err := os.MkdirAll(folder, 0700); err != nil {
 		t.Fatal(err)
 	}
+	job := acceptanceBuildCandidate(t, root, head, folder, jobID, acceptanceFile{name: "candidate.txt", content: "checked candidate\n"})
 	batch := M{
 		"id": batchID, "base": head, "mode": "chain", "web_project_id": webBatchProjectID(root),
 		"jobs": []any{M{
-			"job": jobID, "goal": "Integrate two checked changes", "phase": "passed", "developer": "dev-a", "auditor": "review-b",
+			"job": jobID, "goal": "Integrate two checked changes", "phase": "passed", "sha": job["sha"], "checksum": job["checksum"], "developer": "dev-a", "auditor": "review-b",
 			"started": 100, "updated": 112, "attempt": jobID, "tokens": 37, "input": 21, "output": 16,
 		}},
 	}

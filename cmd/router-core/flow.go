@@ -371,6 +371,32 @@ func flowFingerprint(cwd string) (string, error) {
 	return hex.EncodeToString(h.Sum(nil)), nil
 }
 
+func flowValidateReviewedTask(root, file, key string, item, checkpoint M) error {
+	if item == nil || str(item["phase"]) != "ready" {
+		return nil
+	}
+	if item["base"] != checkpoint["base"] || item["branch"] != checkpoint["branch"] {
+		return errors.New("任务基准或分支已变化，不能交付")
+	}
+	path, err := flowCheckTree(root, file, key)
+	if err != nil {
+		return errors.New("任务工作区不可用，不能交付")
+	}
+	head, err := flowGit(path, "rev-parse", "HEAD")
+	if err != nil || strings.TrimSpace(string(head)) != str(item["base"]) {
+		return errors.New("任务工作区基准已变化，不能交付")
+	}
+	reviewed, snapshot := str(item["review"]), str(item["snapshot"])
+	if reviewed == "" || snapshot == "" || reviewed != snapshot {
+		return errors.New("任务缺少匹配的验收记录，不能交付")
+	}
+	current, err := flowFingerprint(path)
+	if err != nil || current != reviewed {
+		return errors.New("任务工作区已偏离验收记录，核对后可重试")
+	}
+	return nil
+}
+
 func flowTasks(args []string) error {
 	root, file, err := flowProject()
 	if err != nil {
@@ -457,6 +483,18 @@ func flowTasks(args []string) error {
 			cur, e := flowGetTask(d, key)
 			if e != nil || cur["done"] == true {
 				return errors.New("找不到未完成任务")
+			}
+			if !reflect.DeepEqual(cur, item) {
+				return errors.New("任务状态已变化，请重新检查")
+			}
+			if str(cur["phase"]) == "ready" {
+				checkpoint, checkErr := flowCheckpoint(root)
+				if checkErr != nil {
+					return checkErr
+				}
+				if checkErr = flowValidateReviewedTask(root, file, key, cur, checkpoint); checkErr != nil {
+					return checkErr
+				}
 			}
 			cur["done"], cur["phase"] = true, "done"
 			delete(cur, "accept")

@@ -72,6 +72,7 @@ type webCodexRolloutSummary struct {
 	progress M
 	started  bool
 	finished bool
+	result   string
 }
 
 type webCodexRolloutRead struct {
@@ -82,6 +83,10 @@ type webCodexRolloutRead struct {
 var webCodexOpenFileDetector = webCodexDetectOpenFiles
 
 func webCodexOverview() (M, error) {
+	return webCodexOverviewWithQuery(webCodexSessionQuery{})
+}
+
+func webCodexOverviewWithQuery(query webCodexSessionQuery) (M, error) {
 	_, accounts, err := readAccountConfig()
 	if err != nil {
 		return nil, errors.New("Codex 账号配置暂不可用")
@@ -153,6 +158,29 @@ func webCodexOverview() (M, error) {
 				}
 			}
 			reason := webDeleteDisabled(phase, openErr)
+			status := phase
+			if reason == "" {
+				d := sessionDeletion{account: record.account, id: opaque, thread: record.thread}
+				if inspectErr := d.inspect(openFiles); inspectErr != nil {
+					if errors.Is(inspectErr, errDeleteBusy) {
+						reason = "会话或子会话仍在使用，请先退出后刷新"
+						if phase == "idle" {
+							status = "child-active"
+							actions = []string{}
+						}
+					} else {
+						reason = "无法核对会话及子会话，请刷新后重试"
+						if phase == "idle" {
+							status = "unknown"
+							actions = []string{}
+						}
+					}
+				}
+			}
+			result := rollout.summary.result
+			if rolloutErr != nil {
+				result = "unknown"
+			}
 			row := M{"canDelete": reason == "", "deleteReason": reason,
 				"id":       opaque,
 				"account":  record.account.ID,
@@ -160,6 +188,11 @@ func webCodexOverview() (M, error) {
 				"source":   record.source,
 				"model":    model,
 				"phase":    phase,
+				"status":   status,
+				"result":   result,
+				"created":  record.created,
+				"updated":  record.updated,
+				"duration": progress["elapsed"],
 				"actions":  actions,
 				"progress": progress,
 			}
@@ -195,14 +228,47 @@ func webCodexOverview() (M, error) {
 	})
 	seen := make(map[string]bool, len(candidates))
 	sessions := make([]M, 0, len(candidates))
+	projects := map[string]bool{}
+	models := map[string]bool{}
+	accountsInSessions := map[int]bool{}
 	for _, item := range candidates {
 		if item.thread == "" || seen[item.thread] {
 			continue
 		}
 		seen[item.thread] = true
-		sessions = append(sessions, item.row)
+		row := item.row
+		projects[str(row["project"])] = true
+		models[str(row["model"])] = true
+		accountsInSessions[int(num(row["account"]))] = true
+		if !query.matches(row) {
+			continue
+		}
+		sessions = append(sessions, row)
 	}
-	return M{"sessions": sessions, "unavailable": unavailable, "detection_unavailable": openErr != nil}, nil
+	webCodexSortSessionRows(sessions, query.Sort)
+	total := len(sessions)
+	pageSize := query.Limit
+	if pageSize < 1 || pageSize > webCodexSessionPageLimit {
+		pageSize = webCodexSessionPageDefault
+	}
+	offset := min(max(0, query.Offset), total)
+	end := min(total, offset+pageSize)
+	page := append([]M(nil), sessions[offset:end]...)
+	return M{
+		"sessions": page, "total": total, "offset": offset,
+		"nextOffset": func() any {
+			if end < total {
+				return end
+			}
+			return nil
+		}(),
+		"filters": M{
+			"projects": webCodexSortedStrings(projects),
+			"models":   webCodexSortedStrings(models),
+			"accounts": webCodexSortedInts(accountsInSessions),
+		},
+		"unavailable": unavailable, "detection_unavailable": openErr != nil,
+	}, nil
 }
 
 func webCodexFind(target string) (webCodexSession, error) {
@@ -229,7 +295,7 @@ func webCodexFind(target string) (webCodexSession, error) {
 			if webCodexOpaqueID(account.Home, record.thread) != target {
 				continue
 			}
-			rollout, rolloutErr := webCodexReadRollout(account.Home, record.rollout)
+			rollout, rolloutErr := webCodexReadRolloutFresh(account.Home, record.rollout)
 			managed := webCodexManaged(target)
 			phase := "unknown"
 			if managed {
@@ -238,6 +304,12 @@ func webCodexFind(target string) (webCodexSession, error) {
 				phase = "open"
 			} else if openErr == nil && rolloutErr == nil && rollout.summary.finished {
 				phase = "idle"
+				// Confirmation can arrive after a child started or its index
+				// became unreadable. UI action lists are not an authority.
+				d := sessionDeletion{account: record.account, id: target, thread: record.thread}
+				if err := d.inspect(openFiles); err != nil {
+					phase = "protected"
+				}
 			}
 			return webCodexSession{
 				id: target, thread: record.thread, home: account.Home,
@@ -287,13 +359,12 @@ func webCodexReadAccount(account routerAccount, openFiles map[string]bool) ([]we
 	if len(args) > 0 {
 		query += "rollout_path IN (" + strings.Repeat("?,", len(args)-1) + "?) DESC, "
 	}
-	args = append(args, webCodexPerAccountLimit+len(args))
-	rows, err := db.Query(query+"updated_at DESC LIMIT ?", args...)
+	rows, err := db.Query(query+"updated_at DESC, id ASC", args...)
 	if err != nil {
 		return nil, errors.New("Codex 状态库不可用")
 	}
 	defer rows.Close()
-	records := make([]webCodexRecord, 0, webCodexPerAccountLimit)
+	records := make([]webCodexRecord, 0)
 	for rows.Next() {
 		var id, rollout, source, cwd, model sql.NullString
 		var created, updated, tokens any
@@ -353,6 +424,14 @@ func webCodexStatePath(account routerAccount) (string, error) {
 }
 
 func webCodexReadRollout(home, rawPath string) (webCodexRolloutRead, error) {
+	return webCodexReadRolloutWithCache(home, rawPath, true)
+}
+
+func webCodexReadRolloutFresh(home, rawPath string) (webCodexRolloutRead, error) {
+	return webCodexReadRolloutWithCache(home, rawPath, false)
+}
+
+func webCodexReadRolloutWithCache(home, rawPath string, useCache bool) (webCodexRolloutRead, error) {
 	invalid := webCodexRolloutRead{summary: webCodexRolloutSummary{progress: M{"events": []any{}}}}
 	if rawPath == "" || strings.ContainsAny(rawPath, "\x00\r\n") {
 		return invalid, errors.New("Codex 会话记录不可用")
@@ -386,16 +465,25 @@ func webCodexReadRollout(home, rawPath string) (webCodexRolloutRead, error) {
 	if err != nil || !filepath.IsLocal(rel) || rel == "." || !strings.EqualFold(filepath.Ext(rel), ".jsonl") {
 		return invalid, errors.New("Codex 会话记录不可用")
 	}
+	if useCache {
+		if metrics, ok := webCodexRolloutCache.get(resolved, info); ok {
+			return webCodexRolloutRead{path: resolved, summary: metrics.summary()}, nil
+		}
+	}
+	webCodexRolloutCache.noteParseRead()
 	summary, err := webCodexReadRolloutTail(candidate, info.Size())
 	if err != nil {
 		return invalid, err
+	}
+	if after, statErr := os.Lstat(candidate); statErr == nil && after.Mode().IsRegular() && os.SameFile(info, after) && info.Size() == after.Size() && info.ModTime().Equal(after.ModTime()) {
+		webCodexRolloutCache.put(resolved, after, webCodexMetricsFromSummary(summary))
 	}
 	return webCodexRolloutRead{path: resolved, summary: summary}, nil
 }
 
 func webCodexReadRolloutTail(path string, size int64) (webCodexRolloutSummary, error) {
 	progress := M{"events": []any{}, "updated": int64(0), "tokens": nil, "input": nil, "output": nil, "turn": M{}}
-	summary := webCodexRolloutSummary{progress: progress}
+	summary := webCodexRolloutSummary{progress: progress, result: "unknown"}
 	f, err := os.Open(path)
 	if err != nil {
 		return summary, errors.New("Codex 会话记录不可用")
@@ -454,6 +542,14 @@ func webCodexReadRolloutTail(path string, size int64) (webCodexRolloutSummary, e
 			updatedAt = at
 		}
 		kind := event.Payload.Type
+		if event.Type == "error" || event.Type == "turn_failed" || event.Type == "task_failed" {
+			summary.started = true
+			summary.finished = true
+			summary.result = "failed"
+			turnFinished = true
+			activity = "任务失败"
+			webCodexAppendProgress(&events, at, activity)
+		}
 		if event.Type == "event_msg" {
 			if kind != "task_started" && !webCodexTurnMatches(turnID, event.Payload.TurnID) {
 				continue
@@ -462,6 +558,7 @@ func webCodexReadRolloutTail(path string, size int64) (webCodexRolloutSummary, e
 			case "task_started":
 				summary.started = true
 				summary.finished = false
+				summary.result = "running"
 				startedAt = at
 				turnStartedAt = at
 				turnWasStarted = true
@@ -493,17 +590,30 @@ func webCodexReadRolloutTail(path string, size int64) (webCodexRolloutSummary, e
 				turnFinished = true
 				summary.started = true
 				summary.finished = true
+				summary.result = "completed"
 				activity = "任务已完成"
 				webCodexAppendProgress(&events, at, activity)
 			case "turn_aborted":
 				summary.started = true
 				summary.finished = true
+				summary.result = "stopped"
 				turnFinished = true
 				if turnStartedAt > 0 && at >= turnStartedAt {
 					turnElapsed = float64(at - turnStartedAt)
 					hasTurnElapsed = true
 				}
 				activity = "任务已停止"
+				webCodexAppendProgress(&events, at, activity)
+			case "turn_failed", "task_failed", "task_error", "error":
+				summary.started = true
+				summary.finished = true
+				summary.result = "failed"
+				turnFinished = true
+				if turnStartedAt > 0 && at >= turnStartedAt {
+					turnElapsed = float64(at - turnStartedAt)
+					hasTurnElapsed = true
+				}
+				activity = "任务失败"
 				webCodexAppendProgress(&events, at, activity)
 			case "token_count":
 				usage := event.Payload.Info.TotalTokenUsage

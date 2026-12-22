@@ -11,7 +11,8 @@ import (
 func webCodexDeleteFixture(t *testing.T) webCodexFixture {
 	t.Helper()
 	fixture := newWebCodexFixture(t)
-	if _, err := fixture.dbs[1].Exec(`CREATE TABLE thread_spawn_edges (parent_thread_id TEXT, child_thread_id TEXT)`); err != nil {
+	fixture.finished = true
+	if _, err := fixture.dbs[1].Exec(`CREATE TABLE IF NOT EXISTS thread_spawn_edges (parent_thread_id TEXT, child_thread_id TEXT)`); err != nil {
 		t.Fatal(err)
 	}
 	return fixture

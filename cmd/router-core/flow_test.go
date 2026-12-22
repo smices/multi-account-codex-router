@@ -115,6 +115,21 @@ func TestFlowWorktreeCreateInspectAndCleanup(t *testing.T) {
 	}
 }
 
+func TestFlowDoneRejectsStaleReviewedWorktree(t *testing.T) {
+	root, file := newFlowTestProject(t)
+	key, path := webLocalReadyTask(t, root, file)
+	if err := os.WriteFile(filepath.Join(path, "change.txt"), []byte("changed after review\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := flowCommand([]string{"tasks", "done", key}); err == nil {
+		t.Fatal("completed a task whose worktree no longer matches the review")
+	}
+	item, err := flowStateTask(file, key)
+	if err != nil || item["phase"] != "ready" || item["done"] == true {
+		t.Fatalf("stale completion changed the task: %#v err=%v", item, err)
+	}
+}
+
 func TestFlowLockedListUsesLegacyOnly(t *testing.T) {
 	_, file := newFlowTestProject(t)
 	if err := os.MkdirAll(filepath.Dir(file), 0700); err != nil {

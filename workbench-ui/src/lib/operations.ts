@@ -52,16 +52,47 @@ export type CodexSession = {
   canDelete: boolean;
   deleteReason: string;
   phase: string;
+  status: string;
+  result: string;
+  created: number;
+  updated: number;
+  duration?: number | null;
   actions: string[];
   progress: Progress;
 };
+export type CodexSessionFilterOptions = {
+  projects: string[];
+  models: string[];
+  accounts: number[];
+};
 export type CodexOverview = {
   sessions: CodexSession[];
+  total: number;
+  offset: number;
+  nextOffset: number | null;
+  filters: CodexSessionFilterOptions;
   models?: Record<number, ModelOption[]>;
   unavailable: number;
   detection_unavailable?: boolean;
 };
 export type Task = {
+  waitingReason?: string;
+  attempts?: {
+    id: number;
+    started: number;
+    updated: number;
+    finished?: number;
+    stage: string;
+    outcome: string;
+    developer: number;
+    reviewer: number;
+    tokens?: number;
+    input?: number;
+    output?: number;
+    evidence: { round: number; quick?: string; review?: string; full?: string }[];
+    changes?: { added: number; changed: number; deleted: number };
+    failure?: { stage: string; kind: string; code?: number };
+  }[];
   history: boolean;
   progress: Progress;
   id: string;
@@ -80,8 +111,62 @@ export type Task = {
   actions: string[] | null;
 };
 export type Project = { id: string; name: string };
-export type Receipt = { id: string; action: string; phase: string; message: string; session?: string };
+export type Receipt = {
+  id: string;
+  action: string;
+  phase: string;
+  message: string;
+  session?: string;
+};
+export type WorkflowEvent = {
+  stage: string;
+  at: number;
+  end?: number;
+  status: string;
+  id: string;
+  tokens?: number;
+  reason?: string;
+};
+export type WorkflowJob = {
+  feedback?: string[];
+  revise?: boolean;
+  phase: string;
+  reason?: string;
+  attempts?: WorkflowEvent[];
+  sha?: string;
+  parent?: string;
+  tokens?: number;
+  developer?: string;
+  reviewer?: string;
+  dev?: number;
+  review?: number;
+};
+export type Workflow = {
+  id: string;
+  project: string;
+  projectId: string;
+  phase: string;
+  reason?: string;
+  created: number;
+  updated: number;
+  sha?: string;
+  base: string;
+  verified?: number;
+  imported?: boolean;
+  compatible: boolean;
+  spec: {
+    executor: string;
+    mode: string;
+    limit: number;
+    offline: boolean;
+    steps: { goal: string; needs?: number[] }[];
+  };
+  jobs: WorkflowJob[];
+};
 export type State = {
+  workflows?: Workflow[];
+  workflowNodes?: string[];
+  workflowError?: boolean;
   terminals: WebTerminal[];
   service: string;
   encrypted: boolean;
@@ -118,7 +203,7 @@ export type Fleet = {
     stage?: string;
     progress?: Progress & { attempt?: number; stage?: string };
     canIntegrate?: boolean;
-    integration?: { verified: boolean; tree: string; verifiedAt: number };
+    integration?: { verified: boolean; tree: string; verifiedAt: number; reason?: string };
   }[];
 };
 export type Hub = {
@@ -126,6 +211,11 @@ export type Hub = {
   peers: { id: string; machine: string; project: string; busy: boolean }[];
 };
 export const labels: Record<string, string> = {
+  'workflow-submit': '提交工作流',
+  'workflow-resend': '按原编号补送',
+  'workflow-retry': '重试工作流',
+  'workflow-advance': '执行下一阶段',
+  'workflow-receive': '接收候选分支',
   terminal: '在 Mac 终端打开',
   'web-terminal': '新建 Web 终端',
   'web-resume': '在终端接管',
@@ -164,6 +254,7 @@ export const phases: Record<string, string> = {
   managed: '工作台执行中',
   open: '已打开',
   idle: '可接管',
+  'child-active': '子会话使用中',
   unknown: '占用未知',
   queued: '排队中',
   waiting: '等待资源',

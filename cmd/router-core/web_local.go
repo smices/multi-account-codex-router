@@ -46,7 +46,9 @@ func webLocalInfo(j taskRow) M {
 	if historyPhase(task) != "" {
 		actions := []string{"inspect"}
 		if held(webFlowLock(file, j.localKey)) {
-			return webLocalResult("任务已结束，工作区仍被占用。", "请在执行进程退出后刷新。", actions...)
+			result := webLocalResult("任务已结束，工作区仍被占用。", "请在执行进程退出后刷新。", actions...)
+			result["attempts"] = flowAttemptView(task, false)
+			return result
 		}
 		actions = append(actions, "delete")
 		advice := "删除只移除任务记录，保留 Git 分支和工作区。"
@@ -58,7 +60,9 @@ func webLocalInfo(j taskRow) M {
 				advice = "工作区有修改或无法核对，已禁止清理。删除记录仍会保留文件。"
 			}
 		}
-		return webLocalResult("", advice, actions...)
+		result := webLocalResult("", advice, actions...)
+		result["attempts"] = flowAttemptView(task, false)
+		return result
 	}
 	phase := str(task["phase"])
 	if phase == "" {
@@ -67,6 +71,7 @@ func webLocalInfo(j taskRow) M {
 	locked := held(webFlowLock(file, j.localKey))
 	orphaned := activePhase(phase) && !locked
 	storedError := strings.TrimSpace(str(task["reason"])) != ""
+	attempts := flowAttemptView(task, orphaned)
 
 	parts := []string{}
 	switch {
@@ -122,12 +127,29 @@ func webLocalInfo(j taskRow) M {
 	if verifyMissing {
 		parts = append(parts, "任务基准没有可用的 scripts/verify。草稿仍可保存。")
 	}
+	readyValid := true
+	readyCheckpoint := false
+	if phase == "ready" {
+		if readyErr := flowValidateReviewedTask(root, file, j.localKey, task, checkpoint); readyErr != nil {
+			readyValid = false
+			parts = append(parts, webLocalReadyStatus(readyErr))
+			if !locked && !moved && !verifyMissing {
+				state := webLocalPlanState{root: root, file: file, key: j.localKey, head: checkpoint, task: task}
+				_, readyErr = webRecoveryChanges(state, false)
+				readyCheckpoint = readyErr == nil
+			}
+		}
+	}
 	if len(parts) == 0 {
 		switch phase {
 		case "created":
 			parts = append(parts, "任务草稿已保存，尚未执行。")
 		case "queued":
-			parts = append(parts, "任务已排队，等待本机调度器。")
+			if waiting := webLocalWaitingReason(str(task["waiting_reason"])); waiting != "" {
+				parts = append(parts, waiting+"。")
+			} else {
+				parts = append(parts, "任务已排队，等待本机调度器。")
+			}
 		case "paused":
 			parts = append(parts, "任务已暂停。")
 		case "ready":
@@ -141,17 +163,22 @@ func webLocalInfo(j taskRow) M {
 		}
 	}
 
-	actions := webLocalActions(phase, locked, moved, verifyMissing)
+	doneEligible := phase == "ready" && readyValid && !locked && !moved
+	actions := webLocalActions(phase, locked, moved, verifyMissing, doneEligible, readyCheckpoint)
 	advice := ""
 	switch {
 	case locked:
 		advice = "等待当前操作结束，再刷新任务状态。"
 	case moved:
 		advice = "请按最新提交创建草稿。原任务和工作区会保留。"
-	case dirty:
-		advice = "先检查工作区变更，再重试或创建新草稿。"
 	case verifyMissing:
 		advice = "可以保存草稿；执行前先在项目中提供受 Git 管理的可执行 scripts/verify。"
+	case phase == "ready" && !readyValid && readyCheckpoint:
+		advice = "审查后工作区内容已变化。先检查改动，再核对并接管当前检查点，然后重新验收。"
+	case phase == "ready" && !readyValid:
+		advice = "审查记录无法与当前工作区核对。检查工作区，必要时按当前提交复制需求。"
+	case dirty:
+		advice = "先检查工作区变更，再重试或创建新草稿。"
 	case orphaned || storedError:
 		advice = "核对任务工作区后可重试，或在当前 HEAD 创建新草稿。"
 	case phase == "created":
@@ -167,6 +194,12 @@ func webLocalInfo(j taskRow) M {
 	}
 	result := webLocalResult(strings.Join(parts, " "), advice, actions...)
 	result["changes"] = changeSummary
+	result["attempts"] = attempts
+	if phase == "queued" {
+		result["waitingReason"] = webLocalWaitingReason(str(task["waiting_reason"]))
+	} else {
+		result["waitingReason"] = ""
+	}
 	if !locked && (moved || phase == "blocked" || phase == "failed" || orphaned || phase == "paused" || verifyMissing) {
 		webLocalRecovery(webLocalPlanState{root: root, file: file, key: j.localKey, head: checkpoint, task: task}, result, moved, dirty, worktreeExists, verifyMissing)
 	}
@@ -225,7 +258,16 @@ func webLocalStoredReason(reason string) string {
 	}
 }
 
-func webLocalActions(phase string, locked, moved, verifyMissing bool) []string {
+func webLocalWaitingReason(reason string) string {
+	switch reason {
+	case "等待 CPU 负载下降", "等待内存压力下降", "等待可用账号或额度", "等待账号额度恢复", "等待开发账号额度", "等待审查账号额度", "等待可用账号":
+		return reason
+	default:
+		return ""
+	}
+}
+
+func webLocalActions(phase string, locked, moved, verifyMissing, doneEligible, readyCheckpoint bool) []string {
 	if finalPhases[phase] {
 		return []string{"inspect"}
 	}
@@ -234,18 +276,12 @@ func webLocalActions(phase string, locked, moved, verifyMissing bool) []string {
 		if activePhases[phase] || phase == "queued" {
 			actions = append(actions, "pause")
 		}
-		if phase == "ready" {
-			actions = append(actions, "done")
-		}
 		return actions
 	}
 	if moved {
 		actions := []string{"inspect", "recreate", "cancel"}
 		if activePhase(phase) || phase == "queued" {
 			actions = append(actions, "pause")
-		}
-		if phase == "ready" {
-			actions = append(actions, "done")
 		}
 		return actions
 	}
@@ -259,15 +295,19 @@ func webLocalActions(phase string, locked, moved, verifyMissing bool) []string {
 		return []string{"draft", "queue", "run", "inspect", "cancel"}
 	}
 	if phase == "ready" {
-		return []string{"inspect", "done", "cancel"}
+		actions := []string{"inspect"}
+		if readyCheckpoint {
+			actions = append(actions, "checkpoint")
+		}
+		if doneEligible {
+			actions = append(actions, "done")
+		}
+		return append(actions, "cancel")
 	}
 	if verifyMissing {
 		actions := []string{"inspect", "cancel"}
 		if activePhase(phase) {
 			actions = append(actions, "pause")
-		}
-		if phase == "ready" {
-			actions = append(actions, "done")
 		}
 		return actions
 	}
@@ -281,6 +321,24 @@ func webLocalActions(phase string, locked, moved, verifyMissing bool) []string {
 		actions = append(actions, "pause")
 	}
 	return actions
+}
+
+func webLocalReadyStatus(err error) string {
+	if err == nil {
+		return ""
+	}
+	switch err.Error() {
+	case "任务工作区已偏离验收记录，核对后可重试":
+		return "审查通过后工作区内容已变化，不能直接标记完成。"
+	case "任务基准或分支已变化，不能交付", "任务工作区基准已变化，不能交付":
+		return "当前任务基准或分支已变化，不能直接标记完成。"
+	case "任务工作区不可用，不能交付":
+		return "任务工作区无法核对，不能直接标记完成。"
+	case "任务缺少匹配的验收记录，不能交付":
+		return "任务缺少与当前工作区匹配的验收记录，不能直接标记完成。"
+	default:
+		return "任务验收记录与当前状态无法核对，不能直接标记完成。"
+	}
 }
 
 func webResolveRoot(path string) (string, error) {
@@ -434,7 +492,11 @@ func webLocalPlan(action, id, title, accept string, dev, review int) (string, fu
 		if !webVerifyAvailable(root, str(checkpoint["base"])) {
 			return "", nil, errors.New("当前 HEAD 缺少受 Git 管理的可执行 scripts/verify；草稿仍可保存")
 		}
-		state.dev, state.review, err = webLocalAccounts(task, dev, review)
+		if action == "queue" {
+			state.dev, state.review, err = webLocalQueueAccounts(task, dev, review)
+		} else {
+			state.dev, state.review, err = webLocalAccounts(task, dev, review)
+		}
 		if err != nil {
 			return "", nil, err
 		}
@@ -463,6 +525,15 @@ func webLocalPlan(action, id, title, accept string, dev, review int) (string, fu
 		return webLocalPlanSummary(action, state), webLocalExecuteRun(state, true), nil
 
 	case "carry", "checkpoint":
+		if action == "checkpoint" && phase == "ready" {
+			if task["base"] != checkpoint["base"] || task["branch"] != checkpoint["branch"] {
+				return "", nil, errors.New("任务基准已变化，不能接管检查点")
+			}
+			if flowValidateReviewedTask(root, file, key, task, checkpoint) == nil {
+				return "", nil, errors.New("已通过验收的任务不需要接管检查点")
+			}
+			return webLocalReadyCheckpointPlan(state)
+		}
 		return webRecoveryPlan(state, action == "carry")
 	case "recreate":
 		if id == "" {
@@ -487,6 +558,11 @@ func webLocalPlan(action, id, title, accept string, dev, review int) (string, fu
 		}
 		if action == "done" && phase != "ready" {
 			return "", nil, errors.New("仅可完成已通过验收的任务")
+		}
+		if action == "done" {
+			if err = flowValidateReviewedTask(root, file, key, task, checkpoint); err != nil {
+				return "", nil, err
+			}
 		}
 		return webLocalPlanSummary(action, state), webLocalExecuteStateChange(state, action), nil
 
@@ -523,7 +599,7 @@ func webLocalPlanSummary(action string, state webLocalPlanState) string {
 		if action == "queue" {
 			when = "调度器执行时"
 		}
-		return fmt.Sprintf("开发账号 #%d，审查账号 #%d；基准 %s。%s会向选定模型提供方发送任务要求和工作区上下文，运行项目 scripts/verify，并调用审查账号执行只读审查。", state.dev, state.review, base, when)
+		return fmt.Sprintf("开发账号 %s，审查账号 %s；基准 %s。%s会向选定模型提供方发送任务要求和工作区上下文，运行项目 scripts/verify，并调用审查账号执行只读审查。", accountLabel(state.dev), accountLabel(state.review), base, when)
 	}
 	if action == "draft" {
 		return fmt.Sprintf("只在本机加密任务库保存草稿；基准 %s。不调用模型或项目脚本。", base)
@@ -565,6 +641,36 @@ func webLocalAccounts(task M, dev, review int) (int, int, error) {
 		return 0, 0, errors.New("审查账号不可用")
 	}
 	return chosenDev, chosenReview, nil
+}
+
+// Queue previews keep automatic roles unresolved. localTick selects from live
+// quota data when the task is dispatched, while explicit pins remain encrypted
+// with the task.
+func webLocalQueueAccounts(task M, dev, review int) (int, int, error) {
+	storedDev, storedReview := num(task["account"]), num(task["review_account"])
+	if storedDev > 0 && dev > 0 && storedDev != dev {
+		return 0, 0, errors.New("请使用任务原开发账号")
+	}
+	if storedReview > 0 && review > 0 && storedReview != review {
+		return 0, 0, errors.New("请使用任务原审查账号")
+	}
+	if storedDev > 0 {
+		dev = storedDev
+	}
+	if storedReview > 0 {
+		review = storedReview
+	}
+	all, err := accountCapacities(false, false)
+	if err != nil {
+		return 0, 0, errors.New("无法核对本机账号")
+	}
+	if dev == 0 && review == 0 {
+		return 0, 0, nil
+	}
+	if _, _, ok := rolePair(all, dev, review); !ok {
+		return 0, 0, errors.New("请检查可用账号")
+	}
+	return dev, review, nil
 }
 
 func webLocalRevalidate(state webLocalPlanState, requireUnlocked, allowBusy bool) (M, error) {
@@ -632,11 +738,12 @@ func webLocalWriteNew(state webLocalPlanState, label, accept string, queued bool
 			item["review_account"] = review
 		}
 		if queued {
-			chosenDev, chosenReview, accountErr := webLocalAccounts(nil, dev, review)
+			chosenDev, chosenReview, accountErr := webLocalQueueAccounts(nil, dev, review)
 			if accountErr != nil || chosenDev != dev || chosenReview != review {
 				return errors.New("选定账号状态已变化")
 			}
 			item["background"], item["phase"], item["queued_at"], item["reason"], item["recoveries"] = true, "queued", nowSecs(), "", 0
+			item["waiting_reason"] = ""
 		}
 		tasks[key] = item
 		return flowSave(state.file, data)
@@ -734,11 +841,21 @@ func webLocalExecuteQueue(state webLocalPlanState) func() (string, error) {
 				return errors.New("任务不再符合排队条件")
 			}
 			current["background"], current["phase"], current["queued_at"], current["reason"], current["recoveries"] = true, "queued", nowSecs(), "", 0
-			chosenDev, chosenReview, accountErr := webLocalAccounts(current, state.dev, state.review)
+			chosenDev, chosenReview, accountErr := webLocalQueueAccounts(current, state.dev, state.review)
 			if accountErr != nil || chosenDev != state.dev || chosenReview != state.review {
 				return errors.New("选定账号状态已变化")
 			}
-			current["account"], current["review_account"] = state.dev, state.review
+			if state.dev > 0 {
+				current["account"] = state.dev
+			} else {
+				delete(current, "account")
+			}
+			if state.review > 0 {
+				current["review_account"] = state.review
+			} else {
+				delete(current, "review_account")
+			}
+			current["waiting_reason"] = ""
 			return flowSave(state.file, data)
 		})
 		if err != nil {
@@ -813,6 +930,13 @@ func webLocalExecuteStateChange(state webLocalPlanState, action string) func() (
 				if current["phase"] != "ready" {
 					return errors.New("任务尚未通过验收")
 				}
+				checkpoint, checkpointErr := flowCheckpoint(state.root)
+				if checkpointErr != nil {
+					return checkpointErr
+				}
+				if checkpointErr = flowValidateReviewedTask(state.root, state.file, state.key, current, checkpoint); checkpointErr != nil {
+					return checkpointErr
+				}
 				current["phase"], current["done"] = "done", true
 				delete(current, "label")
 				delete(current, "accept")
@@ -824,6 +948,50 @@ func webLocalExecuteStateChange(state webLocalPlanState, action string) func() (
 		}
 		return map[string]string{"pause": "本机任务已暂停。", "cancel": "本机任务已取消。", "done": "本机任务已完成。"}[action], nil
 	}
+}
+
+func webLocalReadyCheckpointPlan(state webLocalPlanState) (string, func() (string, error), error) {
+	preview, err := webRecoveryChanges(state, false)
+	if err != nil {
+		return "", nil, err
+	}
+	return "审查通过后工作区内容已变化；检查当前变更并将其记录为新检查点。不会提交代码或调用模型。\n" + preview.summary, func() (string, error) {
+		if _, err := webLocalRevalidate(state, true, false); err != nil {
+			return "", webSafeLocalError(err)
+		}
+		err := withConfigLock(func() error {
+			root, e := repoTop()
+			if e != nil || filepath.Clean(root) != filepath.Clean(state.root) {
+				return errors.New("当前项目已变化，请重新预览")
+			}
+			checkpoint, e := flowCheckpoint(root)
+			if e != nil || !reflect.DeepEqual(checkpoint, state.head) {
+				return errors.New("项目分支或 HEAD 已变化，请重新预览")
+			}
+			data, e := flowProjectState(state.file)
+			if e != nil {
+				return e
+			}
+			current, e := flowGetTask(data, state.key)
+			if e != nil || !reflect.DeepEqual(current, state.task) || str(current["phase"]) != "ready" {
+				return errors.New("任务状态已变化，请重新预览")
+			}
+			checked, e := webRecoveryChanges(state, false)
+			if e != nil {
+				return e
+			}
+			if checked.fingerprint != preview.fingerprint {
+				return errors.New("工作区在预览后已变化，请重新预览")
+			}
+			current["phase"], current["done"], current["snapshot"], current["review"], current["reason"] = "paused", false, checked.fingerprint, nil, "已核对工作区"
+			delete(current, "failure")
+			return flowSave(state.file, data)
+		})
+		if err != nil {
+			return "", webSafeLocalError(err)
+		}
+		return "已记录当前工作区检查点，可重新验收。", nil
+	}, nil
 }
 
 func webLocalExecuteInspect(state webLocalPlanState) func() (string, error) {
@@ -907,6 +1075,11 @@ var webSafeLocalMessages = map[string]bool{
 	"当前项目已变化，请重新预览":        true,
 	"项目分支或 HEAD 已变化，请重新预览": true,
 	"任务状态已变化，请重新预览":        true,
+	"任务基准或分支已变化，不能交付":      true,
+	"任务工作区不可用，不能交付":        true,
+	"任务工作区基准已变化，不能交付":      true,
+	"任务缺少匹配的验收记录，不能交付":     true,
+	"任务工作区已偏离验收记录，核对后可重试":  true,
 	"任务当前正在运行":             true,
 	"当前项目已变化":              true,
 	"项目分支或 HEAD 已变化":       true,

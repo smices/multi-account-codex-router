@@ -1,6 +1,6 @@
 <script lang="ts">
   import '../app.css';
-  import { onMount } from 'svelte';
+  import { onMount, tick } from 'svelte';
   import { Button } from '$lib/components/ui/button';
   import { Input } from '$lib/components/ui/input';
   import { Badge } from '$lib/components/ui/badge';
@@ -29,11 +29,15 @@
     X,
   } from '@lucide/svelte';
 
+  import RecoveryCenter from '$lib/RecoveryCenter.svelte';
+  import WorkflowPanel from '$lib/WorkflowPanel.svelte';
   import Controls from '$lib/Controls.svelte';
+  import TaskAttempts from '$lib/TaskAttempts.svelte';
   import ProgressView from '$lib/ProgressView.svelte';
   import { labels, type State } from '$lib/operations';
   import { Network, Radio, Plus, History } from '@lucide/svelte';
   let controls = $state<Controls>()!;
+  let workflows = $state<WorkflowPanel>();
   const pages = [
     { label: '任务', icon: ListChecks },
     { label: '账号', icon: Users },
@@ -43,6 +47,8 @@
     { label: 'HAPI', icon: Radio },
     { label: '本地 Codex', icon: PanelsTopLeft },
     { label: 'Web 控制台', icon: Terminal },
+    { label: '工作流', icon: Layers },
+    { label: '恢复中心', icon: CircleAlert },
   ];
   const groups = [
     { id: 'all', label: '全部任务', icon: Layers },
@@ -195,7 +201,9 @@
   function logout() {
     const auth = 'Bearer ' + token;
     clearSession('已断开。再次运行 workbench 可获取新配对码。');
-    void fetch('/api/v1/logout', { method: 'POST', headers: { Authorization: auth } }).catch(() => {});
+    void fetch('/api/v1/logout', { method: 'POST', headers: { Authorization: auth } }).catch(
+      () => {},
+    );
   }
   async function copy(command: string) {
     try {
@@ -222,7 +230,7 @@
       if (
         !document.hidden &&
         (data?.receipts.some((r) => r.phase === 'running') ||
-          ++ticks >= (visible.some((t) => t.group === 'running') ? 2 : 5))
+          ++ticks >= (page === 8 || visible.some((t) => t.group === 'running') ? 2 : 5))
       ) {
         ticks = 0;
         void refresh();
@@ -293,7 +301,7 @@
       {@render brand()}
       <div class="nav-label">工作空间</div>
       <nav>
-        {#each [0, 7, 6, 4, 5, 1, 2, 3].map((i) => ({ p: pages[i], i })) as { p, i } (i)}
+        {#each [0, 8, 7, 6, 9, 4, 5, 1, 2, 3].map((i) => ({ p: pages[i], i })) as { p, i } (i)}
           <button
             class={{ active: page === i }}
             aria-current={page === i ? 'page' : undefined}
@@ -324,7 +332,13 @@
         >
           <RefreshCw data-icon="inline-start" />刷新
         </Button>
-        <Button variant="ghost" size="icon-sm" onclick={logout} title="断开连接" aria-label="断开连接">
+        <Button
+          variant="ghost"
+          size="icon-sm"
+          onclick={logout}
+          title="断开连接"
+          aria-label="断开连接"
+        >
           <LogOut />
         </Button>
       </header>
@@ -340,6 +354,8 @@
               'HAPI 协作',
               '本地 Codex 会话',
               'Web 控制台',
+              '工作流',
+              '恢复中心',
             ][page]}
           </h1>
           <div class="controls-row">
@@ -349,8 +365,13 @@
                 <Terminal data-icon="inline-start" />Web 控制台
               </Button>
               <Button variant="outline" onclick={() => navigate(6)}>接管会话</Button>
+              <Button variant="outline" onclick={() => navigate(8)}>工作流</Button>
               <Button onclick={() => controls.open('draft')}>
                 <Plus data-icon="inline-start" />新建任务
+              </Button>
+            {:else if page === 8}
+              <Button onclick={() => workflows?.open()}>
+                <Plus data-icon="inline-start" />新建工作流
               </Button>
             {:else if watching}
               <Button variant="outline" onclick={() => navigate(6)}>本地会话</Button>
@@ -385,6 +406,16 @@
             reload={refresh}
           />{/key}
         {#if page === 0}
+          {#if data.workflows?.some((w) => ['blocked', 'unconfirmed', 'waiting'].includes(w.phase))}
+            <div class="controls-row diagnosis">
+              <b>
+                有 {data.workflows.filter((w) =>
+                  ['blocked', 'unconfirmed', 'waiting'].includes(w.phase),
+                ).length} 个工作流需要核对
+              </b>
+              <Button variant="outline" size="sm" onclick={() => navigate(8)}>查看工作流</Button>
+            </div>
+          {/if}
           <div class="stats">
             {#each groups as group (group.id)}
               <button
@@ -475,7 +506,9 @@
                   }}
                 >
                   <span>
-                    <b>{t.title || (t.group === 'cancelled' ? '已取消的任务' : '未命名任务')}</b><small>
+                    <b>
+                      {t.title || (t.group === 'cancelled' ? '已取消的任务' : '未命名任务')}
+                    </b><small>
                       {t.project} · {t.id}
                     </small>
                     {#if t.recovery && t.group === 'attention'}
@@ -578,12 +611,18 @@
                   <dt>基准版本</dt>
                   <dd><GitCommitHorizontal size={16} />{selected.base || '未记录'}</dd>
                 </dl>
+                {#if selected.waitingReason}<p class="diagnosis">
+                    <b>等待调度</b>　{selected.waitingReason}
+                  </p>{/if}
                 <ProgressView progress={selected.progress} />
+                <TaskAttempts task={selected} />
                 <h4>验收条件</h4>
                 <p>{selected.accept || '未填写单独的验收条件'}</p>
               {:else}
                 <h2><Terminal size={17} /> 本机任务向导</h2>
-                <p>先保存草稿，或选择开发和审核账号直接执行。两台机器可以自动分工，也可手动指定。</p>
+                <p>
+                  先保存草稿，或选择开发和审核账号直接执行。两台机器可以自动分工，也可手动指定。
+                </p>
                 <Button variant="outline" onclick={() => navigate(6)}>接管会话</Button>
                 <Button onclick={() => controls.open('draft')}>创建第一项任务</Button>
               {/if}
@@ -616,6 +655,32 @@
               </div>
             {:else}<div class="empty">没有匹配的 Skills</div>{/each}
           </div>
+        {:else if page === 9}
+          <RecoveryCenter
+            {data}
+            {post}
+            reload={refresh}
+            onTask={async (id) => {
+              navigate(0);
+              current = id;
+              await tick();
+              taskDetail?.scrollIntoView({ block: 'nearest' });
+            }}
+            onWorkflow={async (id) => {
+              navigate(8);
+              await tick();
+              workflows?.focusWorkflow(id);
+            }}
+            onFleet={async (id) => {
+              page = 4;
+              query = '';
+              await controls.loadRemote(4);
+              await tick();
+              document.getElementById('fleet-' + id)?.focus();
+            }}
+          />
+        {:else if page === 8}
+          <WorkflowPanel bind:this={workflows} {data} {post} reload={refresh} />
         {:else if page === 3}
           <section class="panel detail" bind:this={taskDetail}>
             <h2><Monitor size={18} /> 本机服务</h2>

@@ -253,6 +253,21 @@ var routerTopics = []helpTopic{
 		Notes: []string{"install 会写入用户级启动服务。serve 和 once 是调度服务运行入口，通常由已安装服务调用。"},
 	},
 	{
+		Name:    "workflow",
+		Group:   "多机协作",
+		Summary: "在本机、混合节点或常驻双机队列中编排依赖与联合验收。",
+		Forms: []helpForm{
+			{"submit PLAN.json [--execute]", "预览工作流。确认后按计划运行项目脚本、模型及跨机传输。", "workflow submit plan.json"},
+			{"rehearse [local|fleet] [--execute]", "用示例仓库演练分叉与汇合，不调用模型。", "workflow rehearse local"},
+			{"status [ID]", "列出本地记录，指定编号时核对常驻节点并查看各阶段。", "workflow status"},
+			{"advance ID [--execute]", "无常驻服务时推进一轮本机或混合工作流。", ""},
+			{"resend ID [--execute]", "按原编号补送未确认的双机派单，核对已存在的相同记录。", ""},
+			{"retry ID [--execute]", "仅重试未通过的步骤或联合验证。", ""},
+			{"receive ID [--execute]", "接收已通过的最终候选分支，保留当前分支。", ""},
+		},
+		Notes: []string{"计划示例 " + `{"mode":"custom","steps":[{"goal":"开发"},{"goal":"补测试","needs":[1]}]}`, "默认使用本机，需要解锁任务库。常驻节点接收后可关闭控制端。"},
+	},
+	{
 		Name:    "fleet",
 		Group:   "多机协作",
 		Summary: "向常驻双机队列提交任务、查看状态并接收通过审核的结果。",

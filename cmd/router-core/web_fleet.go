@@ -225,11 +225,17 @@ func webFleetProgress(job M) M {
 }
 
 func webFleetIntegration(folder string) M {
+	batch, batchErr := readMap(filepath.Join(folder, "state.json"))
 	data, err := readMap(filepath.Join(folder, "integration.json"))
-	if err != nil || str(data["tree"]) == "" || num(data["verified"]) <= 0 {
-		return M{"verified": false, "tree": "", "verifiedAt": 0}
+	valid := batchErr == nil && err == nil && clusterIntegrationReceiptValid(folder, batch, data)
+	reason := clusterIntegrationStoredFailure(folder, batch, data, valid)
+	if reason == "" && batchErr == nil && err == nil && !valid {
+		reason = "联合验证记录与当前候选不一致"
 	}
-	return M{"verified": true, "tree": webFleetHash(data["tree"]), "verifiedAt": num(data["verified"])}
+	if !valid {
+		return M{"verified": false, "tree": "", "verifiedAt": 0, "reason": reason}
+	}
+	return M{"verified": true, "tree": webFleetHash(data["tree"]), "verifiedAt": num(data["verified"]), "reason": reason}
 }
 
 func webFleetProjectID(value string) string {

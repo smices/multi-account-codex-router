@@ -380,6 +380,12 @@ codex
 
 路由器默认先按 `account default` 决定账号，不满足时才轮换。若要固定本次运行某账号，请使用 `~/codex.sh -a 3`。
 
+## 工作流与恢复
+
+在「工作流」创建单任务、只读审计、并行开发、依次开发、接力或自定义依赖。默认由本机调度。混合执行可以在本机开发、远端审核，或交换分工。常驻双机模式收到派单回执后，控制端可离线。条件、示例和接收步骤见[工作流使用说明](docs/workbench.md#工作流与恢复中心)。
+
+「恢复中心」汇总待处理任务、工作流和等待原因。点「检查多机」获取远端状态。「本地 Codex」支持按状态多选，再按结果和删除资格筛选。清理时可勾选「已完成且可删除」，逐页选择并核对预览。
+
 ## 开发与验证
 
 ```bash
@@ -390,7 +396,7 @@ CGO_ENABLED=0 go build -trimpath -buildvcs=false -ldflags="-s -w" -o dist/codex-
 dist/codex-router --help
 ```
 
-`quick` 运行脚本语法检查、差异检查及 Go 测试。`full` 另检查 `go vet` 和格式。项目自带的验证脚本或可选 Skill 可能需要自己的语言运行时。历史版本回归见 `tests/legacy/README.md`。
+`quick` 运行脚本语法检查、差异检查及 Go 测试。`full` 另检查 `go vet` 和格式。发布前可按[工作台构建与验收](docs/workbench-delivery.md)运行 `./scripts/verify release`，额外检查嵌入资源和浏览器交互。项目自带的验证脚本或可选 Skill 可能需要自己的语言运行时。历史版本回归见 `tests/legacy/README.md`。
 
 ## 卸载
 
