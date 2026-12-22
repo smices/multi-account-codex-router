@@ -68,25 +68,25 @@ func webFleetHash(value any) string {
 }
 
 func webFleetReason(phase string, raw any) string {
-	issue := strings.ToLower(str(raw))
-	switch {
-	case strings.Contains(issue, "额度耗尽"), strings.Contains(issue, "quota exhausted"):
-		return "节点额度不足，请检查节点账号额度后重试"
-	case strings.Contains(issue, "授权或账号不可用"), strings.Contains(issue, "auth"):
+	switch webFleetRecoveryDiagnostic(raw) {
+	case "quota":
+		return "节点额度不足，请检查节点账号额度后刷新状态"
+	case "auth":
 		return "节点授权不可用，请在该节点检查登录状态"
-	case strings.Contains(issue, "工作区不可用"), strings.Contains(issue, "workspace"):
-		return "节点工作区不可用，请检查节点配置后重试"
-	case strings.Contains(issue, "节点版本不一致"), strings.Contains(issue, "版本已变更"):
-		return "节点版本不一致，请同步节点后重新预览"
-	case strings.Contains(issue, "独立审核节点"):
+	case "workspace":
+		return "节点工作区不可用，请检查节点配置后刷新状态"
+	case "version":
+		return "节点版本不一致，请核对节点版本后重新预览"
+	case "reviewer":
 		return "需要两台不同的在线节点，请检查节点登记"
-	case strings.Contains(issue, "ssh 未连接"), strings.Contains(issue, "连接超时"), strings.Contains(issue, "temporarily unavailable"):
-		return "节点暂不可达，请检查节点连接后重试"
-	case strings.Contains(issue, "节点忙"), strings.Contains(issue, "busy"):
-		return "节点正忙，请稍后重试"
-	case strings.Contains(issue, "基准"):
+	case "unavailable":
+		return "节点暂不可达，请检查节点连接后刷新状态"
+	case "busy":
+		return "节点正忙，请稍后刷新队列状态"
+	case "project":
 		return "项目基准不一致，请重新预览"
-	case strings.TrimSpace(issue) != "":
+	}
+	if strings.TrimSpace(str(raw)) != "" {
 		return "任务异常，详情已隐藏"
 	}
 	switch phase {
@@ -99,6 +99,104 @@ func webFleetReason(phase string, raw any) string {
 	default:
 		return ""
 	}
+}
+
+func webFleetRecoveryDiagnostic(raw any) string {
+	issue := strings.ToLower(strings.TrimSpace(str(raw)))
+	if diagnostic := webFleetKnownRecoveryDiagnostic(issue); diagnostic != "" {
+		return diagnostic
+	}
+	parts := strings.Fields(issue)
+	if len(parts) > 1 && clusterNamePattern.MatchString(strings.TrimSuffix(parts[0], ":")) {
+		return webFleetKnownRecoveryDiagnostic(strings.TrimSpace(strings.TrimPrefix(issue, parts[0])))
+	}
+	return ""
+}
+
+func webFleetKnownRecoveryDiagnostic(issue string) string {
+	switch issue {
+	case "额度耗尽", "quota exhausted":
+		return "quota"
+	case "授权或账号不可用", "account authorization unavailable", "authentication unavailable":
+		return "auth"
+	case "工作区不可用", "workspace unavailable":
+		return "workspace"
+	case "节点版本不一致", "版本已变更", "版本已变更，请核对后重新派单", "节点版本已变化", "审查版本或环境不一致", "审核版本不一致", "node version mismatch", "version changed":
+		return "version"
+	case "缺少独立审核节点", "开发机和审核机相同", "missing independent reviewer node":
+		return "reviewer"
+	case "ssh 未连接", "连接超时", "temporarily unavailable", "ssh not connected", "connection timed out", "node offline":
+		return "unavailable"
+	case "节点忙", "忙碌", "node busy", "busy":
+		return "busy"
+	case "项目基准不符", "候选版本不符", "基准提交无效", "向导确认后项目基准发生变化，未传输代码", "候选提交校验失败", "两端项目依赖准备方式不一致", "审核报告无效", "开发结果异常":
+		return "project"
+	}
+	return ""
+}
+
+func webFleetRecoveryValue(phase string, raw any, offline, manual bool) any {
+	recovery := webFleetRecovery(phase, raw, offline, manual)
+	if recovery == nil {
+		return nil
+	}
+	return recovery
+}
+
+func webFleetRecovery(phase string, raw any, offline, manual bool) M {
+	switch phase {
+	case "blocked", "failed", "rejected", "waiting", "retry":
+	default:
+		return nil
+	}
+
+	newJobAction, newJobLabel := "fleet", "预览后新建任务"
+	if offline {
+		newJobAction, newJobLabel = "rehearse", "重新离线演练"
+		if manual {
+			newJobAction, newJobLabel = "parallel-rehearse", "重新并行演练"
+		}
+	}
+
+	makeRecovery := func(title, detail, next, action, label string) M {
+		return M{"title": title, "detail": detail, "next": next, "action": action, "label": label}
+	}
+	refresh := func(title, detail, next string) M {
+		return makeRecovery(title, detail, next, "refresh", "刷新节点状态")
+	}
+	newJob := func(title, detail, next string) M {
+		return makeRecovery(title, detail, next, newJobAction, newJobLabel)
+	}
+
+	switch webFleetRecoveryDiagnostic(raw) {
+	case "quota":
+		return refresh("节点额度不足", "任务等待可用额度；此卡片不会自动重试任务。", "在开发机和审核机检查所用账号的剩余额度。额度恢复后刷新节点状态；仍不足时检查项目工作区并选择有额度的登记节点，再预览新任务。")
+	case "auth":
+		return refresh("节点账号授权不可用", "节点账号当前无法用于执行任务。", "在对应节点打开 Codex 账号设置，完成登录或重新授权并确认账号可用；回到此页刷新节点状态，再检查项目并预览新任务。")
+	case "workspace":
+		return refresh("节点工作区不可用", "节点未能准备任务所需的项目工作区。", "登录对应节点，检查项目工作区可访问、磁盘空间充足且所需依赖已安装；修复后刷新节点状态，再核对原项目分支和改动并预览新任务。")
+	case "version":
+		return refresh("节点版本不一致", "服务与登记节点的版本信息不一致，任务未能继续。", "分别查看服务和每台登记节点显示的版本，按现行运维流程处理版本差异；此页不会同步机器。版本一致后刷新状态，再核对项目基准并重新预览。")
+	case "reviewer":
+		return refresh("缺少独立审核节点", "多机任务需要两台可用且角色不同的登记节点。", "在节点登记中确认至少两台节点已登记并在线，开发机和审核机不是同一台；修复后刷新节点状态，再检查项目并预览新任务。")
+	case "unavailable":
+		return refresh("节点暂不可达", "任务当前无法联系到目标节点。", "检查目标节点是否开机联网、SSH 服务是否可用，以及节点登记中的连接地址和专用密钥是否正确；在节点确认 Router 服务运行后刷新状态，再核对项目并预览新任务。")
+	case "busy":
+		return refresh("节点正在处理其他任务", "队列仍在等待节点空闲；刷新只重新读取状态，不会立即重跑任务。", "查看队列中该节点的当前任务，等待其完成后刷新状态。若节点长时间不更新，检查节点服务和连接，再决定是否从原项目重新预览任务。")
+	case "project":
+		return newJob("项目或候选版本需要检查", "任务使用的项目基准、候选版本或验证环境未通过检查。", "打开原项目检查当前分支、git status、任务基准、改动和依赖；确认需要保留的变更后运行相关验证，再以修正后的目标预览并提交新任务。")
+	}
+
+	if phase == "rejected" {
+		return newJob("独立审核未通过", "审核结果要求检查项目改动；此卡片不显示原始审查内容。", "在原项目检查本次任务对应的差异和审核记录，逐项核实问题并运行相关验证；修正后使用明确的新目标预览并提交新任务。")
+	}
+	if phase == "waiting" || phase == "retry" {
+		return refresh("任务正在等待节点", "队列状态尚未确认任务已继续；这里的刷新不会重试任务。", "检查服务和开发机、审核机的在线状态，并查看队列中的当前任务；节点恢复或队列状态变化后刷新。若仍无变化，先检查项目状态和节点连接，再决定是否预览新任务。")
+	}
+	if strings.TrimSpace(str(raw)) != "" {
+		return newJob("任务失败，详情已隐藏", "为避免展示节点输出、路径或凭据，原始错误详情不会出现在任务卡片中。", "在原项目检查当前分支、git status、任务基准、改动和依赖，并在本地重现失败；需要更具体原因时，由有权限的人员在对应节点检查该任务详情并先排除路径和凭据。修正后预览并提交新任务。")
+	}
+	return newJob("任务受阻", "任务未能继续，页面没有足够的安全诊断信息。", "先检查原项目的分支、git status、任务基准、改动和依赖，再检查服务及两台节点状态；定位原因并修正后预览并提交新任务。")
 }
 
 func webFleetProgress(job M) M {
@@ -195,6 +293,7 @@ func webFleetRows(rows any) []M {
 			"reviewer":     webFleetName(str(job["auditor"])),
 			"base":         webFleetHash(job["base"]),
 			"reason":       webFleetReason(phase, job["error"]),
+			"recovery":     webFleetRecoveryValue(phase, job["error"], job["offline"] == true, false),
 			"offline":      job["offline"] == true,
 			"canReceive":   canReceive,
 			"canIntegrate": false,
@@ -331,6 +430,7 @@ func webFleetManualRows() []M {
 				"reviewer":     webFleetName(str(job["auditor"])),
 				"base":         webFleetHash(batch["base"]),
 				"reason":       webFleetReason(phase, reason),
+				"recovery":     webFleetRecoveryValue(phase, reason, offline, true),
 				"offline":      offline,
 				"canReceive":   !offline && phase == "passed" && gitRevision.MatchString(sha),
 				"canIntegrate": canIntegrate,

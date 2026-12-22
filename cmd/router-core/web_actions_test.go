@@ -84,7 +84,7 @@ func TestWebActionsPolicy(t *testing.T) {
 		}
 		return out.Body.String()
 	}
-	for _, endpoint := range []string{"preview", "confirm", "hapi", "fleet", "pick", "project", "codex", "directories"} {
+	for _, endpoint := range []string{"preview", "confirm", "hapi", "fleet", "pick", "project", "codex", "codex-console", "codex-git", "codex-models", "directories"} {
 		send(endpoint, "bad", origin, "{}", 401)
 		send(endpoint, token, "", "{}", 403)
 		send(endpoint, token, "https://example.invalid", "{}", 403)

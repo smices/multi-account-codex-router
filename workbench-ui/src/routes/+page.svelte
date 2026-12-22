@@ -72,6 +72,7 @@
   );
   const selected = $derived(tasks.find((t) => t.id === current) ?? tasks[0]);
   const accounts = $derived((data?.accounts ?? []).filter((a) => matches(a.alias + ' #' + a.id)));
+  const help = $derived(selected?.recovery);
   const skills = $derived(
     (data?.skills ?? []).filter((s) => matches(s.name + ' ' + s.kind + ' ' + s.status)),
   );
@@ -82,6 +83,11 @@
     filter = 'all';
     current = '';
     copied = '';
+  }
+  function focusTask(key: string, project: string) {
+    query = '';
+    filter = 'all';
+    current = (data?.project === project ? '本项目' : project.slice(0, 6)) + '-' + key;
   }
   function clearSession(reason: string) {
     token = '';
@@ -324,7 +330,14 @@
           </div>
         </div>
         {#if message}<p role="alert" class="error">{message}</p>{/if}
-        {#key token}<Controls bind:this={controls} {data} {page} {post} reload={refresh} />{/key}
+        {#key token}<Controls
+            bind:this={controls}
+            {data}
+            {page}
+            {post}
+            {focusTask}
+            reload={refresh}
+          />{/key}
         {#if page === 0}
           <div class="stats">
             {#each groups as group (group.id)}
@@ -442,7 +455,24 @@
                   <dt>基准版本</dt>
                   <dd><GitCommitHorizontal size={16} />{selected.base || '未记录'}</dd>
                 </dl>
-                {#if selected.reason || selected.advice}
+                {#if help}
+                  <div class="diagnosis recovery">
+                    <b>{help.title}</b>
+                    <p>{help.detail}</p>
+                    <p><strong>下一步</strong>　{help.next}</p>
+                    <Button
+                      size="sm"
+                      onclick={() =>
+                        help.action === 'accounts'
+                          ? navigate(1)
+                          : help.action === 'refresh'
+                            ? refresh()
+                            : controls.open(help.action, selected)}
+                    >
+                      {help.label}
+                    </Button>
+                  </div>
+                {:else if selected.reason || selected.advice}
                   <div
                     class={[
                       'diagnosis',
@@ -457,14 +487,14 @@
                   </div>
                 {/if}
                 <div class="controls-row actions">
-                  {#each selected.actions ?? [] as op, index (op)}
+                  {#each (selected.actions ?? []).filter((op) => op !== selected.recovery?.action) as op, index (op)}
                     <Button
                       size="sm"
                       variant={op === 'delete'
                         ? 'destructive'
                         : op === 'cancel'
                           ? 'outline'
-                          : index === 0
+                          : !selected.recovery && index === 0
                             ? 'default'
                             : 'outline'}
                       onclick={() => controls.open(op, selected)}

@@ -151,7 +151,7 @@ func (w *workbench) ServeHTTP(out http.ResponseWriter, r *http.Request) {
 		return
 	}
 	switch r.URL.Path {
-	case "/api/v1/state", "/api/v1/logout", "/api/v1/preview", "/api/v1/confirm", "/api/v1/fleet", "/api/v1/hapi", "/api/v1/pick", "/api/v1/project", "/api/v1/codex", "/api/v1/directories":
+	case "/api/v1/state", "/api/v1/logout", "/api/v1/preview", "/api/v1/confirm", "/api/v1/fleet", "/api/v1/hapi", "/api/v1/pick", "/api/v1/project", "/api/v1/codex", "/api/v1/codex-console", "/api/v1/codex-git", "/api/v1/codex-models", "/api/v1/directories":
 	default:
 		out.WriteHeader(404)
 		return
@@ -205,7 +205,7 @@ func (w *workbench) ServeHTTP(out http.ResponseWriter, r *http.Request) {
 }
 
 // Deliberately project a small set of fields. Neither raw account config,
-// task logs, command lines nor Codex session contents belong in the API.
+// task logs, command lines nor Codex session contents belong in the overview.
 func workbenchState() (M, error) {
 	b, e := localOverview(false)
 	if e != nil {
@@ -240,7 +240,7 @@ func workbenchState() (M, error) {
 		if j.progress != nil {
 			j.progress["changes"] = str(info["changes"])
 		}
-		jobs = append(jobs, M{"progress": j.progress, "history": finalPhases[j.Phase], "localRoot": j.localRoot, "reason": info["reason"], "advice": info["advice"], "actions": info["actions"], "id": j.ID, "project": project, "title": cleanUI(strings.TrimPrefix(j.Title, project+" · ")), "phase": stageText(j.Phase), "group": group, "developer": j.Developer, "reviewer": j.Auditor, "base": j.Sha[:min(12, len(j.Sha))], "accept": cleanUI(j.accept)})
+		jobs = append(jobs, M{"progress": j.progress, "history": finalPhases[j.Phase], "localRoot": j.localRoot, "reason": info["reason"], "advice": info["advice"], "recovery": info["recovery"], "actions": info["actions"], "id": j.ID, "project": project, "title": cleanUI(strings.TrimPrefix(j.Title, project+" · ")), "phase": stageText(j.Phase), "group": group, "developer": j.Developer, "reviewer": j.Auditor, "base": j.Sha[:min(12, len(j.Sha))], "accept": cleanUI(j.accept)})
 	}
 	skills := []M{}
 	catalog, err := skillsCatalog()

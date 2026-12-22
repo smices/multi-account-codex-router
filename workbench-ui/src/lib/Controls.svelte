@@ -1,6 +1,6 @@
 <script lang="ts">
   import CodexSessions from './CodexSessions.svelte';
-  import type { CodexOverview } from './operations';
+  import type { CodexOverview, CodexSession } from './operations';
   import { tick } from 'svelte';
   import { Button } from '$lib/components/ui/button';
   import { Input } from '$lib/components/ui/input';
@@ -32,11 +32,13 @@
     page,
     post,
     reload,
+    focusTask,
   }: {
     data: State;
     page: number;
     post: <T>(path: string, payload: object) => Promise<T>;
     reload: () => Promise<void>;
+    focusTask: (key: string, project: string) => void;
   } = $props();
   let dialog: HTMLDialogElement;
   let action = $state(''),
@@ -99,6 +101,47 @@
     mode = $state('parallel'),
     goals = $state('');
   const native = $derived(action.startsWith('codex-'));
+  let removal = $state<CodexSession[]>([]);
+  let model = $state(''),
+    effort = $state(''),
+    speed = $state('');
+  const configure = $derived(action === 'codex-resume' || action === 'codex-new');
+  const origin = $derived(codex?.sessions.find((s) => s.id === target));
+  let terminalModels = $state<CodexOverview['models']>();
+  const models = $derived(
+    action === 'terminal'
+      ? (terminalModels?.[dev] ?? [])
+      : (codex?.models?.[origin?.account ?? -1] ?? []),
+  );
+  const option = $derived(models.find((m) => m.id === model));
+  let pendingTask = $state<{ id: string; project: string }>();
+  $effect(() => {
+    if (!pendingTask) return;
+    const r = data.receipts.find((v) => v.id === pendingTask?.id);
+    if (!r || r.phase === 'running') return;
+    const key = r.message.match(/#(\d+)/)?.[1];
+    if (r.phase === 'done' && key) focusTask(key, pendingTask.project);
+    pendingTask = undefined;
+  });
+  async function remove(items: CodexSession[]) {
+    if (!items.length || items.length > 100 || dialog.open) return;
+    removal = items;
+    await open('codex-delete', undefined, '', items.length + ' 条');
+    await submit();
+  }
+  async function recover(job: Fleet['jobs'][number]) {
+    const op = job.recovery?.action;
+    if (op === 'refresh') {
+      await loadRemote(4);
+      return;
+    }
+    if (!op) return;
+    await open(op);
+    if (op === 'fleet') {
+      project = projects.some((p) => p.id === job.projectId) ? (job.projectId ?? '') : '';
+      title = job.goal && !job.goal.includes('…') ? job.goal : '';
+    }
+  }
   const batch = $derived(action === 'collaborate');
 
   const projects = $derived(
@@ -162,6 +205,8 @@
     title = row?.title ?? '';
     accept = row?.accept ?? '';
     action = kind;
+    model = effort = speed = '';
+    if (kind !== 'codex-delete') removal = [];
     directory = goals = '';
     phase = 'cancelled';
     mode = 'parallel';
@@ -188,6 +233,15 @@
     uncertain = false;
     await tick();
     dialog.showModal();
+    if (kind === 'terminal') {
+      dev = accountOptions.find((a) => a.default)?.id ?? 0;
+      terminalModels = undefined;
+      try {
+        terminalModels = await post<NonNullable<CodexOverview['models']>>('codex-models', {});
+      } catch (e) {
+        error = explain(e);
+      }
+    }
     if (['fleet-manual', 'collaborate'].includes(kind) && !fleet) void loadRemote(4);
   }
   async function pick(manual = false) {
@@ -206,8 +260,8 @@
       pending = false;
     }
   }
-  async function submit(e: SubmitEvent) {
-    e.preventDefault();
+  async function submit(e?: SubmitEvent) {
+    e?.preventDefault();
     if (pending || uncertain) return;
     pending = true;
     error = '';
@@ -215,32 +269,38 @@
       if (!plan) {
         title = title.trim().replace(/[\r\n\t]+/g, ' ');
         if (needsProject && directory.trim()) throw new Error('请先点击“使用路径”，核对项目后再预览。');
-        const payload = {
-          gemini: action === 'terminal' && gemini,
-          phase: action === 'purge' ? phase : '',
-          mode: batch ? mode : '',
-          goals: batch
-            ? goals
-                .split(/\r?\n/)
-                .map((v) => v.trim())
-                .filter(Boolean)
-            : [],
-          action,
-          project,
-          task: task?.id ?? '',
-          title: batch || (task && action !== 'draft') ? '' : title.trim().replace(/[\r\n\t]+/g, ' '),
-          accept: batch || (task && action !== 'draft') || hapi ? '' : accept.trim(),
-          dev,
-          review,
-          developer,
-          reviewer,
-          target,
-        };
+        const payload =
+          action === 'codex-delete'
+            ? { action, targets: removal.map((s) => s.id) }
+            : {
+                settings: configure || action === 'terminal' ? { model, effort, speed } : undefined,
+                gemini: action === 'terminal' && gemini,
+                phase: action === 'purge' ? phase : '',
+                mode: batch ? mode : '',
+                goals: batch
+                  ? goals
+                      .split(/\r?\n/)
+                      .map((v) => v.trim())
+                      .filter(Boolean)
+                  : [],
+                action,
+                project,
+                task: task?.id ?? '',
+                title:
+                  batch || (task && action !== 'draft') ? '' : title.trim().replace(/[\r\n\t]+/g, ' '),
+                accept: batch || (task && action !== 'draft') || hapi ? '' : accept.trim(),
+                dev,
+                review,
+                developer,
+                reviewer,
+                target,
+              };
         plan = await post<{ id: string; summary: string }>('preview', payload);
         return;
       }
       const result = await post<{ id: string }>('confirm', { id: plan.id });
       latest = result.id;
+      if (action === 'carry' || action === 'recreate') pendingTask = { id: latest, project };
       if (action.endsWith('rehearse')) examples = true;
       dialog.close();
       historyOpen = false;
@@ -294,7 +354,13 @@
   {#if remoteError}<p class="error" role="alert">{remoteError}</p>{/if}
 {/if}
 {#if page === 6 && codex}
-  <CodexSessions overview={codex} {open} />
+  <CodexSessions
+    overview={codex}
+    {open}
+    {remove}
+    {post}
+    focusId={receipt?.id === latest ? receipt?.session : ''}
+  />
 {:else if page === 4 && fleet}
   <div class="machine-grid">
     {#each fleet.nodes ?? [] as node (node.name)}
@@ -368,7 +434,16 @@
             {#if job.progress?.updated}
               · 更新于 {new Date(job.progress.updated * 1000).toLocaleString('zh-CN')}{/if}
           </small>
-          {#if job.reason}<p class="error">{job.reason}</p>{/if}
+          {#if job.recovery}
+            <div class="diagnosis">
+              <b>{job.recovery.title}</b>
+              <p>{job.recovery.detail}</p>
+              <p>{job.recovery.next}</p>
+              {#if job.recovery.action}<Button size="sm" variant="outline" onclick={() => recover(job)}>
+                  {job.recovery.label}
+                </Button>{/if}
+            </div>
+          {:else if job.reason}<p class="error">{job.reason}</p>{/if}
         </div>
         <Badge variant="secondary">{phases[job.phase] ?? job.phase}</Badge>
         {#if job.canReceive}<Button
@@ -510,6 +585,10 @@
     {:else}
       {#if targetName}<p>目标 · {targetName}</p>{/if}
       {#if task}<p>{task.project} · {task.id} · {task.title}</p>{/if}
+      {#if action === 'codex-delete'}
+        <p>只删除已选中的空闲本地会话。确认前会再次核对子会话和占用情况。</p>
+        {#each removal as s (s.id)}<small>{s.project} · #{s.account} · {s.id.slice(0, 8)}</small>{/each}
+      {/if}
       {#if needsProject}
         <fieldset disabled={pending}>
           <legend>项目</legend>
@@ -575,7 +654,12 @@
       {/if}
       {#if action === 'terminal'}
         <label>
-          启动账号<select bind:value={dev}>
+          启动账号<select
+            bind:value={dev}
+            onchange={() => {
+              model = effort = speed = '';
+            }}
+          >
             <option value={0}>自动选择</option>{#each accountOptions as a (a.id)}<option value={a.id}>
                 #{a.id} · {a.alias}
               </option>{/each}
@@ -679,9 +763,59 @@
           </select>
         </label>
       {/if}
-      {#if (creating && !batch) || hapi || action === 'draft' || (native && action !== 'codex-stop')}
+      {#if configure || (action === 'terminal' && dev > 0)}
+        {#if configure}<p>
+            {action === 'codex-new'
+              ? '同目录、同账号，只读运行，不带旧对话。适合简短查询。'
+              : '在原工作区继续。会发送原会话上下文，长对话可能消耗较多 Token。'}
+          </p>{/if}
         <label>
-          {native ? '追加指令' : '任务描述'}<textarea
+          本次模型
+          <select
+            bind:value={model}
+            onchange={() => {
+              effort = '';
+              speed = '';
+            }}
+          >
+            <option value="">沿用配置</option>
+            {#each models as m (m.id)}<option value={m.id}>{m.id}</option>{/each}
+          </select>
+        </label>
+        <div class="roles">
+          <label>
+            推理等级<select disabled={!option?.efforts.length} bind:value={effort}>
+              <option value="">沿用配置</option>
+              {#each option?.efforts ?? [] as e (e)}<option value={e}>{e}</option>{/each}
+            </select>
+          </label>
+          <label>
+            速度档位<select disabled={!option?.speeds.length} bind:value={speed}>
+              <option value="">沿用配置</option>
+              {#each option?.speeds ?? [] as s (s)}<option value={s}>
+                  {s === 'fast' ? '快速' : s === 'ultrafast' ? '极速' : '标准'} · {s}
+                </option>{/each}
+            </select>
+          </label>
+        </div>
+        <small>
+          {!models.length
+            ? '本机未找到这个账号的可选模型，请在终端启动一次 Codex 刷新模型列表。'
+            : !option
+              ? '选择模型后可调整该模型支持的推理等级和速度。'
+              : !option.speeds.length
+                ? '此模型没有公布可选的加速档位。'
+                : '仅对本次启动生效。加速可能额外消耗额度。'}
+        </small>
+      {:else if action === 'terminal'}<small>选择具体的账号可设置模型、推理等级和速度。</small>
+      {:else if action === 'codex-queue'}
+        <p>
+          追加指令沿用原终端的模型、推理等级和速度。要调整设置，可另开「新会话」，或退出原终端后接管。
+        </p>
+      {/if}
+      {#if (creating && !batch) || hapi || action === 'draft' || configure || action === 'codex-queue'}
+        <label>
+          {native ? '本轮指令' : '任务描述'}<textarea
             required
             maxlength="500"
             rows="3"
@@ -708,7 +842,7 @@
     {/if}
     {#if error}<p role="alert" class="error">{error}</p>{/if}
     <div class="controls-row dialog-actions">
-      {#if plan && !uncertain}<Button
+      {#if plan && !uncertain && action !== 'codex-delete'}<Button
           type="button"
           disabled={pending}
           variant="outline"
@@ -722,7 +856,7 @@
       {#if uncertain}<Button type="button" onclick={() => dialog.close()}>查看操作记录</Button>
       {:else}<Button
           type="submit"
-          variant={plan && ['delete', 'purge', 'cleanup', 'codex-stop'].includes(action)
+          variant={plan && ['delete', 'purge', 'cleanup', 'codex-stop', 'codex-delete'].includes(action)
             ? 'destructive'
             : 'default'}
           disabled={pending || (!plan && needsProject && !activeProject)}

@@ -163,6 +163,9 @@ func webLocalInfo(j taskRow) M {
 	}
 	result := webLocalResult(strings.Join(parts, " "), advice, actions...)
 	result["changes"] = changeSummary
+	if !locked && (moved || phase == "blocked" || phase == "failed" || orphaned || phase == "paused" || verifyMissing) {
+		webLocalRecovery(webLocalPlanState{root: root, file: file, key: j.localKey, head: checkpoint, task: task}, result, moved, dirty, worktreeExists, verifyMissing)
+	}
 	return result
 }
 
@@ -185,7 +188,12 @@ func webChangeSummary(status []byte) string {
 }
 
 func webLocalStoredReason(reason string) string {
+	if code := webCodexExit.FindStringSubmatch(strings.TrimSpace(reason)); len(code) > 1 {
+		return "上次 Codex 进程异常退出，退出码 " + code[1] + "。没有更具体的错误记录。"
+	}
 	switch strings.TrimSpace(reason) {
+	case "已核对工作区":
+		return "已保存工作区检查点，等待继续执行。"
 	case "项目目录不可用":
 		return "项目目录不可用。"
 	case "重复中断，需人工确认工作区":
@@ -324,7 +332,7 @@ func webVerifyAvailable(root, base string) bool {
 }
 
 func webLocalPlan(action, id, title, accept string, dev, review int) (string, func() (string, error), error) {
-	allowed := map[string]bool{"draft": true, "queue": true, "run": true, "pause": true, "cancel": true, "retry": true, "recreate": true, "inspect": true, "done": true}
+	allowed := map[string]bool{"draft": true, "queue": true, "run": true, "pause": true, "cancel": true, "retry": true, "recreate": true, "carry": true, "checkpoint": true, "inspect": true, "done": true}
 	if !allowed[action] {
 		return "", nil, errors.New("不支持的本机任务操作")
 	}
@@ -444,6 +452,8 @@ func webLocalPlan(action, id, title, accept string, dev, review int) (string, fu
 		}
 		return webLocalPlanSummary(action, state), webLocalExecuteRun(state, true), nil
 
+	case "carry", "checkpoint":
+		return webRecoveryPlan(state, action == "carry")
 	case "recreate":
 		if id == "" {
 			return "", nil, errors.New("复制草稿需要现有任务")
@@ -474,7 +484,13 @@ func webLocalPlan(action, id, title, accept string, dev, review int) (string, fu
 		if id == "" {
 			return "", nil, errors.New("inspect 需要现有任务")
 		}
-		return webLocalPlanSummary(action, state), webLocalExecuteInspect(state), nil
+		summary := webLocalPlanSummary(action, state)
+		if path, err := flowCheckTree(state.root, state.file, state.key); err == nil {
+			if status, err := flowGit(path, "status", "--porcelain", "--untracked-files=all"); err == nil && len(status) > 0 {
+				summary += "\n" + webRecoverySummary(status)
+			}
+		}
+		return summary, webLocalExecuteInspect(state), nil
 	}
 	return "", nil, errors.New("不支持的本机任务操作")
 }
@@ -738,7 +754,10 @@ func webLocalExecuteRun(state webLocalPlanState, retry bool) func() (string, err
 		command.Dir = state.root
 		command.Env = os.Environ()
 		if err := command.Run(); err != nil {
-			return "", errors.New("本机任务执行未完成；原始日志已隐藏")
+			if current, e := flowStateTask(state.file, state.key); e == nil && str(current["reason"]) != "" {
+				return "", errors.New(webLocalStoredReason(str(current["reason"])) + " 请查看任务详情中的处理建议。")
+			}
+			return "", errors.New("本机任务未启动，请在任务详情核对基准、改动和账号")
 		}
 		return "本机任务执行已结束，请查看任务状态。", nil
 	}

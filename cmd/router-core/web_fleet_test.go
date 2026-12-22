@@ -27,13 +27,17 @@ func TestWebFleetRowsProjectsOnlyQueuedFleetJobs(t *testing.T) {
 			"queued": true, "id": "2222222222222222", "title": "ignored offline title", "phase": "passed",
 			"developer": "dev-a", "auditor": "review-b", "base": base, "sha": sha, "offline": true,
 		},
+		M{
+			"queued": true, "id": "3333333333333333", "title": "offline failure", "phase": "failed",
+			"error": "private token=not-for-ui", "offline": true,
+		},
 	}
 
 	got := webFleetRows(rows)
-	if len(got) != 2 {
-		t.Fatalf("projected %d jobs, want 2", len(got))
+	if len(got) != 3 {
+		t.Fatalf("projected %d jobs, want 3", len(got))
 	}
-	wantKeys := []string{"base", "batchId", "canIntegrate", "canReceive", "developer", "goal", "id", "integration", "jobId", "mode", "offline", "phase", "progress", "projectId", "reason", "reviewer", "stage", "title"}
+	wantKeys := []string{"base", "batchId", "canIntegrate", "canReceive", "developer", "goal", "id", "integration", "jobId", "mode", "offline", "phase", "progress", "projectId", "reason", "recovery", "reviewer", "stage", "title"}
 	for _, row := range got {
 		keys := make([]string, 0, len(row))
 		for key := range row {
@@ -52,6 +56,9 @@ func TestWebFleetRowsProjectsOnlyQueuedFleetJobs(t *testing.T) {
 	if got[0]["reason"] != "" {
 		t.Fatalf("normal passed job should have no reason: %#v", got[0]["reason"])
 	}
+	if got[0]["recovery"] != nil {
+		t.Fatalf("passed job should not suggest recovery: %#v", got[0]["recovery"])
+	}
 	if got[0]["goal"] != "Fix a small issue" || got[0]["stage"] != "passed" || got[0]["batchId"] != got[0]["id"] || got[0]["canIntegrate"] != false {
 		t.Fatalf("scheduled row lost goal, stage, or integration fields: %#v", got[0])
 	}
@@ -61,6 +68,54 @@ func TestWebFleetRowsProjectsOnlyQueuedFleetJobs(t *testing.T) {
 	}
 	if got[1]["offline"] != true || got[1]["title"] != "离线演练" || got[1]["canReceive"] != false {
 		t.Fatalf("offline candidate was made receivable: %#v", got[1])
+	}
+	recovery := obj(got[2]["recovery"])
+	if recovery["action"] != "rehearse" || recovery["label"] != "重新离线演练" || strings.Contains(mustJSON(recovery), "not-for-ui") {
+		t.Fatalf("offline failure recovery was unsafe or incorrectly wired: %#v", recovery)
+	}
+}
+
+func TestWebFleetRecoveryUsesAllowlistedDiagnosticsAndManualSteps(t *testing.T) {
+	tests := []struct {
+		name, phase, issue, wantTitle, wantAction string
+		manual, offline                           bool
+		wantNext                                  string
+	}{
+		{"quota", "waiting", "dev-a 额度耗尽", "节点额度不足", "refresh", false, false, "在开发机和审核机检查"},
+		{"version", "blocked", "版本已变更，请核对后重新派单", "节点版本不一致", "refresh", false, false, "此页不会同步机器"},
+		{"workspace", "blocked", "工作区不可用", "节点工作区不可用", "refresh", false, false, "检查项目工作区可访问"},
+		{"authorization", "retry", "授权或账号不可用", "节点账号授权不可用", "refresh", false, false, "完成登录或重新授权"},
+		{"unavailable", "blocked", "connection timed out", "节点暂不可达", "refresh", false, false, "SSH 服务是否可用"},
+		{"rejected-real", "rejected", "", "独立审核未通过", "fleet", false, false, "检查本次任务对应的差异"},
+		{"rejected-scheduled-offline", "rejected", "", "独立审核未通过", "rehearse", false, true, "检查本次任务对应的差异"},
+		{"rejected-manual-offline", "rejected", "", "独立审核未通过", "parallel-rehearse", true, true, "检查本次任务对应的差异"},
+		{"unknown-real", "failed", "token=do-not-render", "任务失败，详情已隐藏", "fleet", false, false, "检查当前分支、git status"},
+		{"unknown-wait", "retry", "unknown private failure", "任务正在等待节点", "refresh", false, false, "刷新不会重试任务"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			recovery := webFleetRecovery(test.phase, test.issue, test.offline, test.manual)
+			if recovery == nil {
+				t.Fatal("expected recovery content")
+			}
+			keys := make([]string, 0, len(recovery))
+			for key := range recovery {
+				keys = append(keys, key)
+			}
+			if !reflect.DeepEqual(sortedWebFleetKeys(keys), []string{"action", "detail", "label", "next", "title"}) {
+				t.Fatalf("unexpected recovery keys: %v", keys)
+			}
+			recoveryText := str(recovery["detail"]) + " " + str(recovery["next"])
+			if recovery["title"] != test.wantTitle || recovery["action"] != test.wantAction || !strings.Contains(recoveryText, test.wantNext) {
+				t.Fatalf("unexpected actionable recovery: %#v", recovery)
+			}
+			if strings.Contains(mustJSON(recovery), "do-not-render") {
+				t.Fatalf("raw diagnostic escaped into recovery: %#v", recovery)
+			}
+		})
+	}
+	if recovery := webFleetRecovery("passed", "", false, false); recovery != nil {
+		t.Fatalf("passed job should have no recovery: %#v", recovery)
 	}
 }
 
@@ -254,6 +309,14 @@ func TestWebFleetManualRowsExposeProgressAndBoundIntegration(t *testing.T) {
 	if row == nil {
 		t.Fatalf("batch %s missing from fleet projection", batchID)
 	}
+	keys := make([]string, 0, len(row))
+	for key := range row {
+		keys = append(keys, key)
+	}
+	wantKeys := []string{"base", "batchId", "canIntegrate", "canReceive", "developer", "goal", "id", "integration", "jobId", "mode", "offline", "phase", "progress", "projectId", "reason", "recovery", "reviewer", "stage", "title"}
+	if !reflect.DeepEqual(sortedWebFleetKeys(keys), wantKeys) {
+		t.Fatalf("unexpected manual fleet API keys: %v", keys)
+	}
 	progress := obj(row["progress"])
 	if row["projectId"] != webBatchProjectID(root) || len(str(row["projectId"])) != 24 || row["mode"] != "chain" || row["goal"] != "Integrate two checked changes" || row["stage"] != "passed" || row["canIntegrate"] != true {
 		t.Fatalf("fleet row lost batch, goal, project, or integration binding: %#v", row)
@@ -268,6 +331,37 @@ func TestWebFleetManualRowsExposeProgressAndBoundIntegration(t *testing.T) {
 	webLocalCommitFile(t, root, "advance-head.txt", "moved HEAD\n")
 	if _, err := execute(); err == nil || !strings.Contains(err.Error(), "基准") {
 		t.Fatalf("stale integration plan ignored project base binding: %v", err)
+	}
+}
+
+func TestWebFleetManualRowsExposeOfflineRecoveryWithoutRawIssue(t *testing.T) {
+	_, _ = webBatchTestProject(t)
+	batchID, jobID := "1234567890abcdef", "fedcba9876543210"
+	folder := clusterBatchDir(batchID)
+	if err := os.MkdirAll(folder, 0700); err != nil {
+		t.Fatal(err)
+	}
+	batch := M{
+		"id": batchID, "base": strings.Repeat("a", 40), "mode": "parallel", "offline": true,
+		"web_project_id": webBatchOfflineProjectID,
+		"jobs":           []any{M{"job": jobID, "goal": "Inspect sample validation", "phase": "rejected", "error": ""}},
+	}
+	if err := writeMap(filepath.Join(folder, "state.json"), batch); err != nil {
+		t.Fatal(err)
+	}
+	var row M
+	for _, candidate := range webFleetManualRows() {
+		if candidate["batchId"] == batchID {
+			row = candidate
+			break
+		}
+	}
+	if row == nil {
+		t.Fatalf("manual batch %s missing from fleet projection", batchID)
+	}
+	recovery := obj(row["recovery"])
+	if recovery["action"] != "parallel-rehearse" || recovery["title"] != "独立审核未通过" || strings.Contains(mustJSON(recovery), "Inspect sample validation") {
+		t.Fatalf("offline manual recovery was unsafe or incorrectly wired: %#v", recovery)
 	}
 }
 

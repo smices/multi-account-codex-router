@@ -1,4 +1,19 @@
+export type Recovery = { title: string; detail: string; next: string; action: string; label: string };
+export type ModelOption = { id: string; efforts: string[]; speeds: string[] };
+export type Turn = {
+  tokens?: number;
+  input?: number;
+  cached?: number;
+  output?: number;
+  reasoning?: number;
+  elapsed?: number;
+  requests?: number;
+  model?: string;
+  effort?: string;
+  speed?: string;
+};
 export type Progress = {
+  turn?: Turn;
   changes?: string;
   started?: number;
   updated?: number;
@@ -16,12 +31,15 @@ export type CodexSession = {
   project: string;
   source: string;
   model: string;
+  canDelete: boolean;
+  deleteReason: string;
   phase: string;
   actions: string[];
   progress: Progress;
 };
 export type CodexOverview = {
   sessions: CodexSession[];
+  models?: Record<number, ModelOption[]>;
   unavailable: number;
   detection_unavailable?: boolean;
 };
@@ -39,11 +57,12 @@ export type Task = {
   base: string;
   accept: string;
   reason: string;
+  recovery?: Recovery;
   advice: string;
   actions: string[] | null;
 };
 export type Project = { id: string; name: string };
-export type Receipt = { id: string; action: string; phase: string; message: string };
+export type Receipt = { id: string; action: string; phase: string; message: string; session?: string };
 export type State = {
   service: string;
   encrypted: boolean;
@@ -69,6 +88,7 @@ export type Fleet = {
     reviewer: string;
     base: string;
     reason: string;
+    recovery?: Recovery;
     offline: boolean;
     canReceive: boolean;
     batchId?: string;
@@ -97,15 +117,19 @@ export const labels: Record<string, string> = {
   'codex-queue': '追加指令',
   'codex-resume': '接管并继续',
   'codex-stop': '停止本轮',
+  'codex-delete': '删除会话',
+  'codex-new': '新会话',
+  carry: '保留改动创建新任务',
+  checkpoint: '核对并接管改动',
   draft: '保存草稿',
   run: '立即执行',
   queue: '后台排队',
   pause: '暂停',
   cancel: '取消任务',
   retry: '继续执行',
-  recreate: '按最新提交建草稿',
+  recreate: '仅复制需求到新草稿',
   done: '标记完成',
-  inspect: '查看验收摘要',
+  inspect: '查看改动与验收',
   fleet: '自动分配双机',
   'fleet-manual': '指定开发和审核机',
   receive: '接收候选分支',

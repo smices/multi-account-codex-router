@@ -681,6 +681,12 @@ button:disabled {
 .diagnosis b {
   color: var(--warn);
 }
+.diagnosis button {
+  margin-top: 10px;
+}
+.recovery p {
+  padding-block: 3px;
+}
 .diagnosis p {
   margin: 4px 0 0;
 }

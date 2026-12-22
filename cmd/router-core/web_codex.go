@@ -40,19 +40,30 @@ type webCodexRecord struct {
 	source, model        string
 }
 
+type webCodexTokenUsage struct {
+	InputTokens           json.Number `json:"input_tokens"`
+	CachedInputTokens     json.Number `json:"cached_input_tokens"`
+	OutputTokens          json.Number `json:"output_tokens"`
+	ReasoningOutputTokens json.Number `json:"reasoning_output_tokens"`
+	TotalTokens           json.Number `json:"total_tokens"`
+}
+
 type webCodexRolloutEvent struct {
 	Type      string `json:"type"`
 	Timestamp string `json:"timestamp"`
 	Payload   struct {
-		DurationMS json.Number `json:"duration_ms"`
-		Type       string      `json:"type"`
-		Name       string      `json:"name"`
-		Info       struct {
-			TotalTokenUsage struct {
-				TotalTokens  json.Number `json:"total_tokens"`
-				InputTokens  json.Number `json:"input_tokens"`
-				OutputTokens json.Number `json:"output_tokens"`
-			} `json:"total_token_usage"`
+		DurationMS       json.Number         `json:"duration_ms"`
+		Type             string              `json:"type"`
+		Name             string              `json:"name"`
+		TurnID           string              `json:"turn_id"`
+		ResponseID       string              `json:"response_id"`
+		Model            string              `json:"model"`
+		Effort           string              `json:"effort"`
+		ServiceTier      string              `json:"service_tier"`
+		TurnTokenUsage   *webCodexTokenUsage `json:"turn_token_usage"`
+		ThreadTokenUsage *webCodexTokenUsage `json:"thread_token_usage"`
+		Info             struct {
+			TotalTokenUsage webCodexTokenUsage `json:"total_token_usage"`
 		} `json:"info"`
 	} `json:"payload"`
 }
@@ -132,6 +143,7 @@ func webCodexOverview() (M, error) {
 			if rolloutErr != nil {
 				progress = webCodexEmptyProgress(record)
 			}
+			model := webCodexTurnModel(progress, record.model)
 			project := "项目"
 			if dir != "" {
 				project = cleanUI(filepath.Base(dir))
@@ -139,12 +151,13 @@ func webCodexOverview() (M, error) {
 					project = "项目"
 				}
 			}
-			row := M{
+			reason := webDeleteDisabled(phase, openErr)
+			row := M{"canDelete": reason == "", "deleteReason": reason,
 				"id":       opaque,
 				"account":  record.account.ID,
 				"project":  project,
 				"source":   record.source,
-				"model":    webCodexModelLabel(record.model),
+				"model":    model,
 				"phase":    phase,
 				"actions":  actions,
 				"progress": progress,
@@ -230,7 +243,7 @@ func webCodexFind(target string) (webCodexSession, error) {
 	return webCodexSession{}, errors.New("Codex 会话不可用")
 }
 
-func webCodexReadAccount(account routerAccount, openFiles map[string]bool) ([]webCodexRecord, error) {
+func webCodexDB(account routerAccount) (*sql.DB, error) {
 	dbPath, err := webCodexStatePath(account)
 	if err != nil {
 		return nil, err
@@ -241,6 +254,14 @@ func webCodexReadAccount(account routerAccount, openFiles map[string]bool) ([]we
 		return nil, errors.New("Codex 状态库不可用")
 	}
 	db.SetMaxOpenConns(1)
+	return db, nil
+}
+
+func webCodexReadAccount(account routerAccount, openFiles map[string]bool) ([]webCodexRecord, error) {
+	db, err := webCodexDB(account)
+	if err != nil {
+		return nil, err
+	}
 	defer db.Close()
 	// Long-running sessions may have older metadata than the recent history.
 	// Include matching open rollouts before limiting recent user sessions.
@@ -368,7 +389,7 @@ func webCodexReadRollout(home, rawPath string) (webCodexRolloutRead, error) {
 }
 
 func webCodexReadRolloutTail(path string, size int64) (webCodexRolloutSummary, error) {
-	progress := M{"events": []any{}, "updated": int64(0), "tokens": nil, "input": nil, "output": nil}
+	progress := M{"events": []any{}, "updated": int64(0), "tokens": nil, "input": nil, "output": nil, "turn": M{}}
 	summary := webCodexRolloutSummary{progress: progress}
 	f, err := os.Open(path)
 	if err != nil {
@@ -390,7 +411,22 @@ func webCodexReadRolloutTail(path string, size int64) (webCodexRolloutSummary, e
 			return summary, nil
 		}
 	}
-	var tokens, input, output any
+	var lastCumulative webCodexTokenUsage
+	hasCumulative := false
+	var legacyBaseline webCodexTokenUsage
+	hasLegacyBaseline := false
+	var turnUsage webCodexTokenUsage
+	turnUsageSource := 0
+	turnStartedAt := int64(0)
+	turnWasStarted := false
+	turnFinished := false
+	turnElapsed := float64(0)
+	hasTurnElapsed := false
+	turnID := ""
+	turnModel, turnEffort, turnSpeed := "", "", ""
+	responseIDs := map[string]bool{}
+	turnRequests := 0
+	turnRecordsSeen := false
 	var activity string
 	var startedAt int64
 	var updatedAt int64
@@ -414,17 +450,42 @@ func webCodexReadRolloutTail(path string, size int64) (webCodexRolloutSummary, e
 		}
 		kind := event.Payload.Type
 		if event.Type == "event_msg" {
+			if kind != "task_started" && !webCodexTurnMatches(turnID, event.Payload.TurnID) {
+				continue
+			}
 			switch kind {
 			case "task_started":
 				summary.started = true
 				summary.finished = false
 				startedAt = at
+				turnStartedAt = at
+				turnWasStarted = true
+				turnFinished = false
+				turnElapsed = 0
+				hasTurnElapsed = false
+				turnID = strings.TrimSpace(event.Payload.TurnID)
+				turnUsage = webCodexTokenUsage{}
+				turnUsageSource = 0
+				turnModel, turnEffort, turnSpeed = "", "", ""
+				responseIDs = map[string]bool{}
+				turnRequests = 0
+				turnRecordsSeen = false
+				legacyBaseline = lastCumulative
+				hasLegacyBaseline = hasCumulative
 				activity = "任务进行中"
 				webCodexAppendProgress(&events, at, activity)
 			case "task_complete":
-				if duration, ok := webCodexJSONInt(event.Payload.DurationMS); ok && duration > 0 && duration/1000 < at {
+				if duration, ok := webCodexJSONInt(event.Payload.DurationMS); ok {
+					turnElapsed = float64(duration) / 1000
+					hasTurnElapsed = true
+				} else if turnStartedAt > 0 && at >= turnStartedAt {
+					turnElapsed = float64(at - turnStartedAt)
+					hasTurnElapsed = true
+				}
+				if duration, ok := webCodexJSONInt(event.Payload.DurationMS); ok && duration/1000 < at {
 					startedAt = at - duration/1000
 				}
+				turnFinished = true
 				summary.started = true
 				summary.finished = true
 				activity = "任务已完成"
@@ -432,18 +493,71 @@ func webCodexReadRolloutTail(path string, size int64) (webCodexRolloutSummary, e
 			case "turn_aborted":
 				summary.started = true
 				summary.finished = true
+				turnFinished = true
+				if turnStartedAt > 0 && at >= turnStartedAt {
+					turnElapsed = float64(at - turnStartedAt)
+					hasTurnElapsed = true
+				}
 				activity = "任务已停止"
 				webCodexAppendProgress(&events, at, activity)
 			case "token_count":
-				total := event.Payload.Info.TotalTokenUsage
-				if n, ok := webCodexJSONInt(total.TotalTokens); ok {
-					tokens = n
+				usage := event.Payload.Info.TotalTokenUsage
+				webCodexApplySessionUsage(progress, usage)
+				webCodexMergeUsage(&lastCumulative, usage)
+				hasCumulative = hasCumulative || webCodexUsageHasValues(usage)
+				if turnWasStarted && hasLegacyBaseline && turnUsageSource < 2 {
+					delta := webCodexUsageDifference(usage, legacyBaseline)
+					if webCodexUsageHasValues(delta) {
+						turnUsage = delta
+						turnUsageSource = 1
+					}
 				}
-				if n, ok := webCodexJSONInt(total.InputTokens); ok {
-					input = n
+			}
+		}
+		if event.Type == "turn_context" {
+			candidateTurnID := strings.TrimSpace(event.Payload.TurnID)
+			if webCodexTurnMatches(turnID, candidateTurnID) {
+				if turnID == "" {
+					turnID = candidateTurnID
 				}
-				if n, ok := webCodexJSONInt(total.OutputTokens); ok {
-					output = n
+				if model := webCodexModelLabel(event.Payload.Model); model != "" {
+					turnModel = model
+				}
+				if effort := webCodexTelemetryLabel(event.Payload.Effort); effort != "" {
+					turnEffort = effort
+				}
+				if speed := webCodexTelemetryLabel(event.Payload.ServiceTier); speed != "" {
+					turnSpeed = speed
+				}
+			}
+		}
+		if event.Type == "token_usage_record" {
+			if event.Payload.ThreadTokenUsage != nil {
+				webCodexApplySessionUsage(progress, *event.Payload.ThreadTokenUsage)
+				webCodexMergeUsage(&lastCumulative, *event.Payload.ThreadTokenUsage)
+				hasCumulative = hasCumulative || webCodexUsageHasValues(*event.Payload.ThreadTokenUsage)
+			}
+			candidateTurnID := strings.TrimSpace(event.Payload.TurnID)
+			if webCodexTurnMatches(turnID, candidateTurnID) {
+				if turnID == "" {
+					turnID = candidateTurnID
+				}
+				turnRecordsSeen = true
+				responseID := strings.TrimSpace(event.Payload.ResponseID)
+				if len(responseID) > 0 && len(responseID) <= 256 {
+					if !responseIDs[responseID] {
+						responseIDs[responseID] = true
+						turnRequests++
+					}
+				} else {
+					turnRequests++
+				}
+				if event.Payload.TurnTokenUsage != nil {
+					turnUsage = *event.Payload.TurnTokenUsage
+					turnUsageSource = 2
+				}
+				if model := webCodexModelLabel(event.Payload.Model); model != "" {
+					turnModel = model
 				}
 			}
 		}
@@ -464,12 +578,128 @@ func webCodexReadRolloutTail(path string, size int64) (webCodexRolloutSummary, e
 	} else {
 		progress["elapsed"] = nil
 	}
-	progress["tokens"] = tokens
-	progress["input"] = input
-	progress["output"] = output
 	progress["activity"] = activity
 	progress["events"] = events
+
+	turn := webCodexUsageMap(turnUsage)
+	if turnModel != "" {
+		turn["model"] = turnModel
+	}
+	if turnEffort != "" {
+		turn["effort"] = turnEffort
+	}
+	if turnSpeed != "" {
+		turn["speed"] = turnSpeed
+	}
+	if turnRecordsSeen {
+		turn["requests"] = turnRequests
+	}
+	if turnStartedAt > 0 {
+		if turnFinished && hasTurnElapsed {
+			turn["elapsed"] = turnElapsed
+		} else if !turnFinished {
+			turn["elapsed"] = float64(max(int64(0), time.Now().Unix()-turnStartedAt))
+		}
+	} else if hasTurnElapsed {
+		turn["elapsed"] = turnElapsed
+	}
+	progress["turn"] = turn
 	return summary, nil
+}
+
+func webCodexUsageMap(usage webCodexTokenUsage) M {
+	turn := M{}
+	if value, ok := webCodexJSONInt(usage.TotalTokens); ok {
+		turn["tokens"] = value
+	}
+	if value, ok := webCodexJSONInt(usage.InputTokens); ok {
+		turn["input"] = value
+	}
+	if value, ok := webCodexJSONInt(usage.CachedInputTokens); ok {
+		turn["cached"] = value
+	}
+	if value, ok := webCodexJSONInt(usage.OutputTokens); ok {
+		turn["output"] = value
+	}
+	if value, ok := webCodexJSONInt(usage.ReasoningOutputTokens); ok {
+		turn["reasoning"] = value
+	}
+	return turn
+}
+
+func webCodexApplySessionUsage(progress M, usage webCodexTokenUsage) {
+	if value, ok := webCodexJSONInt(usage.TotalTokens); ok {
+		progress["tokens"] = value
+	}
+	if value, ok := webCodexJSONInt(usage.InputTokens); ok {
+		progress["input"] = value
+	}
+	if value, ok := webCodexJSONInt(usage.OutputTokens); ok {
+		progress["output"] = value
+	}
+}
+
+func webCodexMergeUsage(target *webCodexTokenUsage, source webCodexTokenUsage) {
+	if source.InputTokens != "" {
+		target.InputTokens = source.InputTokens
+	}
+	if source.CachedInputTokens != "" {
+		target.CachedInputTokens = source.CachedInputTokens
+	}
+	if source.OutputTokens != "" {
+		target.OutputTokens = source.OutputTokens
+	}
+	if source.ReasoningOutputTokens != "" {
+		target.ReasoningOutputTokens = source.ReasoningOutputTokens
+	}
+	if source.TotalTokens != "" {
+		target.TotalTokens = source.TotalTokens
+	}
+}
+
+func webCodexUsageHasValues(usage webCodexTokenUsage) bool {
+	_, total := webCodexJSONInt(usage.TotalTokens)
+	_, input := webCodexJSONInt(usage.InputTokens)
+	_, cached := webCodexJSONInt(usage.CachedInputTokens)
+	_, output := webCodexJSONInt(usage.OutputTokens)
+	_, reasoning := webCodexJSONInt(usage.ReasoningOutputTokens)
+	return total || input || cached || output || reasoning
+}
+
+func webCodexUsageDifference(current, baseline webCodexTokenUsage) webCodexTokenUsage {
+	var delta webCodexTokenUsage
+	delta.TotalTokens = webCodexJSONDifference(current.TotalTokens, baseline.TotalTokens)
+	delta.InputTokens = webCodexJSONDifference(current.InputTokens, baseline.InputTokens)
+	delta.CachedInputTokens = webCodexJSONDifference(current.CachedInputTokens, baseline.CachedInputTokens)
+	delta.OutputTokens = webCodexJSONDifference(current.OutputTokens, baseline.OutputTokens)
+	delta.ReasoningOutputTokens = webCodexJSONDifference(current.ReasoningOutputTokens, baseline.ReasoningOutputTokens)
+	return delta
+}
+
+func webCodexJSONDifference(current, baseline json.Number) json.Number {
+	currentValue, currentOK := webCodexJSONInt(current)
+	baselineValue, baselineOK := webCodexJSONInt(baseline)
+	if !currentOK || !baselineOK || currentValue < baselineValue {
+		return ""
+	}
+	return json.Number(strconv.FormatInt(currentValue-baselineValue, 10))
+}
+
+func webCodexTurnMatches(current, candidate string) bool {
+	return current == "" || candidate == "" || current == candidate
+}
+
+func webCodexTelemetryLabel(value string) string {
+	value = strings.TrimSpace(value)
+	if len(value) > 32 {
+		return ""
+	}
+	for _, r := range value {
+		if !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || strings.ContainsRune("._-", r)) {
+			return ""
+		}
+	}
+	return value
 }
 
 func webCodexAppendProgress(events *[]any, at int64, text string) {
@@ -489,7 +719,7 @@ func webCodexAppendProgress(events *[]any, at int64, text string) {
 
 func webCodexToolCategory(name string) string {
 	switch strings.ToLower(name) {
-	case "shell", "exec_command", "bash", "terminal":
+	case "exec", "functions.exec", "shell", "exec_command", "bash", "terminal":
 		return "正在使用终端工具"
 	case "apply_patch", "write_file", "edit_file":
 		return "正在使用文件工具"
@@ -530,6 +760,10 @@ func webCodexEmptyProgress(record webCodexRecord) M {
 	if record.tokens > 0 {
 		tokens = record.tokens
 	}
+	turn := M{}
+	if model := webCodexModelLabel(record.model); model != "" {
+		turn["model"] = model
+	}
 	return M{
 		"started":  nil,
 		"updated":  record.updated,
@@ -539,6 +773,7 @@ func webCodexEmptyProgress(record webCodexRecord) M {
 		"output":   nil,
 		"activity": activity,
 		"events":   []any{},
+		"turn":     turn,
 	}
 }
 
@@ -555,6 +790,16 @@ func webCodexProgressForRecord(progress M, record webCodexRecord, running bool) 
 	if progress["tokens"] == nil && record.tokens > 0 {
 		progress["tokens"] = record.tokens
 	}
+	turn, ok := progress["turn"].(M)
+	if !ok {
+		turn = M{}
+		progress["turn"] = turn
+	}
+	if str(turn["model"]) == "" {
+		if model := webCodexModelLabel(record.model); model != "" {
+			turn["model"] = model
+		}
+	}
 
 	if str(progress["activity"]) == "" {
 		progress["activity"] = "状态未知"
@@ -569,6 +814,15 @@ func webCodexProgressForRecord(progress M, record webCodexRecord, running bool) 
 		}
 	}
 	return progress
+}
+
+func webCodexTurnModel(progress M, fallback string) string {
+	if turn, ok := progress["turn"].(M); ok {
+		if model := webCodexModelLabel(str(turn["model"])); model != "" {
+			return model
+		}
+	}
+	return webCodexModelLabel(fallback)
 }
 
 func webCodexOpaqueID(home, thread string) string {
