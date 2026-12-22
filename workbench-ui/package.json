@@ -4,7 +4,9 @@
   "type": "module",
   "scripts": {
     "check": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json",
-    "build": "vite build && node scripts/embed.mjs"
+    "build": "vite build && node scripts/embed.mjs",
+    "build:embedded": "npm run build && node scripts/embed.mjs --embedded",
+    "update:ui": "npm run build && ../codex.sh update ui"
   },
   "devDependencies": {
     "@lucide/svelte": "^1.94.0",

@@ -22,7 +22,15 @@ func TestWorkbenchBrowser(t *testing.T) {
 	wfCheck(t, e)
 	driver, e := filepath.Abs("../../workbench-ui/scripts/accept.mjs")
 	wfCheck(t, e)
+	var bundle []byte
+	if os.Getenv("ROUTER_TEST_UI") == "1" {
+		bundle, e = os.ReadFile("../../workbench-ui/build/workbench.ui")
+		wfCheck(t, e)
+	}
 	root := wfStart(t)
+	if bundle != nil {
+		wfCheck(t, installUIBundle(bundle))
+	}
 	f := webCodexFixtureInTestHome(t)
 	f.project = root
 	fixtureID := func(i int) string { return fmt.Sprintf("%08x-1234-4000-9000-%012x", i+1, i) }
@@ -55,6 +63,9 @@ func TestWorkbenchBrowser(t *testing.T) {
 		defer ts.Close()
 		w, e := newWorkbench(ts.Listener.Addr().String())
 		wfCheck(t, e)
+		if bundle != nil && w.uiID != clusterChecksum(bundle) {
+			t.Fatal("workbench did not serve the installed frontend build")
+		}
 		ts.Config.Handler = w
 		ts.Start()
 		ctx, stop := context.WithTimeout(context.Background(), 90*time.Second)

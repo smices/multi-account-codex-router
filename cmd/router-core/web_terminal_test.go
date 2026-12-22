@@ -407,6 +407,17 @@ done
 	resize := client.call(7, "terminal.resize", M{"cols": 100, "rows": 30})
 	assertJSONRPCOK(t, resize)
 
+	// An asset swap must not disturb existing PTY and JSON-RPC connections.
+	bundle, _ := uiReloadBundle(t, "during-terminal")
+	wfCheck(t, installUIBundle(bundle))
+	wfCheck(t, w.reloadUI())
+	assertJSONRPCOK(t, client.call(8, "terminal.input", M{"data": "after-reload\r"}))
+	client.waitOutput("SYNTHETIC_INPUT:<after-reload>", 5*time.Second)
+	wfCheck(t, rollbackUI())
+	wfCheck(t, w.reloadUI())
+	assertJSONRPCOK(t, client.call(9, "terminal.input", M{"data": "after-rollback\r"}))
+	client.waitOutput("SYNTHETIC_INPUT:<after-rollback>", 5*time.Second)
+
 	staleWriter := connectWebTerminal(t, wsAddress, origin)
 	defer staleWriter.conn.Close(websocket.StatusNormalClosure, "test done")
 	staleAttach := staleWriter.call(1, "terminal.attach", M{"token": token, "target": tabID, "after": client.cursor})

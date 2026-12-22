@@ -72,7 +72,7 @@ func TestRouterHelpListsEveryPublicManagementCommand(t *testing.T) {
 	want := []string{
 		"account", "acceptance", "cluster", "config", "console", "context", "dashboard", "deck", "doctor",
 		"fleet", "gate", "hooks", "local", "metrics", "project", "resume-task", "review", "retry", "router-version",
-		"run", "runners", "security", "skills", "status", "tasks", "tui", "update", "vault", "verify", "workbench", "workflow", "worktree",
+		"run", "runners", "security", "skills", "status", "tasks", "tui", "ui", "update", "vault", "verify", "workbench", "workflow", "worktree",
 		"resume",
 	}
 	if len(routerTopics) != len(want) {

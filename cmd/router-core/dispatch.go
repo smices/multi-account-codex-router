@@ -117,9 +117,14 @@ func run(args []string) (err error) {
 		return flowCommand(scoped)
 	case "login":
 		return commandError(2, "请使用 account add 或 account retry")
+	case "ui":
+		return uiCommand(rest)
 	case "update":
+		if len(rest) == 1 && rest[0] == "ui" {
+			return updateUI(filepath.Dir(selfPath()))
+		}
 		if len(rest) != 0 {
-			return commandError(2, "update 不接受额外参数")
+			return commandError(2, "用法：update [ui]")
 		}
 		script := filepath.Join(filepath.Dir(selfPath()), "update.sh")
 		if !regular(script) {

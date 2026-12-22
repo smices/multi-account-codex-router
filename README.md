@@ -70,6 +70,11 @@ Account management
 | `codex.sh config apply` | 补齐缺失的预设文件和链接，保留本机版本 |
 | `codex.sh config status` | 只读检查 preset 文件、受管字段和账号共享链接 |
 | `codex.sh update` | 快进更新程序并预览共享配置差异 |
+| `codex.sh update ui` | 仅安装当前程序所在工作副本已经构建的前端包，并通知本机工作台热加载 |
+| `codex.sh ui status` | 查看界面运行版本、重启后版本和上一版 |
+| `codex.sh ui reload` | 重新校验和加载本机已登记的界面 |
+| `codex.sh ui rollback` | 切换到上一版界面 |
+| `codex.sh ui builtin` | 恢复程序内置页面 |
 | `codex.sh -p efficient` | 日常默认模式：GPT-6.1 Sol xhigh + GPT-6 Luna xhigh |
 | `codex.sh -p quality` | 高质量模式：GPT-6 Astra medium + GPT-6 Luna xhigh |
 
@@ -145,7 +150,7 @@ Codex 原生的 `-a` 表示审批策略。交互启动时可用 `codex.sh -- -a 
 
 本机已安装并登录 agy 时，执行 `~/codex.sh --gemini` 或 `~/codex.sh -a 3 --gemini` 可为这次会话提供 Gemini 咨询工具。默认关闭。调用会将咨询内容发送给 Google。
 
-页面已随 Go 二进制内嵌，安装和运行都不需要 Node.js。查看 [工作台用法](docs/workbench.md) 和 [构建及验收](docs/workbench-delivery.md)。可用 `~/codex.sh router-version` 查询当前 Router 二进制摘要，`--version` 仍交给 Codex。
+Go 程序自带可直接使用的工作台，安装和运行无需 Node.js。在可信源码目录执行 `(cd workbench-ui && npm run update:ui)` 即可构建并热加载本机界面。日常前端更新无需签名密钥、提交、发版或重编 Go。查看 [工作台用法](docs/workbench.md) 和 [构建及验收](docs/workbench-delivery.md)。可用 `~/codex.sh router-version` 查询当前 Router 二进制摘要，`--version` 仍交给 Codex。
 
 ### 本机持久会话
 
@@ -396,7 +401,7 @@ CGO_ENABLED=0 go build -trimpath -buildvcs=false -ldflags="-s -w" -o dist/codex-
 dist/codex-router --help
 ```
 
-`quick` 运行脚本语法检查、差异检查及 Go 测试。`full` 另检查 `go vet` 和格式。发布前可按[工作台构建与验收](docs/workbench-delivery.md)运行 `./scripts/verify release`，额外检查嵌入资源和浏览器交互。项目自带的验证脚本或可选 Skill 可能需要自己的语言运行时。历史版本回归见 `tests/legacy/README.md`。
+`quick` 运行脚本语法检查、差异检查及 Go 测试。`full` 另检查 `go vet` 和格式。发布前可按[工作台构建与验收](docs/workbench-delivery.md)运行 `./scripts/verify release`，额外检查内置页面和本机构建包的浏览器交互。项目自带的验证脚本或可选 Skill 可能需要自己的语言运行时。历史版本回归见 `tests/legacy/README.md`。
 
 ## 卸载
 

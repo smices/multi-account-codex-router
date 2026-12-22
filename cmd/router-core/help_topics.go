@@ -359,10 +359,25 @@ var routerTopics = []helpTopic{
 		Forms:   []helpForm{{"", "打印 Router 版本摘要。", "router-version"}},
 	},
 	{
+		Name:    "ui",
+		Group:   "配置与维护",
+		Summary: "查看、热加载或回滚本机工作台界面。",
+		Forms: []helpForm{
+			{"status", "查看登记、启动与运行版本，显示损坏包回退原因。", "ui status"},
+			{"reload", "重新校验并热加载已登记的本机界面。", "ui reload"},
+			{"rollback", "切换到上一版并通知工作台。", "ui rollback"},
+			{"builtin", "恢复 Go 程序内置页面。", "ui builtin"},
+		},
+		Notes: []string{"安装本机源码构建请运行 update ui。热加载不会强制刷新浏览器。"},
+	},
+	{
 		Name:    "update",
 		Group:   "配置与维护",
-		Summary: "更新源码安装的 Router 程序，不更新 Codex CLI。",
-		Forms:   []helpForm{{"", "运行本仓库更新脚本并替换 Router 程序。", "update"}},
-		Notes:   []string{"独立二进制安装请自行替换程序文件。升级 Codex CLI 请运行 codex update。"},
+		Summary: "更新 Router 或仅安装本地构建的工作台界面。",
+		Forms: []helpForm{
+			{"", "运行本仓库更新脚本并替换 Router 程序。", "update"},
+			{"ui", "仅安装程序所在工作副本的前端构建并热加载，无需密钥或发布。", "update ui"},
+		},
+		Notes: []string{"先在可信工作副本的 workbench-ui 运行 npm run build。回滚请用 ui rollback。", "独立二进制安装请自行替换程序文件。升级 Codex CLI 请运行 codex update。"},
 	},
 }

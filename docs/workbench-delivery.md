@@ -2,16 +2,33 @@
 
 [使用说明](workbench.md) · [会话与执行边界](workbench-contract.md)
 
-## 发布路径
+## 本机前端更新
 
-[前端源码](../workbench-ui/src/routes/+page.svelte)使用 SvelteKit、shadcn-svelte 和 Tailwind CSS。静态适配器生成内联页面。[打包脚本](../workbench-ui/scripts/embed.mjs)压缩为 `workbench-ui/embedded.html.gz`，由 [Go 资源包](../resources.go) 编入二进制。压缩包随源码提交，普通 Go 构建、源码安装和运行均无需 Node.js 或 npm。业务项目自身的测试依赖由项目决定。
-
-仅编辑前端时才需要 Node.js 和 npm。从仓库根目录执行以下命令，提交前端源文件、依赖锁和更新后的压缩包。不要提交依赖目录或中间构建目录。
+首次使用这套命令需要包含加载器的 Go 程序。前端开发机在 `workbench-ui` 中运行 `npm ci` 准备依赖。之后可在可信源代码目录直接构建并更新，保存过的本地修改也会包含在内。
 
 ```sh
-(cd workbench-ui && npm ci && npm run check && npm run build)
-scripts/verify full
+(cd workbench-ui && npm run check && npm run update:ui)
+./codex.sh ui status
 ```
+
+[前端源码](../workbench-ui/src/routes/+page.svelte)使用 SvelteKit、shadcn-svelte 和 Tailwind CSS。[打包脚本](../workbench-ui/scripts/embed.mjs)将内联页面和依赖许可压缩为 `workbench-ui/build/workbench.ui`。单独执行 `npm run build` 只生成构建产物，保持正在使用的页面和内置页面不变。`npm run update:ui` 在构建成功后调用 `../codex.sh update ui`。只安装已构建的包、切换版本和运行工作台均无需 Node.js。
+
+[Go 加载器](../cmd/router-core/ui_assets.go)只读取程序所在工作副本的固定构建位置。安装时检查文件类型、所有者、写权限、包格式、API 版本、大小和 SHA-256。压缩包上限为 4 MiB，解压页面上限为 12 MiB。只有显式安装才登记新包，启动和 `ui reload` 都不会扫描下载目录、当前项目或远程地址。仅在自己信任的工作副本中执行构建和安装。摘要用于发现损坏或与本机登记不符的替换，无法认证外部发布者，也无法防止同一系统用户同时改写程序、登记和包。
+
+安装后的压缩包和版本登记保存在 Router 的用户私有目录。通常只保留当前与上一版的引用，以便重启和回滚。Go 在启动或热加载时校验、解压到内存，并同时切换页面和脚本安全策略。正常请求直接使用内存中的页面。磁盘上仍需要压缩包，工作副本的构建目录可以在安装成功后清理。
+
+[本机控制命令](../cmd/router-core/ui_command.go)通过工作台私有 Unix 套接字通知运行中的服务，浏览器没有安装入口。运行 `./codex.sh ui status` 能区分运行版本和下次启动版本。如果现有进程尚不支持热加载，先保留任务，待空闲时再用带加载器的程序启动工作台。
+
+## 更新内置页面
+
+[Go 资源包](../resources.go)仍带有 `workbench-ui/embedded.html.gz`，便于单文件安装、首次启动和故障恢复。仅在有意更新这一基线时才运行以下命令，并单独检查压缩包差异。
+
+```sh
+(cd workbench-ui && npm run build:embedded)
+./scripts/verify release
+```
+
+前端构建目录和依赖目录不提交。涉及不兼容的接口变化时，一并更新加载器和打包脚本的 API 版本，验证新程序的内置页面能独立工作。
 
 ## 实现入口
 
@@ -30,7 +47,7 @@ scripts/verify full
 
 ## 发布前复测
 
-开发机进入 `workbench-ui` 执行 `npm ci`，回到仓库根目录运行 `./scripts/verify release`。需要本机 Chromium 或 Chrome，非标准安装位置可设置 `ROUTER_TEST_CHROME`。Playwright 仅用于开发验收。发布包的运行环境不需要 Node.js。命令会重建内嵌页面并比对构建前后的内容，如有差异，检查新产物后重新运行。
+开发机进入 `workbench-ui` 执行 `npm ci`，回到仓库根目录运行 `./scripts/verify release`。需要本机 Chromium 或 Chrome，非标准安装位置可设置 `ROUTER_TEST_CHROME`。Playwright 仅用于开发验收。发布包的运行环境不需要 Node.js。命令检查普通前端构建未改动内置页面，再分别用内置页面和新生成的本机资源包运行浏览器验收。
 
 浏览器用临时任务库、合成会话和回环测试服务，覆盖配对、状态组合、分页、跨页删除预览、固定表头、键盘、工作流向导、恢复入口与窄屏。删除预览结束后核对全部合成会话仍在。另一组浏览器操作用测试替身连续确认两批删除，核对恰好清理四条合成记录及对应文件，保留活动子会话。Go 测试另外覆盖真实 Git 合并、审核后漂移、模拟节点、回执丢失和队列重启。
 

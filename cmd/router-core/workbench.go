@@ -1,13 +1,9 @@
 package main
 
 import (
-	"bytes"
-	"compress/gzip"
 	"context"
 	"crypto/rand"
-	"crypto/sha256"
 	"crypto/subtle"
-	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -25,51 +21,58 @@ import (
 	"sync"
 	"syscall"
 	"time"
-
-	resources "router.local/core"
 )
 
 const webControl = ".workbench.sock"
 
 type workbench struct {
-	host           string
-	html           []byte
-	policy         string
-	mu             sync.Mutex
-	code, token    string
-	until, expires time.Time
-	attempts       int
-	vault          os.FileInfo
-	plan           *webPlan
-	receipts       []webReceipt
-	projects       map[string]string
-	terminals      []*webTerminal
-	sockets        int
-	stopping       bool
+	host            string
+	uiMu            sync.RWMutex
+	uiID, uiWarning string
+	html            []byte
+	policy          string
+	mu              sync.Mutex
+	code, token     string
+	until, expires  time.Time
+	attempts        int
+	vault           os.FileInfo
+	plan            *webPlan
+	receipts        []webReceipt
+	projects        map[string]string
+	terminals       []*webTerminal
+	sockets         int
+	stopping        bool
 }
 
 func newWorkbench(host string) (*workbench, error) {
-	z, err := gzip.NewReader(bytes.NewReader(resources.Workbench))
+	asset, err := activeUI()
 	if err != nil {
 		return nil, err
 	}
-	defer z.Close()
-	page, err := io.ReadAll(z)
-	if err != nil {
-		return nil, err
-	}
-	// Only the exact scripts that shipped with this binary may run.
-	hashes := ""
-	for _, m := range regexp.MustCompile("(?s)<script[^>]*>(.*?)</script>").FindAllSubmatch(page, -1) {
-		h := sha256.Sum256(m[1])
-		hashes += " 'sha256-" + base64.StdEncoding.EncodeToString(h[:]) + "'"
-	}
-	if hashes == "" {
-		return nil, errors.New("工作台资源不完整")
-	}
-	policy := "default-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'; img-src 'self' data:; connect-src 'self' ws://" + host + "; style-src 'unsafe-inline'; script-src" + hashes
-	return &workbench{host: host, html: page, policy: policy}, nil
+	w := &workbench{host: host}
+	w.setUI(asset)
+	return w, nil
 }
+
+func (w *workbench) setUI(a *uiAsset) {
+	w.uiMu.Lock()
+	defer w.uiMu.Unlock()
+	w.html, w.policy, w.uiID, w.uiWarning = a.html, a.policy(w.host), a.id, a.warning
+}
+
+func (w *workbench) reloadUI() error {
+	s, err := readUISelection()
+	if err != nil {
+		return err
+	}
+	a, err := loadUI(s.Current)
+	if err != nil {
+		return err
+	}
+	w.setUI(a)
+	return nil
+}
+
 func (w *workbench) issue() string {
 	w.mu.Lock()
 	defer w.mu.Unlock()
@@ -127,7 +130,10 @@ func (w *workbench) checkPair(token string, verifyVault bool) bool {
 
 func (w *workbench) ServeHTTP(out http.ResponseWriter, r *http.Request) {
 	out.Header().Set("Cache-Control", "no-store")
-	out.Header().Set("Content-Security-Policy", w.policy)
+	w.uiMu.RLock()
+	page, policy := w.html, w.policy
+	w.uiMu.RUnlock()
+	out.Header().Set("Content-Security-Policy", policy)
 	out.Header().Set("Referrer-Policy", "no-referrer")
 	out.Header().Set("X-Content-Type-Options", "nosniff")
 	origin := "http://" + w.host
@@ -137,7 +143,7 @@ func (w *workbench) ServeHTTP(out http.ResponseWriter, r *http.Request) {
 	}
 	if r.URL.Path == "/" && r.Method == "GET" {
 		out.Header().Set("Content-Type", "text/html; charset=utf-8")
-		_, _ = out.Write(w.html)
+		_, _ = out.Write(page)
 		return
 	}
 	if r.URL.Path == "/api/v1/terminal" {
@@ -289,7 +295,7 @@ func workbenchTaskGroup(phase string, actions []string) string {
 	}
 }
 
-type webReply struct{ URL, Code string }
+type webReply struct{ URL, Code, UI, Warning, Error string }
 
 func serveWebControl(ctx context.Context, l net.Listener, w *workbench, stop context.CancelFunc) {
 	for ctx.Err() == nil {
@@ -301,6 +307,16 @@ func serveWebControl(ctx context.Context, l net.Listener, w *workbench, stop con
 		var op string
 		if json.NewDecoder(io.LimitReader(c, 128)).Decode(&op) == nil {
 			reply := webReply{URL: "http://" + w.host}
+			if op == "ui-reload" || op == "ui-status" {
+				if op == "ui-reload" {
+					if err := w.reloadUI(); err != nil {
+						reply.Error = err.Error()
+					}
+				}
+				w.uiMu.RLock()
+				reply.UI, reply.Warning = w.uiID, w.uiWarning
+				w.uiMu.RUnlock()
+			}
 			if op == "open" {
 				reply.Code = w.issue()
 			}
@@ -327,7 +343,7 @@ func webClient(path, op string) (webReply, error) {
 	if e = json.NewEncoder(c).Encode(op); e != nil {
 		return reply, e
 	}
-	e = json.NewDecoder(io.LimitReader(c, 512)).Decode(&reply)
+	e = json.NewDecoder(io.LimitReader(c, 2048)).Decode(&reply)
 	if e == nil && !regexp.MustCompile(`^http://127\.0\.0\.1:[0-9]+$`).MatchString(reply.URL) {
 		e = errors.New("无效工作台地址")
 	}
@@ -409,13 +425,16 @@ func workbenchCommand(args []string) error {
 	if e != nil {
 		return e
 	}
+	if w.uiWarning != "" {
+		fmt.Fprintln(os.Stderr, "工作台已回退到可用版本。", w.uiWarning, "运行 ui status 查看详情。")
+	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	defer w.stopTerminals()
 	srv := &http.Server{Handler: w, ReadTimeout: 5 * time.Second, WriteTimeout: 2 * time.Minute, IdleTimeout: 45 * time.Second, MaxHeaderBytes: 8192}
 	go serveWebControl(ctx, control, w, stop)
 	go func() { <-ctx.Done(); _ = srv.Close() }()
-	showWeb(webReply{"http://" + w.host, w.issue()}, open)
+	showWeb(webReply{URL: "http://" + w.host, Code: w.issue()}, open)
 	fmt.Println("保持此终端运行 · Ctrl+C 停止 · 重新配对请再次运行 workbench")
 	if e = srv.Serve(listener); e != nil && !errors.Is(e, http.ErrServerClosed) {
 		return e

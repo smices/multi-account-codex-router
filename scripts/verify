@@ -27,10 +27,13 @@ if [[ "$level" == release ]]; then
     npm run check
     before="$(git hash-object embedded.html.gz)"
     npm run build
+    [[ -s build/workbench.ui ]] || { printf 'Missing workbench.ui bundle.\n' >&2; exit 1; }
     if [[ "$before" != "$(git hash-object embedded.html.gz)" ]]; then
-      printf 'The embedded workbench changed. Review the rebuilt asset and repeat verification.\n' >&2
+      printf 'Frontend build unexpectedly modified the embedded fallback.\n' >&2
       exit 1
     fi
   )
-  ROUTER_TEST_BROWSER=1 CGO_ENABLED=0 GOTOOLCHAIN=local go test ./cmd/router-core -count=1 -timeout=120s -run '^TestWorkbenchBrowser$'
+  for use_bundle in 0 1; do
+    ROUTER_TEST_UI="$use_bundle" ROUTER_TEST_BROWSER=1 CGO_ENABLED=0 GOTOOLCHAIN=local go test ./cmd/router-core -count=1 -timeout=120s -run '^TestWorkbenchBrowser$'
+  done
 fi
