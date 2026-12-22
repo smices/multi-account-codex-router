@@ -764,13 +764,19 @@ func nodeRunModelCriteria(repo, prompt string, review bool, deadline time.Time, 
 	}
 	cmd.Stdin = strings.NewReader(prompt)
 	usage := new(nodeUsageWriter)
-	cmd.Stdout, cmd.Stderr = usage, io.Discard
+	failure := new(flowFailureCapture)
+	jsonWriter, stderrWriter := flowFailureWriter(failure)
+	cmd.Stdout, cmd.Stderr = io.MultiWriter(usage, jsonWriter), stderrWriter
 	started := time.Now()
 	if err = cmd.Run(); err != nil {
 		if ctx.Err() != nil {
 			return nil, errors.New("Codex 任务超时")
 		}
-		return nil, errors.New("Codex 进程失败，请检查授权、沙箱和模型可用性")
+		kind, turnFailed := failure.result()
+		return nil, errors.New(nodeFailureReason(kind, turnFailed))
+	}
+	if kind, turnFailed := failure.result(); turnFailed {
+		return nil, errors.New(nodeFailureReason(kind, true))
 	}
 	counts := usage.result()
 	counts["codexStartedMs"], counts["codexEndedMs"] = started.UnixMilli(), time.Now().UnixMilli()
