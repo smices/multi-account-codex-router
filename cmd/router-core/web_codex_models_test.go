@@ -89,3 +89,56 @@ func TestWebModelOptionsRejectsOversizedCache(t *testing.T) {
 		t.Fatalf("model selection without a valid cache was accepted: %v err=%v", args, err)
 	}
 }
+
+func TestWebModelOptionsRouterSharedCacheOnly(t *testing.T) {
+	accountTestHome(t)
+	fixture := filepath.Join(webModelTestHome(t), "models_cache.json")
+	data, e := os.ReadFile(fixture)
+	if e != nil {
+		t.Fatal(e)
+	}
+	shared := filepath.Join(sharedHome(), "models_cache.json")
+	if e = os.MkdirAll(sharedHome(), 0700); e != nil {
+		t.Fatal(e)
+	}
+	if e = os.WriteFile(shared, data, 0600); e != nil {
+		t.Fatal(e)
+	}
+	for _, id := range []int{1, 2, 3} {
+		home := accountHome(id)
+		if e = os.MkdirAll(home, 0700); e != nil {
+			t.Fatal(e)
+		}
+		target := shared
+		if id == 2 {
+			target = filepath.Join("..", "shared", "models_cache.json")
+		}
+		if id == 3 {
+			target = fixture
+		}
+		if e = os.Symlink(target, filepath.Join(home, "models_cache.json")); e != nil {
+			t.Fatal(e)
+		}
+		options := webModelOptions(home)
+		if (len(options) == 1) != (id != 3) {
+			t.Fatalf("unexpected cache decision for fixture %d", id)
+		}
+	}
+	writeTestAccountConfig(t, M{"id": 1, "name": "one", "home": accountHome(1)}, M{"id": 2, "name": "two", "home": accountHome(2)})
+	catalog := webModelCatalog()
+	if len(catalog[1]) != 1 || len(catalog[2]) != 1 {
+		t.Fatal("shared catalog missing")
+	}
+	if _, e = webModelArgs(accountHome(1), webModelChoice{Model: "fixture-model", Effort: "high", Speed: "fast"}); e != nil {
+		t.Fatal(e)
+	}
+	if e = os.Remove(shared); e != nil {
+		t.Fatal(e)
+	}
+	if e = os.Symlink(fixture, shared); e != nil {
+		t.Fatal(e)
+	}
+	if _, err := webModelArgs(accountHome(1), webModelChoice{Model: "fixture-model"}); err == nil {
+		t.Fatal("second link at shared destination followed")
+	}
+}

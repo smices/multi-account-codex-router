@@ -20,11 +20,45 @@ type webModelChoice struct {
 	Speed  string `json:"speed"`
 }
 
-func webModelCache(home string) M {
+// Router links each account to this one shared cache. Read only the
+// fixed destination, never a file named by an arbitrary account symlink.
+func webModelSource(home string) string {
 	if strings.TrimSpace(home) == "" {
-		return nil
+		return ""
 	}
 	path := filepath.Join(home, "models_cache.json")
+	info, err := os.Lstat(path)
+	if err != nil {
+		return ""
+	}
+	if info.Mode().IsRegular() {
+		return path
+	}
+	if info.Mode()&os.ModeSymlink == 0 {
+		return ""
+	}
+	target, e := os.Readlink(path)
+	if e != nil {
+		return ""
+	}
+	if !filepath.IsAbs(target) {
+		target = filepath.Join(home, target)
+	}
+	expected := filepath.Join(sharedHome(), "models_cache.json")
+	if filepath.Clean(target) != expected {
+		return ""
+	}
+	dir, e := os.Lstat(sharedHome())
+	if e != nil || !dir.IsDir() {
+		return ""
+	}
+	return expected
+}
+
+func webModelCache(path string) M {
+	if path == "" {
+		return nil
+	}
 	before, err := os.Lstat(path)
 	if err != nil || !before.Mode().IsRegular() || before.Size() > webModelCacheLimit {
 		return nil
@@ -97,8 +131,12 @@ func webModelSpeeds(model M) []string {
 }
 
 func webModelOptions(home string) []M {
+	return webModelOptionsAt(webModelSource(home))
+}
+
+func webModelOptionsAt(path string) []M {
 	result := []M{}
-	models := list(webModelCache(home)["models"])
+	models := list(webModelCache(path)["models"])
 	if len(models) > 512 {
 		return result
 	}
@@ -169,10 +207,15 @@ func webModelContains(value any, want string) bool {
 
 func webModelCatalog() map[int][]M {
 	models := map[int][]M{}
+	byPath := map[string][]M{}
 	if _, accounts, err := readAccountConfig(); err == nil {
 		for _, a := range accounts[:min(len(accounts), webCodexAccountLimit)] {
 			if !a.Paused && a.ID > 0 && a.Home == accountHome(a.ID) {
-				models[a.ID] = webModelOptions(a.Home)
+				path := webModelSource(a.Home)
+				if _, ok := byPath[path]; !ok {
+					byPath[path] = webModelOptionsAt(path)
+				}
+				models[a.ID] = byPath[path]
 			}
 		}
 	}
