@@ -30,6 +30,122 @@ func workflowFetch(repo, dir string, n int, j workflowJob) error {
 	return nil
 }
 
+// recheckLegacy upgrades only old candidate dependency proofs. It validates
+// every affected bundle in an isolated checkout and updates no job until all
+// candidates pass the same local quick/full checks.
+func (w *workflow) recheckLegacy(dir string) error {
+	expected := ""
+	for i, job := range w.Jobs {
+		if !workflowDependencyFingerprintValid(job.Deps) {
+			continue
+		}
+		if expected == "" {
+			expected = job.Deps
+		} else if expected != job.Deps {
+			return fmt.Errorf("现有候选的依赖环境在第 %d 项与其他步骤不一致", i+1)
+		}
+	}
+	updates := map[int]string{}
+	for i, job := range w.Jobs {
+		if job.SHA == "" || workflowDependencyFingerprintValid(job.Deps) {
+			continue
+		}
+		if !gitRevision.MatchString(job.SHA) || !gitRevision.MatchString(job.Parent) {
+			return fmt.Errorf("第 %d 项候选的提交或父版本记录无效", i+1)
+		}
+		bundle, err := workflowBundle(dir, stepFile(i+1), job.Checksum)
+		if err != nil {
+			return fmt.Errorf("第 %d 项候选包校验失败：%w", i+1, err)
+		}
+		temp, err := os.MkdirTemp("", "router-legacy-recheck-")
+		if err != nil {
+			return err
+		}
+		repo := filepath.Join(temp, "candidate")
+		checkErr := nodeCheckout(repo, bundle, job.SHA)
+		if checkErr == nil {
+			var tip, parent string
+			tip, checkErr = nodeGitText(repo, "rev-parse", "HEAD")
+			if checkErr == nil && tip != job.SHA {
+				checkErr = errors.New("检出 SHA 与候选记录不一致")
+			}
+			if checkErr == nil {
+				parent, checkErr = nodeGitText(repo, "rev-parse", "HEAD^")
+				if checkErr == nil && parent != job.Parent {
+					checkErr = errors.New("候选父提交与记录不一致")
+				}
+			}
+		}
+		if checkErr == nil {
+			changed, changedErr := nodeProtectedChanged(repo, job.Parent)
+			if changedErr != nil {
+				checkErr = changedErr
+			} else if changed {
+				checkErr = errors.New("候选修改了受保护的依赖或验证文件")
+			}
+		}
+		method := ""
+		if checkErr == nil {
+			method, checkErr = nodePrepare(repo, w.Spec.Offline)
+		}
+		deps := ""
+		if checkErr == nil {
+			deps, checkErr = nodeEnvironmentFingerprint(repo, w.Spec.Offline, method)
+		}
+		if checkErr == nil {
+			checkErr = nodeRequireClean(repo)
+		}
+		for _, level := range []string{"quick", "full"} {
+			if checkErr != nil {
+				break
+			}
+			before, fingerprintErr := nodeFingerprint(repo)
+			if fingerprintErr != nil {
+				checkErr = fingerprintErr
+				break
+			}
+			if checkErr = nodeVerify(repo, level); checkErr != nil {
+				break
+			}
+			after, fingerprintErr := nodeFingerprint(repo)
+			if fingerprintErr != nil || before != after {
+				checkErr = errors.New("验证期间候选文件发生变化")
+				break
+			}
+			verifiedDeps, fingerprintErr := nodeEnvironmentFingerprint(repo, w.Spec.Offline, method)
+			if fingerprintErr != nil || verifiedDeps != deps {
+				checkErr = errors.New("验证期间依赖环境发生变化")
+				break
+			}
+			if checkErr = nodeRequireClean(repo); checkErr != nil {
+				break
+			}
+		}
+		if checkErr == nil {
+			tip, tipErr := nodeGitText(repo, "rev-parse", "HEAD")
+			parent, parentErr := nodeGitText(repo, "rev-parse", "HEAD^")
+			if tipErr != nil || parentErr != nil || tip != job.SHA || parent != job.Parent {
+				checkErr = errors.New("复验期间候选提交或父版本发生变化")
+			}
+		}
+		if removeErr := os.RemoveAll(temp); checkErr == nil && removeErr != nil {
+			checkErr = removeErr
+		}
+		if checkErr != nil {
+			return fmt.Errorf("第 %d 项旧候选复验失败：%w", i+1, checkErr)
+		}
+		if expected != "" && expected != deps {
+			return fmt.Errorf("第 %d 项旧候选依赖环境与其他步骤不一致", i+1)
+		}
+		expected = deps
+		updates[i] = deps
+	}
+	for i, deps := range updates {
+		w.Jobs[i].Deps = deps
+	}
+	return nil
+}
+
 // Join just the requested heads, never the caller's checkout. The resulting
 // bundle is also the actual input consumed by downstream development.
 func (w *workflow) combine(dir string, needs []int, final bool) (string, []byte, error) {
@@ -76,11 +192,28 @@ func (w *workflow) combine(dir string, needs []int, final bool) (string, []byte,
 		return "", nil, e
 	}
 	if final {
-		if _, e = nodePrepare(repo, w.Spec.Offline); e != nil {
-			return "", nil, e
+		method, prepareErr := nodePrepare(repo, w.Spec.Offline)
+		if prepareErr != nil {
+			return "", nil, prepareErr
+		}
+		deps, fingerprintErr := nodeEnvironmentFingerprint(repo, w.Spec.Offline, method)
+		if fingerprintErr != nil {
+			return "", nil, fingerprintErr
+		}
+		for i, job := range w.Jobs {
+			if !workflowDependencyFingerprintValid(job.Deps) {
+				return "", nil, fmt.Errorf("第 %d 项候选的依赖证据为旧格式或缺失，无法确认环境一致，请重新创建候选", i+1)
+			}
+			if job.Deps != deps {
+				return "", nil, fmt.Errorf("最终联合验证依赖环境与第 %d 项候选阶段不一致（锁文件、准备脚本或工具链版本不同）", i+1)
+			}
 		}
 		if e = nodeVerify(repo, "full"); e != nil {
 			return "", nil, errors.New("联合完整验证失败，请核对各项组合后再重验")
+		}
+		verifiedDeps, verifyFingerprintErr := nodeEnvironmentFingerprint(repo, w.Spec.Offline, method)
+		if verifyFingerprintErr != nil || verifiedDeps != deps {
+			return "", nil, errors.New("联合验证期间依赖环境发生变化")
 		}
 		if nodeRequireClean(repo) != nil {
 			return "", nil, errors.New("联合验证修改了文件，无法交付")

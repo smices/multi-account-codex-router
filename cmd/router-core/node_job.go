@@ -19,7 +19,13 @@ import (
 )
 
 var nodeSecretPattern = regexp.MustCompile(`(?i)-----BEGIN (?:[A-Z0-9 ]+ )?PRIVATE KEY-----|(?:sk-|ghp_|github_pat_|AKIA)[A-Za-z0-9_-]{16,}|(?:password|api[_-]?key|access[_-]?token)\s*[:=]\s*["']?[A-Za-z0-9_+/.-]{12,}`)
-var nodeProtectedPaths = []string{"scripts/verify", "scripts/agent-setup", "package-lock.json", "uv.lock", ":(glob)**/package-lock.json", ":(glob)**/uv.lock"}
+var nodeProtectedPaths = []string{
+	"scripts/verify", "scripts/agent-setup",
+	"package.json", ":(glob)**/package.json", "package-lock.json", ":(glob)**/package-lock.json", ":(glob)**/pnpm-lock.yaml", ":(glob)**/yarn.lock",
+	"uv.lock", ":(glob)**/uv.lock", "pyproject.toml", ":(glob)**/pyproject.toml", "requirements.txt", ":(glob)**/requirements.txt",
+	"Pipfile.lock", ":(glob)**/Pipfile.lock", "poetry.lock", ":(glob)**/poetry.lock",
+	"go.mod", ":(glob)**/go.mod", "go.sum", ":(glob)**/go.sum", "Cargo.toml", ":(glob)**/Cargo.toml", "Cargo.lock", ":(glob)**/Cargo.lock",
+}
 
 func nodeGit(repo string, args ...string) ([]byte, error) {
 	full := []string{"-c", "core.hooksPath=/dev/null", "-c", "gc.auto=0", "-c", "maintenance.auto=false", "-c", "commit.gpgsign=false", "-c", "user.name=Router Worker", "-c", "user.email=worker@localhost"}
@@ -411,7 +417,11 @@ func nodeJobAs(req M, blob []byte, workspace, account string) (M, []byte, error)
 		} else if base != sha {
 			return nil, nil, errors.New("开发基准不一致")
 		}
-		deps, e := nodePrepare(repo, offline)
+		method, e := nodePrepare(repo, offline)
+		if e != nil {
+			return nil, nil, e
+		}
+		deps, e := nodeEnvironmentFingerprint(repo, offline, method)
 		if e != nil {
 			return nil, nil, e
 		}
@@ -485,7 +495,11 @@ func nodeJobAs(req M, blob []byte, workspace, account string) (M, []byte, error)
 	if err != nil || changed {
 		return nil, nil, errors.New("依赖或验证入口已变化")
 	}
-	deps, err := nodePrepare(repo, offline)
+	method, err := nodePrepare(repo, offline)
+	if err != nil {
+		return nil, nil, err
+	}
+	deps, err := nodeEnvironmentFingerprint(repo, offline, method)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -519,13 +533,14 @@ func nodeJobAs(req M, blob []byte, workspace, account string) (M, []byte, error)
 		}
 		report = M{"pass": true, "findings": []any{}}
 	} else {
-		prompt := "仅只读审查 git diff HEAD^ HEAD 的改动，核对以下需求，不修改代码。未满足需求或无法确认时 pass=false，禁止返回机密信息。\n" + str(req["goal"])
+		criteria := workflowCriteria(req["criteria"])
+		prompt := nodeWorkflowReviewPrompt(str(req["goal"]), criteria)
 		deadline := time.Now().Add(20 * time.Minute)
 		reviewer := str(req["reviewer"])
 		if account == "" {
-			report, err = nodeAudit(repo, prompt, reviewer, deadline)
+			report, err = nodeAuditCriteria(repo, prompt, reviewer, deadline, criteria)
 		} else if reviewer == "" || reviewer == "codex" {
-			report, err = nodeRunModel(repo, prompt, true, deadline, account)
+			report, err = nodeRunModelCriteria(repo, prompt, true, deadline, account, criteria)
 		} else {
 			return nil, nil, errors.New("本机指定账号仅支持 Codex 审核")
 		}
@@ -537,18 +552,27 @@ func nodeJobAs(req M, blob []byte, workspace, account string) (M, []byte, error)
 	if err != nil || before != after {
 		return nil, nil, errors.New("审查或验证改变了被审内容")
 	}
-	passed, findings, err := nodeValidateReview(report)
+	criteria := workflowCriteria(req["criteria"])
+	passed, findings, checks, err := nodeWorkflowReview(report, criteria, sha, true)
 	if err != nil {
 		return nil, nil, err
 	}
+	if offline && len(criteria) > 0 {
+		checks = nodeWorkflowSyntheticChecks(criteria, sha, "离线演练 fixture.txt 为 ready，候选完整验证成功")
+		passed = true
+	}
 	details := nodeSanitized(findings)
 	return addNodeUsage(nil, report, M{"sha": sha, "full": true, "deps": deps, "passed": passed,
-		"findings": len(findings), "details": details}), nil, nil
+		"findings": len(findings), "details": details, "checks": checks}), nil, nil
 }
 
 func nodeAudit(repo, prompt, reviewer string, deadline time.Time) (M, error) {
+	return nodeAuditCriteria(repo, prompt, reviewer, deadline, nil)
+}
+
+func nodeAuditCriteria(repo, prompt, reviewer string, deadline time.Time, criteria []string) (M, error) {
 	if reviewer == "" || reviewer == "codex" {
-		return nodeRunModel(repo, prompt, true, deadline, "")
+		return nodeRunModelCriteria(repo, prompt, true, deadline, "", criteria)
 	}
 	if !regexp.MustCompile(`^deepseek/[A-Za-z0-9._-]+$`).MatchString(reviewer) {
 		return nil, errors.New("不支持的审核模型")
@@ -556,9 +580,7 @@ func nodeAudit(repo, prompt, reviewer string, deadline time.Time) (M, error) {
 	if nodeDoctor(false)["deepseek_auth"] != true {
 		return nil, errors.New("DeepSeek 尚未配置")
 	}
-	schema := M{"type": "object", "additionalProperties": false, "required": []string{"pass", "findings"},
-		"properties": M{"pass": M{"type": "boolean"}, "findings": M{"type": "array", "items": M{"type": "object", "additionalProperties": false,
-			"required": []string{"severity", "detail"}, "properties": M{"severity": M{"type": "string", "enum": []string{"critical", "high", "medium", "low"}}, "detail": M{"type": "string"}}}}}}
+	schema := nodeWorkflowReviewSchema(criteria)
 	encoded, err := json.Marshal(schema)
 	if err != nil {
 		return nil, err
@@ -641,6 +663,10 @@ func nodeSanitized(findings []any) []any {
 }
 
 func nodeRunModel(repo, prompt string, review bool, deadline time.Time, account string) (M, error) {
+	return nodeRunModelCriteria(repo, prompt, review, deadline, account, nil)
+}
+
+func nodeRunModelCriteria(repo, prompt string, review bool, deadline time.Time, account string, criteria []string) (M, error) {
 	if time.Now().After(deadline) {
 		return nil, errors.New("超出任务时限")
 	}
@@ -656,10 +682,7 @@ func nodeRunModel(repo, prompt string, review bool, deadline time.Time, account 
 	args := []string{"-a", "never", "exec", "--ephemeral", "--json", "--sandbox", "workspace-write"}
 	if review {
 		args[len(args)-1] = "read-only"
-		schema := M{"type": "object", "additionalProperties": false,
-			"required": []string{"pass", "findings"},
-			"properties": M{"pass": M{"type": "boolean"}, "findings": M{"type": "array", "items": M{"type": "object", "additionalProperties": false,
-				"required": []string{"severity", "detail"}, "properties": M{"severity": M{"type": "string", "enum": []string{"critical", "high", "medium", "low"}}, "detail": M{"type": "string"}}}}}}
+		schema := nodeWorkflowReviewSchema(criteria)
 		schemaBytes, _ := json.Marshal(schema)
 		schemaPath := filepath.Join(tmp, "schema.json")
 		resultPath := filepath.Join(tmp, "result.json")

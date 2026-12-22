@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"time"
 )
 
 func checkWorkflowProject(root, head string) error {
@@ -25,6 +26,9 @@ func checkWorkflowProject(root, head string) error {
 	return nil
 }
 func workflowSubmitPlan(spec workflowSpec) (string, func() (string, error), error) {
+	return workflowSubmitPlanAs(spec, workflowSubmission{})
+}
+func workflowSubmitPlanAs(spec workflowSpec, submission workflowSubmission) (string, func() (string, error), error) {
 	if !isUnlocked() {
 		return "", nil, errLocked
 	}
@@ -43,7 +47,10 @@ func workflowSubmitPlan(spec workflowSpec) (string, func() (string, error), erro
 	if e != nil {
 		return "", nil, e
 	}
-	id := randomHex(8)
+	id, e := submission.bind(root, head, binding, spec)
+	if e != nil {
+		return "", nil, e
+	}
 	where := map[string]string{"local": "本机队列", "hybrid": "本机调度，跨机执行", "fleet": "常驻双机队列"}[spec.Executor]
 	roles := func(host string, n int) string {
 		if host != "" {
@@ -88,6 +95,9 @@ func workflowSubmitPlan(spec workflowSpec) (string, func() (string, error), erro
 	}
 	for i, step := range spec.Steps {
 		fmt.Fprintf(&summary, "\n%d. %s", i+1, webFleetSafeText(step.Goal, 1000))
+		for _, criterion := range step.Criteria {
+			fmt.Fprintf(&summary, "\n  · %s", webFleetSafeText(criterion, 500))
+		}
 		if len(step.Needs) > 0 {
 			fmt.Fprintf(&summary, " · 依赖 %v", step.Needs)
 		}
@@ -103,6 +113,11 @@ func workflowSubmitPlan(spec workflowSpec) (string, func() (string, error), erro
 		if e != nil || binding != current {
 			return "", errors.New("机器登记已变化，请重新预览")
 		}
+		release, prior, err := submission.reserve(id, root, head, binding, spec)
+		if err != nil || prior != "" {
+			return prior, err
+		}
+		defer release()
 		source := clusterSource
 		if spec.Offline {
 			source = clusterFixture
@@ -138,6 +153,9 @@ func workflowControlPlan(action, id string, step int) (string, func() (string, e
 	}
 	if top, e := repoTop(); e != nil || w.Root != top {
 		return "", nil, errors.New("请在原项目处理此工作流")
+	}
+	if op := strings.TrimPrefix(action, "workflow-"); workflowActions[op] != "" {
+		return workflowChangePlan(w, op)
 	}
 	digestState := func(w *workflow) string { b, _ := json.Marshal(w); return digest(string(b)) }
 	before := digestState(w)
@@ -231,9 +249,7 @@ func workflowControlPlan(action, id string, step int) (string, func() (string, e
 				return "", loadErr
 			}
 			if err = cur.send(body); err == nil {
-				if err = cur.syncRemote(false); err == nil {
-					err = s.acknowledge(cur)
-				}
+				err = s.acknowledge(cur)
 				if err == nil {
 					return "已核对原编号和常驻队列回执。", nil
 				}
@@ -275,6 +291,13 @@ func workflowRefresh(id string) error {
 		return errLocked
 	}
 	s := workflowStore{}
+	snapshot, e := s.read(id)
+	if e != nil {
+		return e
+	}
+	if snapshot.Spec.Executor != "fleet" || snapshot.Withdrawn {
+		return nil
+	}
 	unlock, e := s.lock(id)
 	if e != nil {
 		return e
@@ -309,16 +332,34 @@ func workflowView(w *workflow) M {
 	for _, v := range list(obj(m["spec"])["steps"]) {
 		step := obj(v)
 		step["goal"] = webFleetSafeText(str(step["goal"]), 1000)
+		for i, v := range list(step["criteria"]) {
+			list(step["criteria"])[i] = webFleetSafeText(str(v), 500)
+		}
 	}
-	for _, v := range list(m["jobs"]) {
+	for i, v := range list(m["jobs"]) {
 		job := obj(v)
+		j := w.Jobs[i]
+		if j.Phase == "running" && len(j.Attempts) > 0 {
+			a := j.Attempts[len(j.Attempts)-1]
+			if a.Status == "running" && a.At > 0 {
+				// Fleet snapshots can lag. Measure only up to the most
+				// recent acknowledgement, not the browser's local clock.
+				at := time.Now().Unix()
+				if w.Spec.Executor == "fleet" {
+					at = max(w.Updated, a.At)
+				}
+				job["progress"] = M{"stage": a.Stage, "started": a.At, "updated": max(a.At, w.Updated), "elapsed": max(int64(0), at-a.At), "attempt": len(j.Attempts), "round": len(j.Attempts)}
+			}
+		}
 		for _, k := range []string{"source", "receipt", "checksum", "deps"} {
 			delete(job, k)
 		}
 		job["reason"] = webFleetSafeText(str(job["reason"]), 180)
+		redactWorkflowEvidence(job, "findings")
 		for _, a := range list(job["attempts"]) {
 			event := obj(a)
 			event["reason"] = webFleetSafeText(str(event["reason"]), 180)
+			redactWorkflowEvidence(event, "review")
 		}
 	}
 	m["reason"] = webFleetSafeText(w.Reason, 200)
@@ -330,8 +371,11 @@ func (w *workbench) workflowState(state M) {
 		return
 	}
 	// Listing local work must never trigger a remote connection.
-	if nodes, e := registeredNames(); e == nil {
-		state["workflowNodes"] = nodes
+	viewer := state["readOnly"] == true
+	if !viewer {
+		if nodes, e := registeredNames(); e == nil {
+			state["workflowNodes"] = nodes
+		}
 	}
 	if !existsEntry((workflowStore{}).folder("")) {
 		return
@@ -344,17 +388,26 @@ func (w *workbench) workflowState(state M) {
 	out := []M{}
 	for i := len(rows) - 1; i >= 0; i-- {
 		row := workflowView(rows[i])
-		row["projectId"] = w.rememberProject(rows[i].Root)
+		if !viewer {
+			row["projectId"] = w.rememberProject(rows[i].Root)
+		}
+		row["storageBytes"] = (workflowStore{}).usage(rows[i].ID)
 		out = append(out, row)
 	}
 	state["workflows"] = out
 }
 func workflowCommand(a []string) error {
 	if len(a) == 0 {
-		return errors.New("请使用 workflow submit|status|advance|retry|resend|receive，详见 help workflow")
+		return errors.New("请使用 workflow submit、status、pause、resume 等命令，详见 help workflow")
 	}
 	if !isUnlocked() {
 		return errLocked
+	}
+	if a[0] == "storage" && len(a) == 1 {
+		return storageReport()
+	}
+	if a[0] == "prune" {
+		return workflowPrune(a)
 	}
 	exec := len(a) > 1 && a[len(a)-1] == "--execute"
 	if exec {
@@ -384,7 +437,14 @@ func workflowCommand(a []string) error {
 	var run func() (string, error)
 	var err error
 	switch {
-	case a[0] == "submit" && len(a) == 2:
+	case a[0] == "submit" && (len(a) == 2 || len(a) == 4 && a[2] == "--id"):
+		sub := workflowSubmission{path: a[1], execute: exec}
+		if len(a) == 4 {
+			sub.id = a[3]
+			if sub.id == "" {
+				return errors.New("请提供请求编号")
+			}
+		}
 		f, e := os.Open(a[1])
 		if e != nil {
 			return errors.New("无法读取计划文件")
@@ -400,14 +460,14 @@ func workflowCommand(a []string) error {
 		if d.Decode(&spec) != nil || d.Decode(&struct{}{}) != io.EOF {
 			return errors.New("工作流 JSON 格式不正确")
 		}
-		summary, run, err = workflowSubmitPlan(spec)
+		summary, run, err = workflowSubmitPlanAs(spec, sub)
 	case a[0] == "rehearse" && len(a) <= 2:
 		executor := "local"
 		if len(a) == 2 {
 			executor = a[1]
 		}
 		summary, run, err = workflowSubmitPlan(workflowSpec{Executor: executor, Offline: true, Mode: "custom", Limit: 2, Steps: []workflowStep{{Goal: "A"}, {Goal: "B", Needs: []int{1}}, {Goal: "C", Needs: []int{1}}, {Goal: "D", Needs: []int{2, 3}}}})
-	case len(a) == 2 && slices.Contains([]string{"advance", "retry", "resend", "receive"}, a[0]):
+	case len(a) == 2 && (slices.Contains([]string{"advance", "retry", "resend", "receive"}, a[0]) || workflowActions[a[0]] != ""):
 		summary, run, err = workflowControlPlan("workflow-"+a[0], a[1], 0)
 	default:
 		return errors.New("参数错误，请查看 help workflow")
@@ -424,4 +484,22 @@ func workflowCommand(a []string) error {
 		return e
 	}
 	return nil
+}
+
+func redactWorkflowEvidence(row M, findings string) {
+	for _, v := range list(row[findings]) {
+		f := obj(v)
+		if f != nil {
+			f["detail"] = webFleetSafeText(str(f["detail"]), 400)
+		}
+	}
+	for _, v := range list(row["checks"]) {
+		check := obj(v)
+		if check == nil {
+			continue
+		}
+		for _, k := range []string{"criterion", "evidence"} {
+			check[k] = webFleetSafeText(str(check[k]), 500)
+		}
+	}
 }

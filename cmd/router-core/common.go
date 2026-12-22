@@ -7,9 +7,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
+	"regexp"
 	resources "router.local/core"
 	"strconv"
 	"strings"
@@ -159,4 +161,28 @@ func presetData(name string) ([]byte, error) {
 		return nil, errors.New("非法预设名")
 	}
 	return resources.Files.ReadFile("presets/sol-luna/" + name)
+}
+
+var sha256Pattern = regexp.MustCompile(`^[0-9a-f]{64}$`)
+
+func readOwnedFile(path string, max int64, private bool) ([]byte, error) {
+	bad := errors.New("文件不存在、类型或权限异常")
+	st, err := os.Lstat(path)
+	if err != nil || !st.Mode().IsRegular() || st.Size() > max || st.Mode().Perm()&0022 != 0 || st.Sys().(*syscall.Stat_t).Uid != uint32(os.Getuid()) || private && st.Mode().Perm()&0077 != 0 {
+		return nil, bad
+	}
+	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return nil, bad
+	}
+	defer f.Close()
+	now, err := f.Stat()
+	if err != nil || !os.SameFile(st, now) {
+		return nil, bad
+	}
+	b, err := io.ReadAll(io.LimitReader(f, max+1))
+	if err != nil || int64(len(b)) != st.Size() || int64(len(b)) > max {
+		return nil, bad
+	}
+	return b, nil
 }

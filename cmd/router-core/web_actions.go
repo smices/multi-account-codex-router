@@ -124,7 +124,7 @@ func webOperation(r webRequest) (string, func() (string, error), error) {
 	switch r.Action {
 	case "workflow-submit":
 		return workflowSubmitPlan(r.Workflow)
-	case "workflow-receive", "workflow-advance", "workflow-retry", "workflow-resend":
+	case "workflow-receive", "workflow-advance", "workflow-retry", "workflow-resend", "workflow-pause", "workflow-resume", "workflow-cancel", "workflow-delete", "workflow-upgrade":
 		return workflowControlPlan(r.Action, r.Target, r.Step)
 	case "delete", "purge", "cleanup":
 		if r.Action == "purge" && r.Task == "" {

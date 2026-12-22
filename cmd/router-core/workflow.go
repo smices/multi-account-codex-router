@@ -14,8 +14,9 @@ import (
 // Dependencies are one-based and always point backwards. This keeps both
 // interactive plans and the wire format topologically ordered.
 type workflowStep struct {
-	Goal  string `json:"goal"`
-	Needs []int  `json:"needs,omitempty"`
+	Goal     string   `json:"goal"`
+	Needs    []int    `json:"needs,omitempty"`
+	Criteria []string `json:"criteria,omitempty"`
 }
 type workflowSpec struct {
 	Mode      string         `json:"mode"`
@@ -79,6 +80,21 @@ func (s *workflowSpec) normalize() error {
 		if !validGoal(step.Goal) {
 			return fmt.Errorf("请填写第 %d 项的目标和验收要求，限 500 个可打印字符", i+1)
 		}
+		if len(step.Criteria) > 10 {
+			return fmt.Errorf("第 %d 项最多 10 条验收条件", i+1)
+		}
+		seenCriteria := map[string]bool{}
+		for k, c := range step.Criteria {
+			c = strings.TrimSpace(c)
+			if !validGoal(c) || len([]rune(c)) > 240 || seenCriteria[c] {
+				return fmt.Errorf("第 %d 项的验收条件需非空、不重复且每条不超过 240 字", i+1)
+			}
+			seenCriteria[c] = true
+			if s.Offline {
+				c = fmt.Sprintf("演练验收 %d", k+1)
+			}
+			step.Criteria[k] = c
+		}
 		if s.Offline {
 			step.Goal = fmt.Sprintf("离线演练 %d", i+1)
 		}
@@ -109,52 +125,70 @@ func (s *workflowSpec) normalize() error {
 	return nil
 }
 
+type workflowFinding struct {
+	Severity string `json:"severity"`
+	Detail   string `json:"detail"`
+}
+type workflowCheck struct {
+	Criterion string `json:"criterion"`
+	SHA       string `json:"sha"`
+	Status    string `json:"status"`
+	Evidence  string `json:"evidence"`
+}
 type workflowEvent struct {
-	Stage  string `json:"stage"`
-	At     int64  `json:"at"`
-	End    int64  `json:"end,omitempty"`
-	Status string `json:"status"`
-	Reason string `json:"reason,omitempty"`
-	ID     string `json:"id"`
-	Tokens int    `json:"tokens,omitempty"`
+	Review []workflowFinding `json:"review,omitempty"`
+	Checks []workflowCheck   `json:"checks,omitempty"`
+	SHA    string            `json:"sha,omitempty"`
+	Stage  string            `json:"stage"`
+	At     int64             `json:"at"`
+	End    int64             `json:"end,omitempty"`
+	Status string            `json:"status"`
+	Reason string            `json:"reason,omitempty"`
+	ID     string            `json:"id"`
+	Tokens int               `json:"tokens,omitempty"`
 }
 type workflowJob struct {
-	Phase     string          `json:"phase"`
-	Parent    string          `json:"parent,omitempty"`
-	Source    string          `json:"source,omitempty"`
-	SHA       string          `json:"sha,omitempty"`
-	Checksum  string          `json:"checksum,omitempty"`
-	Deps      string          `json:"deps,omitempty"`
-	Dev       int             `json:"dev,omitempty"`
-	Review    int             `json:"review,omitempty"`
-	Developer string          `json:"developer,omitempty"`
-	Reviewer  string          `json:"reviewer,omitempty"`
-	Tokens    int             `json:"tokens,omitempty"`
-	Attempts  []workflowEvent `json:"attempts,omitempty"`
-	Reason    string          `json:"reason,omitempty"`
-	Failures  int             `json:"failures,omitempty"`
-	Receipt   string          `json:"receipt,omitempty"`
-	Revise    bool            `json:"revise,omitempty"`
-	Feedback  []string        `json:"feedback,omitempty"`
+	Findings  []workflowFinding `json:"findings,omitempty"`
+	Checks    []workflowCheck   `json:"checks,omitempty"`
+	Phase     string            `json:"phase"`
+	Parent    string            `json:"parent,omitempty"`
+	Source    string            `json:"source,omitempty"`
+	SHA       string            `json:"sha,omitempty"`
+	Checksum  string            `json:"checksum,omitempty"`
+	Deps      string            `json:"deps,omitempty"`
+	Dev       int               `json:"dev,omitempty"`
+	Review    int               `json:"review,omitempty"`
+	Developer string            `json:"developer,omitempty"`
+	Reviewer  string            `json:"reviewer,omitempty"`
+	Tokens    int               `json:"tokens,omitempty"`
+	Attempts  []workflowEvent   `json:"attempts,omitempty"`
+	Reason    string            `json:"reason,omitempty"`
+	Failures  int               `json:"failures,omitempty"`
+	Receipt   string            `json:"receipt,omitempty"`
+	Revise    bool              `json:"revise,omitempty"`
+	Feedback  []string          `json:"feedback,omitempty"`
 }
 type workflow struct {
-	ID       string        `json:"id"`
-	Spec     workflowSpec  `json:"spec"`
-	Jobs     []workflowJob `json:"jobs"`
-	Root     string        `json:"root,omitempty"`
-	Release  string        `json:"release"`
-	Binding  string        `json:"binding,omitempty"`
-	Base     string        `json:"base"`
-	Digest   string        `json:"digest"`
-	Created  int64         `json:"created"`
-	Updated  int64         `json:"updated"`
-	Next     int64         `json:"next,omitempty"`
-	Phase    string        `json:"phase"`
-	Reason   string        `json:"reason,omitempty"`
-	SHA      string        `json:"sha,omitempty"`
-	Checksum string        `json:"checksum,omitempty"`
-	Verified int64         `json:"verified,omitempty"`
-	Imported bool          `json:"imported,omitempty"`
+	Withdrawn bool          `json:"withdrawn,omitempty"`
+	Legacy    bool          `json:"legacy,omitempty"`
+	Pending   string        `json:"pending,omitempty"`
+	ID        string        `json:"id"`
+	Spec      workflowSpec  `json:"spec"`
+	Jobs      []workflowJob `json:"jobs"`
+	Root      string        `json:"root,omitempty"`
+	Release   string        `json:"release"`
+	Binding   string        `json:"binding,omitempty"`
+	Base      string        `json:"base"`
+	Digest    string        `json:"digest"`
+	Created   int64         `json:"created"`
+	Updated   int64         `json:"updated"`
+	Next      int64         `json:"next,omitempty"`
+	Phase     string        `json:"phase"`
+	Reason    string        `json:"reason,omitempty"`
+	SHA       string        `json:"sha,omitempty"`
+	Checksum  string        `json:"checksum,omitempty"`
+	Verified  int64         `json:"verified,omitempty"`
+	Imported  bool          `json:"imported,omitempty"`
 }
 type workflowStore struct{ pair M }
 
@@ -196,7 +230,11 @@ func (s workflowStore) read(id string) (*workflow, error) {
 	if e != nil {
 		return nil, e
 	}
-	return decodeWorkflow(id, m["workflow"])
+	w, e := decodeWorkflow(id, m["workflow"])
+	if e == nil {
+		w.Pending = s.pending(w)
+	}
+	return w, e
 }
 func decodeWorkflow(id string, v any) (*workflow, error) {
 	var w workflow
@@ -252,6 +290,7 @@ func (s workflowStore) list() ([]*workflow, error) {
 			if e != nil || key != k {
 				return errors.New("工作流索引无效")
 			}
+			w.Pending = s.pending(w)
 			rows = append(rows, w)
 			return nil
 		})
@@ -283,6 +322,9 @@ func (s workflowStore) create(w *workflow, body []byte) error {
 		return e
 	}
 	defer unlock()
+	if existsEntry(filepath.Join(s.folder(w.ID), ".deleted")) {
+		return errors.New("工作流已删除，请使用新请求编号")
+	}
 	f := filepath.Join(s.folder(w.ID), "source.bundle")
 	if existsEntry(f) {
 		old, e := s.read(w.ID)

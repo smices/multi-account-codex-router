@@ -113,7 +113,7 @@ func nodeCommand(args []string) error {
 	}
 	size := int64(req["size"].(float64))
 	want := str(req["sum"])
-	if !regexp.MustCompile(`^[0-9a-f]{64}$`).MatchString(want) {
+	if !sha256Pattern.MatchString(want) {
 		return nodeFrameResponse(os.Stdout, M{"error": "传输校验失败"}, nil)
 	}
 	body := make([]byte, int(size))
@@ -142,7 +142,7 @@ func nodeCommand(args []string) error {
 
 func nodeReadOnlyOperation(op string) bool {
 	switch op {
-	case "doctor", "fleet-probe", "fleet-status", "fleet-result", "fleet-enqueue", "fleet-workflow-status", "fleet-workflow-result", "fleet-workflow-submit", "fleet-workflow-retry":
+	case "doctor", "fleet-probe", "fleet-status", "fleet-result", "fleet-enqueue", "fleet-workflow-status", "fleet-workflow-result", "fleet-workflow-submit", "fleet-workflow-retry", "fleet-workflow-control":
 		return true
 	default:
 		return false

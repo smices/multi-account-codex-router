@@ -49,6 +49,9 @@ func (s workflowStore) run(id string) error {
 	return s.runLocked(w)
 }
 func (s workflowStore) runLocked(w *workflow) error {
+	if stopped, err := s.stopAtBoundary(w); err != nil || stopped {
+		return err
+	}
 	if !w.active() || w.Next > time.Now().Unix() {
 		return nil
 	}
@@ -56,7 +59,7 @@ func (s workflowStore) runLocked(w *workflow) error {
 		return errors.New("工作流调度归属不一致")
 	}
 	if w.Release != clusterRelease() {
-		w.Phase, w.Reason = "blocked", "程序已更新，请核对后按新版本创建工作流"
+		w.Phase, w.Reason = "blocked", "程序已更新。请核对并升级工作流，确认后恢复"
 		return s.save(w)
 	}
 	if s.pair == nil {
@@ -96,7 +99,7 @@ func (s workflowStore) tick() (string, error) {
 		if !w.active() || s.pair == nil && w.Spec.Executor == "fleet" {
 			continue
 		}
-		if w.Next > time.Now().Unix() {
+		if w.Pending == "" && w.Next > time.Now().Unix() {
 			waiting = "工作流等待资源"
 			continue
 		}
@@ -131,6 +134,9 @@ func workflowNodeControl(req M, body []byte) (M, []byte, error) {
 		return nil, nil, errors.New("工作流编号无效")
 	}
 	op := str(req["op"])
+	if op == "fleet-workflow-control" {
+		return s.controlRPC(id, req)
+	}
 	if op == "fleet-workflow-submit" {
 		var spec workflowSpec
 		if req["release"] != clusterRelease() || unpackRow(req["spec"], &spec) != nil || spec.Executor != "fleet" {
@@ -148,7 +154,12 @@ func workflowNodeControl(req M, body []byte) (M, []byte, error) {
 		if e = s.create(w, body); e != nil {
 			return nil, nil, e
 		}
-		return M{"accepted": w.identity()}, nil, nil
+		current, err := s.read(id)
+		if err != nil {
+			return nil, nil, err
+		}
+		raw, err := json.Marshal(current)
+		return M{"accepted": current.identity()}, raw, err
 	}
 	if op == "fleet-workflow-retry" {
 		release, err := s.lock(id)
@@ -245,7 +256,6 @@ func (s workflowStore) dispatch(w *workflow, body []byte) error {
 	if e = w.send(body); e != nil {
 		return e
 	}
-	w.Phase, w.Reason = "queued", ""
 	return s.acknowledge(w)
 }
 
@@ -257,10 +267,23 @@ func (w *workflow) send(body []byte) error {
 			request.Steps[i].Needs = nil
 		}
 	}
-	resp, _, e := fleetRemote("workflow-submit", M{"spec": request, "id": w.ID, "base": w.Base, "release": w.Release}, body)
+	resp, raw, e := fleetRemote("workflow-submit", M{"spec": request, "id": w.ID, "base": w.Base, "release": w.Release}, body)
 	if e != nil || resp["accepted"] != w.identity() {
 		return errors.New("未取得常驻队列回执，请刷新该工作流，避免重复提交")
 	}
+	if len(raw) == 0 {
+		return w.syncRemote(false)
+	}
+	var m M
+	if len(raw) > 1<<20 || json.Unmarshal(raw, &m) != nil {
+		return errors.New("常驻队列回执损坏，请刷新核对")
+	}
+	remote, err := decodeWorkflow(w.ID, m)
+	if err != nil || remote.identity() != w.identity() {
+		return errors.New("常驻工作流版本与提交不符")
+	}
+	remote.Root, remote.Binding, remote.Imported = w.Root, w.Binding, w.Imported
+	*w = *remote
 	return nil
 }
 
