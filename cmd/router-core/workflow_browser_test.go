@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"net/http"
 	"net/http/httptest"
 	"os"
 	"os/exec"
@@ -24,10 +25,13 @@ func TestWorkbenchBrowser(t *testing.T) {
 	root := wfStart(t)
 	f := webCodexFixtureInTestHome(t)
 	f.project = root
+	fixtureID := func(i int) string { return fmt.Sprintf("%08x-1234-4000-9000-%012x", i+1, i) }
 	files := map[string]bool{}
+	paths := map[int]string{}
 	for i := 0; i < 58; i++ {
-		id := fmt.Sprintf("%08x-1234-4000-9000-%012x", i+1, i)
+		id := fixtureID(i)
 		path := f.add(t, 1+i%2, id, fmt.Sprintf("sample-%02d.jsonl", i), "cli", time.Now().Unix()-int64(60*i), 0)
+		paths[i] = path
 		if i == 0 {
 			files[path] = true
 			resolved, err := filepath.EvalSymlinks(path)
@@ -45,21 +49,25 @@ func TestWorkbenchBrowser(t *testing.T) {
 	bin := webCodexDeleteFakeCLI(t, "exit 92")
 	t.Setenv("PATH", bin+":/usr/bin:/bin")
 	t.Setenv("CODEX_HOME", accountHome(1))
-	ts := httptest.NewUnstartedServer(nil)
-	defer ts.Close()
-	w, e := newWorkbench(ts.Listener.Addr().String())
-	wfCheck(t, e)
-	ts.Config.Handler = w
-	ts.Start()
-	ctx, stop := context.WithTimeout(context.Background(), 90*time.Second)
-	defer stop()
-	cmd := exec.CommandContext(ctx, node, driver, ts.URL)
-	cmd.Env = append(os.Environ(), "ROUTER_TEST_CODE="+w.issue())
-	out, e := cmd.CombinedOutput()
-	if e != nil {
-		t.Fatalf("browser acceptance: %v · %s", e, shortString(string(out), 750))
+	visit := func(scenario string) {
+		t.Helper()
+		ts := httptest.NewUnstartedServer(nil)
+		defer ts.Close()
+		w, e := newWorkbench(ts.Listener.Addr().String())
+		wfCheck(t, e)
+		ts.Config.Handler = w
+		ts.Start()
+		ctx, stop := context.WithTimeout(context.Background(), 90*time.Second)
+		defer stop()
+		cmd := exec.CommandContext(ctx, node, driver, ts.URL, scenario)
+		cmd.Env = append(os.Environ(), "ROUTER_TEST_CODE="+w.issue())
+		out, e := cmd.CombinedOutput()
+		if e != nil {
+			t.Fatalf("browser acceptance: %v · %s", e, shortString(string(out), 750))
+		}
+		t.Log(shortString(string(out), 300))
 	}
-	t.Log(shortString(string(out), 300))
+	visit("preview")
 	total := 0
 	for _, db := range f.dbs {
 		var n int
@@ -70,5 +78,53 @@ func TestWorkbenchBrowser(t *testing.T) {
 	}
 	if total != 58 {
 		t.Fatal("delete preview changed the session index")
+	}
+
+	child := fixtureID(60)
+	childPath := f.add(t, 1, child, "child.jsonl", "subagent", time.Now().Unix(), 0)
+	_, e = f.dbs[1].Exec("INSERT INTO thread_spawn_edges (parent_thread_id,child_thread_id) VALUES (?,?)", fixtureID(2), child)
+	wfCheck(t, e)
+	resolved, e := filepath.EvalSymlinks(childPath)
+	wfCheck(t, e)
+	files[resolved] = true
+
+	// The fake CLI can only address these four files created by this test.
+	// The real workbench performs its normal command and post-delete checks.
+	fake := httptest.NewServer(http.HandlerFunc(func(out http.ResponseWriter, r *http.Request) {
+		for i := 3; i < 7; i++ {
+			if r.Method != http.MethodPost || r.URL.Path != "/"+fixtureID(i) {
+				continue
+			}
+			result, err := f.dbs[1+i%2].Exec("DELETE FROM threads WHERE id=? AND rollout_path=?", fixtureID(i), paths[i])
+			if err == nil {
+				if n, err := result.RowsAffected(); err == nil && n == 1 && os.Remove(paths[i]) == nil {
+					out.WriteHeader(http.StatusNoContent)
+					return
+				}
+			}
+			out.WriteHeader(http.StatusConflict)
+			return
+		}
+		out.WriteHeader(http.StatusForbidden)
+	}))
+	defer fake.Close()
+	stub := webCodexDeleteFakeCLI(t, fmt.Sprintf(`[ "$3" = delete ] && [ "$4" = --force ] || exit 90
+exec "$0.node" -e 'fetch("%s/"+process.argv[1],{method:"POST"}).then(r=>process.exit(r.ok?0:1))' "$5"`, fake.URL))
+	wfCheck(t, os.Symlink(node, filepath.Join(stub, "codex.node")))
+	t.Setenv("PATH", stub+":/usr/bin:/bin")
+	visit("delete")
+	for id, db := range f.dbs {
+		var n int
+		if db.QueryRow("SELECT count(*) FROM threads").Scan(&n) != nil || n != map[int]int{1: 28, 2: 27, 3: 0}[id] {
+			t.Fatal("two batches did not remove exactly four synthetic rows")
+		}
+	}
+	for i, path := range paths {
+		if existsEntry(path) == (i >= 3 && i < 7) {
+			t.Fatal("unexpected synthetic file deletion")
+		}
+	}
+	if !regular(childPath) {
+		t.Fatal("active child removed")
 	}
 }

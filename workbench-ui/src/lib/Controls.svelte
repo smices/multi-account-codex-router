@@ -66,6 +66,7 @@
   let error = $state(''),
     pending = $state(false),
     uncertain = $state(false);
+  let sessionList = $state<CodexSessions>();
   let fleet = $state<Fleet>(),
     hub = $state<Hub>(),
     remoteError = $state(''),
@@ -325,6 +326,7 @@
       }
       const result = await post<{ id: string }>('confirm', { id: plan.id });
       latest = result.id;
+      if (action === 'codex-delete') sessionList?.retireSelection(removal);
       if (action === 'carry' || action === 'recreate') pendingTask = { id: latest, project };
       if (action.endsWith('rehearse')) examples = true;
       dialog.close();
@@ -409,6 +411,7 @@
 {/if}
 {#if codex && (page === 6 || (page === 7 && focusedTab.startsWith('watch:')))}
   <CodexSessions
+    bind:this={sessionList}
     active={page === 6}
     overview={codex}
     {open}

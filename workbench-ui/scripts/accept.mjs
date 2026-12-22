@@ -57,12 +57,41 @@ async function response(op, fn, match = () => true) {
   assert(r.ok(), op + ' failed ' + r.status());
   return { payload: r.request().postDataJSON(), result: await r.json() };
 }
-try {
-  await page.goto(url);
-  await page.locator('#pair').fill(process.env.ROUTER_TEST_CODE);
-  await btn('连接工作台').click();
-  await navigate('本地 Codex');
-  await page.locator('[data-session-id]').first().waitFor();
+async function verifyBatches() {
+  await page.getByRole('checkbox', { name: '子会话使用中', exact: true }).check();
+  await page
+    .getByText('子会话仍在使用。当前只读，待子会话结束后刷新再接管。', { exact: true })
+    .waitFor();
+  assert.equal(await btn('在终端接管').count(), 0);
+  await page.getByRole('checkbox', { name: '子会话使用中', exact: true }).uncheck();
+  await response(
+    'codex',
+    () => page.getByRole('checkbox', { name: '已完成且可删除' }).check(),
+    (p) => p.completedDeletable && !p.statuses.length,
+  );
+  const del = page.getByRole('button', { name: /删除所选/ });
+  for (const expected of [53, 51]) {
+    const boxes = page.locator('[data-session-id] input.session-checkbox');
+    await boxes.nth(0).check();
+    await boxes.nth(1).check();
+    const removal = await response('preview', () => del.click());
+    assert.equal(removal.payload.targets.length, 2);
+    await response('confirm', () => btn('确认删除会话', open).click());
+    await page.waitForFunction(
+      (n) =>
+        document
+          .querySelector('.session-count')
+          ?.textContent.trim()
+          .startsWith(n + ' 条'),
+      expected,
+    );
+    assert(await del.isDisabled(), 'a completed batch retained stale selections');
+    assert.equal(await page.locator('.session-selection-summary').count(), 0);
+  }
+  assert.deepEqual(errors, []);
+  console.log('Verified live child diagnosis and two consecutive synthetic batch deletions.');
+}
+async function verifyPreview() {
   await shot('sessions');
   assert(
     await page.locator('.session-rows').evaluate((e) => e.clientHeight >= 190),
@@ -237,6 +266,15 @@ try {
   console.log(
     'Verified pairing, status filter, paging, delete preview scope, dependency wizard, local execution and responsive layout.',
   );
+}
+try {
+  await page.goto(url);
+  await page.locator('#pair').fill(process.env.ROUTER_TEST_CODE);
+  await btn('连接工作台').click();
+  await navigate('本地 Codex');
+  await page.locator('[data-session-id]').first().waitFor();
+  if (process.argv[3] === 'delete') await verifyBatches();
+  else await verifyPreview();
 } catch (e) {
   await shot('failure');
   const message = String(e.message)

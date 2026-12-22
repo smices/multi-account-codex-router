@@ -51,6 +51,16 @@ func TestWebCodexSessionPagingFiltersOlderHistory(t *testing.T) {
 		}
 	}
 
+	query.Offset = 90
+	last, err := webCodexOverviewWithQuery(query)
+	if err != nil || last["offset"] != 80 || len(last["sessions"].([]M)) != 6 {
+		t.Fatal("missing last page fallback")
+	}
+	query.Query = "no-such-synthetic-session"
+	empty, err := webCodexOverviewWithQuery(query)
+	if err != nil || empty["offset"] != 0 || empty["sessions"].([]M) == nil || len(empty["sessions"].([]M)) != 0 {
+		t.Fatal("empty page must use a JSON array")
+	}
 	query.Query = olderID[:14]
 	query.Offset = 0
 	query.Limit = 5

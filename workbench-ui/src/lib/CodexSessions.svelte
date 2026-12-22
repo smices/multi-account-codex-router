@@ -188,6 +188,16 @@
     filtersChanged();
   }
 
+  // An accepted deletion may finish only partially. Retire the submitted
+  // snapshots so a later batch must use freshly listed, still-existing rows.
+  export function retireSelection(items: CodexSession[]) {
+    const ids = new Set(items.map((item) => item.id));
+    selectedIds = selectedIds.filter((id) => !ids.has(id));
+    const next = { ...selectedSnapshots };
+    for (const id of ids) delete next[id];
+    selectedSnapshots = next;
+  }
+
   function selectVisible() {
     for (const session of sessions) setSelected(session.id, true);
   }

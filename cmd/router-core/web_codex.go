@@ -252,8 +252,12 @@ func webCodexOverviewWithQuery(query webCodexSessionQuery) (M, error) {
 		pageSize = webCodexSessionPageDefault
 	}
 	offset := min(max(0, query.Offset), total)
+	// Deletion can remove the last page while it is selected.
+	if offset == total && total > 0 {
+		offset = (total - 1) / pageSize * pageSize
+	}
 	end := min(total, offset+pageSize)
-	page := append([]M(nil), sessions[offset:end]...)
+	page := append([]M{}, sessions[offset:end]...)
 	return M{
 		"sessions": page, "total": total, "offset": offset,
 		"nextOffset": func() any {
@@ -341,7 +345,7 @@ func webCodexReadAccount(account routerAccount, openFiles map[string]bool) ([]we
 	}
 	defer db.Close()
 	// Long-running sessions may have older metadata than the recent history.
-	// Include matching open rollouts before limiting recent user sessions.
+	// Prioritize matching open rollouts before the combined overview sort.
 	query := `SELECT id, rollout_path, created_at, updated_at, source, cwd, tokens_used, model
  FROM threads WHERE COALESCE(archived,0)=0 AND COALESCE(source,'') NOT LIKE '%subagent%' ORDER BY `
 	args := []any{}

@@ -190,7 +190,9 @@
     <span class="glyph"><SquareTerminal size={18} /></span>
     <div class="identity">
       <h2>{session.project} <span>· #{session.account}</span></h2>
-      <small>{phases[session.phase]} · {session.id.slice(0, 8)} · {session.source}</small>
+      <small>
+        {phases[session.status || session.phase]} · {session.id.slice(0, 8)} · {session.source}
+      </small>
     </div>
     <Button variant="ghost" size="icon-sm" disabled={pending} aria-label="刷新控制台" onclick={update}>
       <RefreshCw size={16} />
@@ -246,6 +248,10 @@
     {#if session.actions.includes('codex-queue')}<p class="hint">
         可先追加指令。请在原终端退出 Codex，刷新确认空闲后再接管键盘。
       </p>
+    {:else if !session.actions.length && !session.terminal && session.status === 'child-active'}
+      <p class="hint">子会话仍在使用。当前只读，待子会话结束后刷新再接管。</p>
+    {:else if !session.actions.length && !session.terminal && session.status === 'unknown' && session.deleteReason}
+      <p class="hint">{session.deleteReason}。当前只能查看已有记录。</p>
     {:else if !session.actions.length && !session.terminal}<p class="hint">
         请检查原账号登录状态和项目目录。当前只能查看已有记录。
       </p>{/if}
