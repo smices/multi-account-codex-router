@@ -462,6 +462,9 @@ func localOverview(live bool) (board, error) {
 	for _, j := range rows {
 		m := j.task
 		phase := str(m["phase"])
+		if phase == "" && m["done"] == true {
+			phase = "done"
+		}
 		if phase == "" {
 			phase = "created"
 		}
@@ -479,7 +482,7 @@ func localOverview(live bool) (board, error) {
 			prefix = filepath.Base(j.file)[:6]
 			title = filepath.Base(j.root) + " · " + title
 		}
-		report.Jobs = append(report.Jobs, taskRow{localRoot: j.root, localKey: j.key, accept: str(m["accept"]), ID: prefix + "-" + j.key, Title: title, Phase: phase, Developer: accountLabel(m["account"]), Auditor: accountLabel(m["review_account"]), Error: str(m["reason"]), Sha: str(m["base"])})
+		report.Jobs = append(report.Jobs, taskRow{progress: webProgress(m), localRoot: j.root, localKey: j.key, accept: str(m["accept"]), ID: prefix + "-" + j.key, Title: title, Phase: phase, Developer: accountLabel(m["account"]), Auditor: accountLabel(m["review_account"]), Error: str(m["reason"]), Sha: str(m["base"])})
 	}
 	if n.Busy && held(privatePath("scheduler.lock")) {
 		service = "常驻 · 运行中"

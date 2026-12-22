@@ -189,3 +189,9 @@ func TestWebLocalRunPreviewUsesOfflineAccountValidationAndCreatesTask(t *testing
 		t.Fatalf("unexpected task created for run: %#v", task)
 	}
 }
+
+func TestWebChangeSummaryOnlyAggregates(t *testing.T) {
+	if got := webChangeSummary([]byte("?? private-dir/\n M private-name\nD  removed\nA  new\n")); got != "工作区变更 · 新增 2 项 · 修改 1 项 · 删除 1 项" {
+		t.Fatalf("unexpected summary %q", got)
+	}
+}

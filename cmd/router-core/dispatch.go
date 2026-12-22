@@ -69,6 +69,11 @@ func run(args []string) (err error) {
 			return commandError(2, "用法：tui。工程操作请使用对应 CLI 命令")
 		}
 		return accountPicker(p)
+	case "gemini-stdio":
+		if len(rest) != 0 || p.accountID > 0 || p.gemini {
+			return errors.New("Gemini 工具不接受附加参数")
+		}
+		return geminiServe(os.Stdin, os.Stdout)
 	case "workbench":
 		return workbenchCommand(rest)
 	case "router-version":

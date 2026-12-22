@@ -203,6 +203,10 @@ printf '{"type":"turn.completed","usage":{"input_tokens":10,"output_tokens":5}}\
 	if err != nil || item["phase"] != "ready" || num(item["tokens"]) != 30 {
 		t.Fatalf("task did not pass: %#v err=%v", item, err)
 	}
+	progress := webProgress(item)
+	if progress["tokens"] != 30 || progress["input"] != 20 || progress["output"] != 10 || len(list(progress["events"])) < 5 || progress["activity"] != "等待人工交付" || obj(item["progress"])["active_since"] != nil {
+		t.Fatal("incomplete end-to-end activity or token totals")
+	}
 	worktree, err := flowCheckTree(root, file, key)
 	if err != nil {
 		t.Fatal(err)

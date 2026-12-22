@@ -22,6 +22,9 @@ scripts/verify full
 | 本机浏览器配对、状态和进程控制 | [workbench.go](../cmd/router-core/workbench.go) |
 | 操作预览、一次确认与跨项目执行 | [web_actions.go](../cmd/router-core/web_actions.go) |
 | 本机任务、双机队列与 HAPI | [web_local.go](../cmd/router-core/web_local.go)、[web_fleet.go](../cmd/router-core/web_fleet.go)、[web_hapi.go](../cmd/router-core/web_hapi.go) |
+| 本机会话列表与控制 | [web_codex.go](../cmd/router-core/web_codex.go)、[web_codex_control.go](../cmd/router-core/web_codex_control.go) |
+| 进度、历史与协作批次 | [web_progress.go](../cmd/router-core/web_progress.go)、[task_history.go](../cmd/router-core/task_history.go)、[web_batch.go](../cmd/router-core/web_batch.go) |
+| 可选的 Gemini 工具 | [gemini.go](../cmd/router-core/gemini.go)、[gemini_session.go](../cmd/router-core/gemini_session.go) |
 | 独立 CLI 向导 | [panel.go](../cmd/router-core/panel.go)、[cluster_wizard.go](../cmd/router-core/cluster_wizard.go) |
 
 ## 回归检查

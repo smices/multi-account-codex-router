@@ -992,6 +992,9 @@ func clusterRun(batch M, restoring bool) error {
 		guard.Lock()
 		defer guard.Unlock()
 		job["phase"], job["updated"] = phase, time.Now().Unix()
+		if phase == "developing" && job["started"] == nil {
+			job["started"] = job["updated"]
+		}
 		for k, v := range fields {
 			job[k] = v
 		}
@@ -1096,7 +1099,7 @@ func clusterRun(batch M, restoring bool) error {
 					_ = mark(job, "blocked", M{"error": e.Error()})
 					return
 				}
-				if e = mark(job, "candidate", M{"sha": sha, "versioned": true, "checksum": clusterChecksum(candidate), "deps": info["deps"], "redo": false}); e != nil {
+				if e = mark(job, "candidate", addNodeUsage(job, info, M{"sha": sha, "versioned": true, "checksum": clusterChecksum(candidate), "deps": info["deps"], "redo": false})); e != nil {
 					return
 				}
 			}
@@ -1137,7 +1140,7 @@ func clusterRun(batch M, restoring bool) error {
 			} else if passed {
 				finalPhase = "passed"
 			}
-			if e = mark(job, finalPhase, M{"findings": report["findings"], "details": details, "reviews": reviews, "redo": redo}); e != nil {
+			if e = mark(job, finalPhase, addNodeUsage(job, report, M{"findings": report["findings"], "details": details, "reviews": reviews, "redo": redo})); e != nil {
 				return
 			}
 			if !redo {

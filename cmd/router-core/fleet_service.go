@@ -281,7 +281,7 @@ func fleetHistory() (M, error) {
 			if m["offline"] == true {
 				row["title"] = "离线演练"
 			}
-			for _, k := range []string{"id", "phase", "developer", "auditor", "findings", "details", "sha", "base", "offline"} {
+			for _, k := range []string{"id", "phase", "developer", "auditor", "findings", "details", "sha", "base", "offline", "started", "updated", "tokens", "input", "output"} {
 				if v, ok := m[k]; ok {
 					row[k] = v
 				}
@@ -388,6 +388,9 @@ func runFleetStep(j, pair M, nodes []M) error {
 	dir := fleetDir("queue", str(j["id"]))
 	mark := func(phase, issue string, delay int) error {
 		j["phase"], j["issue"], j["updated"], j["after"] = phase, issue, nowSecs(), nowSecs()+float64(delay)
+		if phase == "developing" && j["started"] == nil {
+			j["started"] = j["updated"]
+		}
 		return writeMap(filepath.Join(dir, "state.json"), j)
 	}
 	fail := func(e error) error {
@@ -451,6 +454,7 @@ func runFleetStep(j, pair M, nodes []M) error {
 		if e = atomicWrite(filepath.Join(dir, "candidate.bundle"), b, 0600); e != nil {
 			return e
 		}
+		addNodeUsage(j, r, j)
 		j["sha"], j["checksum"], j["deps"], j["failures"] = r["sha"], digest(string(b)), r["deps"], 0
 		delay := 0
 		if offline {
@@ -474,6 +478,7 @@ func runFleetStep(j, pair M, nodes []M) error {
 	if r["sha"] != j["sha"] || r["full"] != true || !reflect.DeepEqual(r["deps"], j["deps"]) || !ok {
 		return mark("blocked", "审查版本或环境不一致", 0)
 	}
+	addNodeUsage(j, r, j)
 	j["findings"], j["details"] = r["findings"], r["details"]
 	if passed {
 		return mark("passed", "", 0)

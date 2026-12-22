@@ -43,6 +43,23 @@ func webLocalInfo(j taskRow) M {
 		return webLocalResult("任务详情暂不可用。", "解锁 vault 后刷新工作台。", "inspect")
 	}
 
+	if historyPhase(task) != "" {
+		actions := []string{"inspect"}
+		if held(webFlowLock(file, j.localKey)) {
+			return webLocalResult("任务已结束，工作区仍被占用。", "请在执行进程退出后刷新。", actions...)
+		}
+		actions = append(actions, "delete")
+		advice := "删除只移除任务记录，保留 Git 分支和工作区。"
+		if path, _, e := flowTreeInfo(file, j.localKey); e == nil && lexists(path) {
+			if _, e = cleanTaskTree(root, file, j.localKey); e == nil {
+				actions = append(actions, "cleanup")
+				advice = "可先清理干净的工作区。删除记录不会移除工作区或分支。"
+			} else {
+				advice = "工作区有修改或无法核对，已禁止清理。删除记录仍会保留文件。"
+			}
+		}
+		return webLocalResult("", advice, actions...)
+	}
 	phase := str(task["phase"])
 	if phase == "" {
 		phase = "created"
@@ -72,6 +89,7 @@ func webLocalInfo(j taskRow) M {
 	}
 
 	dirty := false
+	changeSummary := ""
 	worktreeExists := false
 	path, _, treeErr := flowTreeInfo(file, j.localKey)
 	if treeErr == nil {
@@ -80,8 +98,11 @@ func webLocalInfo(j taskRow) M {
 			checked, checkTreeErr := flowCheckTree(root, file, j.localKey)
 			if checkTreeErr != nil || checked != path {
 				dirty = true // includes an invalid or foreign worktree
-			} else if status, statusErr := flowGit(path, "status", "--porcelain", "--untracked-files=normal"); statusErr != nil || len(status) != 0 {
+			} else if status, statusErr := flowGit(path, "status", "--porcelain", "--untracked-files=normal"); statusErr != nil {
 				dirty = true
+			} else if len(status) > 0 {
+				dirty = true
+				changeSummary = webChangeSummary(status)
 			}
 		}
 	}
@@ -122,7 +143,7 @@ func webLocalInfo(j taskRow) M {
 	case locked:
 		advice = "等待当前操作结束，再刷新任务状态。"
 	case moved:
-		advice = "可请按最新提交创建草稿。原任务和工作区会保留。"
+		advice = "请按最新提交创建草稿。原任务和工作区会保留。"
 	case dirty:
 		advice = "先检查工作区变更，再重试或创建新草稿。"
 	case verifyMissing:
@@ -140,7 +161,27 @@ func webLocalInfo(j taskRow) M {
 	default:
 		advice = "检查任务工作区，再选择可用操作。"
 	}
-	return webLocalResult(strings.Join(parts, " "), advice, actions...)
+	result := webLocalResult(strings.Join(parts, " "), advice, actions...)
+	result["changes"] = changeSummary
+	return result
+}
+
+func webChangeSummary(status []byte) string {
+	var added, deleted, changed int
+	for _, line := range strings.Split(string(status), "\n") {
+		if len(line) < 3 {
+			continue
+		}
+		switch flags := line[:2]; {
+		case flags == "??" || strings.Contains(flags, "A"):
+			added++
+		case strings.Contains(flags, "D"):
+			deleted++
+		default:
+			changed++
+		}
+	}
+	return fmt.Sprintf("工作区变更 · 新增 %d 项 · 修改 %d 项 · 删除 %d 项", added, changed, deleted)
 }
 
 func webLocalStoredReason(reason string) string {
@@ -544,7 +585,10 @@ func webLocalWriteNew(state webLocalPlanState, label, accept string, queued bool
 			return e
 		}
 		tasks := obj(data["tasks"])
-		key = flowNextID(tasks)
+		key, e = flowNextID(data)
+		if e != nil {
+			return e
+		}
 		item := M{"done": false, "label": label, "phase": "created"}
 		for k, v := range checkpoint {
 			item[k] = v

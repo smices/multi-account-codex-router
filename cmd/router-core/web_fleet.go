@@ -5,6 +5,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"sort"
 	"strings"
@@ -100,6 +101,60 @@ func webFleetReason(phase string, raw any) string {
 	}
 }
 
+func webFleetProgress(job M) M {
+	stage := webFleetSafeText(str(job["phase"]), 24)
+	if stage == "" {
+		stage = "未知"
+	}
+	attempt := str(job["attempt"])
+	if !clusterHex16.MatchString(attempt) {
+		attempt = ""
+	}
+	started, updated := num(job["started"]), num(job["updated"])
+	elapsed := 0
+	if started > 0 {
+		if str(job["phase"]) == "developing" || str(job["phase"]) == "reviewing" {
+			elapsed = int(nowSecs()) - started
+		} else if updated > started {
+			elapsed = updated - started
+		}
+	}
+	return M{
+		"stage": stage, "attempt": attempt, "started": started, "updated": updated,
+		"elapsed": elapsed, "tokens": webProgressCounter(job, "tokens"),
+		"input": webProgressCounter(job, "input"), "output": webProgressCounter(job, "output"),
+	}
+}
+
+func webFleetIntegration(folder string) M {
+	data, err := readMap(filepath.Join(folder, "integration.json"))
+	if err != nil || str(data["tree"]) == "" || num(data["verified"]) <= 0 {
+		return M{"verified": false, "tree": "", "verifiedAt": 0}
+	}
+	return M{"verified": true, "tree": webFleetHash(data["tree"]), "verifiedAt": num(data["verified"])}
+}
+
+func webFleetProjectID(value string) string {
+	if len(value) == 24 && regexp.MustCompile(`^[0-9a-f]{24}$`).MatchString(value) {
+		return value
+	}
+	return ""
+}
+
+func webFleetCanIntegrate(batch M) bool {
+	if batch["offline"] == true {
+		if str(batch["web_project_id"]) != webBatchOfflineProjectID {
+			return false
+		}
+	} else if webFleetProjectID(str(batch["web_project_id"])) == "" || !clusterHex40.MatchString(str(batch["base"])) {
+		return false
+	}
+	if !webBatchAllPassed(batch) {
+		return false
+	}
+	return webFleetIntegration(clusterBatchDir(str(batch["id"])))["verified"] != true
+}
+
 // webFleetRows deliberately accepts only scheduler rows. Local workbench jobs
 // are never passed through this projection, and rows without the scheduler's
 // queued marker are ignored as a second boundary.
@@ -124,16 +179,26 @@ func webFleetRows(rows any) []M {
 		}
 		sha := str(job["sha"])
 		canReceive := phase == "passed" && job["offline"] != true && gitRevision.MatchString(sha)
+		goal := webFleetSafeText(title, 80)
 		projected = append(projected, M{
-			"id":         id,
-			"title":      webFleetSafeText(title, 80),
-			"phase":      phase,
-			"developer":  webFleetName(str(job["developer"])),
-			"reviewer":   webFleetName(str(job["auditor"])),
-			"base":       webFleetHash(job["base"]),
-			"reason":     webFleetReason(phase, job["error"]),
-			"offline":    job["offline"] == true,
-			"canReceive": canReceive,
+			"id":           id,
+			"batchId":      id,
+			"jobId":        id,
+			"mode":         "scheduled",
+			"projectId":    "",
+			"title":        goal,
+			"goal":         goal,
+			"phase":        phase,
+			"stage":        webFleetSafeText(phase, 24),
+			"progress":     webFleetProgress(job),
+			"developer":    webFleetName(str(job["developer"])),
+			"reviewer":     webFleetName(str(job["auditor"])),
+			"base":         webFleetHash(job["base"]),
+			"reason":       webFleetReason(phase, job["error"]),
+			"offline":      job["offline"] == true,
+			"canReceive":   canReceive,
+			"canIntegrate": false,
+			"integration":  M{"verified": false, "tree": "", "verifiedAt": 0},
 		})
 	}
 	return projected
@@ -235,6 +300,8 @@ func webFleetManualRows() []M {
 		if !clusterHex16.MatchString(batchID) || batchID != filepath.Base(filepath.Dir(file.path)) {
 			continue
 		}
+		integration := webFleetIntegration(filepath.Dir(file.path))
+		canIntegrate := webFleetCanIntegrate(batch)
 		for _, raw := range list(batch["jobs"]) {
 			job := obj(raw)
 			jobID := str(job["job"])
@@ -248,16 +315,26 @@ func webFleetManualRows() []M {
 			if str(reason) == "" {
 				reason = job["issue"]
 			}
+			goal := webFleetSafeText(str(job["goal"]), 80)
 			rows = append(rows, M{
-				"id":         batchID + ":" + jobID,
-				"title":      webFleetSafeText(str(job["goal"]), 80),
-				"phase":      phase,
-				"developer":  webFleetName(str(job["developer"])),
-				"reviewer":   webFleetName(str(job["auditor"])),
-				"base":       webFleetHash(batch["base"]),
-				"reason":     webFleetReason(phase, reason),
-				"offline":    offline,
-				"canReceive": !offline && phase == "passed" && gitRevision.MatchString(sha),
+				"id":           batchID + ":" + jobID,
+				"batchId":      batchID,
+				"jobId":        jobID,
+				"mode":         str(batch["mode"]),
+				"projectId":    webFleetProjectID(str(batch["web_project_id"])),
+				"title":        goal,
+				"goal":         goal,
+				"phase":        phase,
+				"stage":        webFleetSafeText(phase, 24),
+				"progress":     webFleetProgress(job),
+				"developer":    webFleetName(str(job["developer"])),
+				"reviewer":     webFleetName(str(job["auditor"])),
+				"base":         webFleetHash(batch["base"]),
+				"reason":       webFleetReason(phase, reason),
+				"offline":      offline,
+				"canReceive":   !offline && phase == "passed" && gitRevision.MatchString(sha),
+				"canIntegrate": canIntegrate,
+				"integration":  integration,
 			})
 		}
 	}
@@ -381,13 +458,39 @@ func webFleetPlan(action, goal, dev, review, job string) (string, func() (string
 			return "", nil, errors.New("无法准备手动双机任务")
 		}
 		batch["expected_base"] = head
+		batch["web_project_id"] = webBatchProjectID(repo)
 		id := str(batch["id"])
 		summary, success = "手动双机任务 · 开发 "+dev+" · 审核 "+review+" · 基准 "+head[:12], "已完成手动双机任务 "+id
 		run = func() error { return clusterRun(batch, false) }
 	case "receive":
 		if batchID, jobID, manual := webFleetManualJobRef(job); manual {
+			folder := clusterBatchDir(batchID)
+			batch, readErr := readMap(filepath.Join(folder, "state.json"))
+			if readErr != nil || str(batch["id"]) != batchID || batch["offline"] == true {
+				return "", nil, errors.New("批次记录不可用或属于离线演练")
+			}
+			projectID := str(batch["web_project_id"])
+			if (projectID != "" && projectID != webBatchProjectID(repo)) || str(batch["base"]) != head {
+				return "", nil, errors.New("项目或基准与批次不符，请回到原项目重试")
+			}
+			selected := clusterFindJob(batch, jobID)
+			if selected == nil || str(selected["phase"]) != "passed" {
+				return "", nil, errors.New("未通过验收")
+			}
+			batchSnapshot := cloneMap(batch)
 			summary, success = "导入已通过审核的候选分支 · 批次 "+batchID[:8], "候选分支已导入；当前分支未切换"
-			run = func() error { return clusterReceive(batchID, jobID) }
+			run = func() error {
+				fresh, err := readMap(filepath.Join(folder, "state.json"))
+				freshProjectID := str(fresh["web_project_id"])
+				if err != nil || !reflect.DeepEqual(fresh, batchSnapshot) || (freshProjectID != "" && freshProjectID != webBatchProjectID(repo)) || str(fresh["base"]) != head {
+					return errors.New("批次或项目基准已变化，请重新预览")
+				}
+				freshJob := clusterFindJob(fresh, jobID)
+				if freshJob == nil || str(freshJob["phase"]) != "passed" {
+					return errors.New("候选不再通过验收")
+				}
+				return clusterReceive(batchID, jobID)
+			}
 		} else {
 			if !fleetID.MatchString(job) {
 				return "", nil, errors.New("任务编号无效")

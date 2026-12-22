@@ -124,7 +124,9 @@ Codex 原生的 `-a` 表示审批策略。交互启动时可用 `codex.sh -- -a 
 
 ### 本机 Web 工作台
 
-在项目目录执行 `~/codex.sh workbench`。在浏览器输入本机终端显示的一次性配对码。配对后可以新建任务、处理阻塞、选择双机分工、向 HAPI 在线会话转发任务，或在授权目录启动 Codex。操作先预览再确认。工作台不会接管普通终端。其他终端可同时运行多个 Codex。`~/codex.sh workbench stop` 仅停止工作台。
+在项目目录执行 `~/codex.sh workbench`。在浏览器输入本机终端显示的一次性配对码。配对后可以新建任务、处理阻塞、选择双机分工、向 HAPI 在线会话转发任务，或在授权目录启动 Codex。操作先预览再确认。「本地 Codex」列出近期会话、活动和用量，可追加指令或在原进程退出后接管一轮。「历史记录」支持清理已取消和已完成的任务。「多机调度 → 同项目协作」支持并行开发、接力和联合验证。其他终端可同时运行多个 Codex。`~/codex.sh workbench stop` 仅停止工作台。
+
+本机已安装并登录 agy 时，执行 `~/codex.sh --gemini` 或 `~/codex.sh -a 3 --gemini` 可为这次会话提供 Gemini 咨询工具。默认关闭。调用会将咨询内容发送给 Google。
 
 页面已随 Go 二进制内嵌，安装和运行都不需要 Node.js。查看 [工作台用法](docs/workbench.md) 和 [构建及验收](docs/workbench-delivery.md)。可用 `~/codex.sh router-version` 查询当前 Router 二进制摘要，`--version` 仍交给 Codex。
 
@@ -231,7 +233,7 @@ codex.sh gate --task 1 --release
 
 执行锁按任务区分。每个任务使用独立分支与 Git worktree，固定执行账号。写入阶段使用 workspace-write，审查阶段使用新的只读 Codex 进程。流程依次执行修改、快速验证、结构化审查和完整验证。检查失败可进入下一轮，超过时限、缺失有效审查、没有进展或基准改变时暂停处理。默认最多 2 轮、总时限 1800 秒。可用 `--tokens N` 在每次模型调用结束后核对报告的输入与输出用量，单次调用可能超出预算。达到阈值或没有可用报告会停止后续调用。
 
-- `tasks pause ID` 和 `tasks cancel ID` 可在另一终端提出暂停或取消请求。取消不会删除工作区。
+- `tasks pause ID` 和 `tasks cancel ID` 可在另一终端提出暂停或取消请求。取消不会删除工作区。用 `tasks history` 查看历史，`tasks delete ID` 或 `tasks purge cancelled|done|all` 先预览，追加 `--confirm` 后删除所选项目记录并保留分支与工作区。
 - `retry ID --execute` 在原任务工作区继续，重新校验当前改动。意外关机后若文件已变化，请先查看差异，确认后使用 `tasks checkpoint ID` 记录新摘要。恢复不重放旧会话和外部操作。
 - `worktree create ID`、`worktree list`、`worktree inspect ID` 用于手动管理任务目录。`worktree cleanup ID --confirm` 只移除已完成或取消且没有修改、未跟踪或忽略文件的工作区，保留分支。
 - `review --structured` 调用只读模型检查当前未提交变更。无效结果、明确失败或 critical/high 问题会阻止通过。`gate` 执行快速验证，`gate --release` 要求完整验证和与当前内容匹配的结构化审查。任何门禁均不会执行发布、推送或合并。通过后请在任务工作区内检查并交付改动。

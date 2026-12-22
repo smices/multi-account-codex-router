@@ -151,7 +151,7 @@ func (w *workbench) ServeHTTP(out http.ResponseWriter, r *http.Request) {
 		return
 	}
 	switch r.URL.Path {
-	case "/api/v1/state", "/api/v1/logout", "/api/v1/preview", "/api/v1/confirm", "/api/v1/fleet", "/api/v1/hapi", "/api/v1/pick":
+	case "/api/v1/state", "/api/v1/logout", "/api/v1/preview", "/api/v1/confirm", "/api/v1/fleet", "/api/v1/hapi", "/api/v1/pick", "/api/v1/project", "/api/v1/codex", "/api/v1/directories":
 	default:
 		out.WriteHeader(404)
 		return
@@ -224,6 +224,8 @@ func workbenchState() (M, error) {
 	for _, j := range b.Jobs {
 		group := "pending"
 		switch j.Phase {
+		case "cancelled":
+			group = "cancelled"
 		case "failed", "blocked", "rejected", "retry":
 			group = "attention"
 		case "done", "ready", "passed":
@@ -235,7 +237,10 @@ func workbenchState() (M, error) {
 		}
 		project := filepath.Base(j.localRoot)
 		info := webLocalInfo(j)
-		jobs = append(jobs, M{"localRoot": j.localRoot, "reason": info["reason"], "advice": info["advice"], "actions": info["actions"], "id": j.ID, "project": project, "title": cleanUI(strings.TrimPrefix(j.Title, project+" · ")), "phase": stageText(j.Phase), "group": group, "developer": j.Developer, "reviewer": j.Auditor, "base": j.Sha[:min(12, len(j.Sha))], "accept": cleanUI(j.accept)})
+		if j.progress != nil {
+			j.progress["changes"] = str(info["changes"])
+		}
+		jobs = append(jobs, M{"progress": j.progress, "history": finalPhases[j.Phase], "localRoot": j.localRoot, "reason": info["reason"], "advice": info["advice"], "actions": info["actions"], "id": j.ID, "project": project, "title": cleanUI(strings.TrimPrefix(j.Title, project+" · ")), "phase": stageText(j.Phase), "group": group, "developer": j.Developer, "reviewer": j.Auditor, "base": j.Sha[:min(12, len(j.Sha))], "accept": cleanUI(j.accept)})
 	}
 	skills := []M{}
 	catalog, err := skillsCatalog()

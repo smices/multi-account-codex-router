@@ -864,3 +864,48 @@ button:disabled {
     justify-content: flex-start;
   }
 }
+
+.path-choice {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 10px;
+  margin: 10px 0 6px;
+}
+.toolbar {
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.batch-heading {
+  background: var(--paper);
+  padding: 12px 18px;
+  border-block: 1px solid var(--hairline);
+  font-size: 13px;
+}
+.batch-heading b {
+  margin-right: auto;
+}
+.plan p {
+  white-space: pre-wrap;
+}
+.cancelled {
+  color: var(--secondary-ink);
+}
+@media (max-width: 600px) {
+  .toolbar .search {
+    width: 100%;
+  }
+  nav {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+  nav button {
+    font-size: 12px;
+  }
+  nav button svg {
+    display: none;
+  }
+}
+.operation label.optional {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}

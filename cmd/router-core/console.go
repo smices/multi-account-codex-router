@@ -19,6 +19,7 @@ type machine struct {
 	Quota   float64 `json:"quota"`
 }
 type taskRow struct {
+	progress                    M
 	localRoot, localKey, accept string
 	ID                          string `json:"id"`
 	Title                       string `json:"title"`

@@ -395,6 +395,7 @@ func nodeJobAt(req M, blob []byte, workspace string) (M, []byte, error) {
 	}
 	offline := req["offline"] == true
 	if op == "develop" {
+		var usage M
 		revision := req["revision"] == true
 		if revision {
 			parent, e := nodeGitText(repo, "rev-parse", "HEAD^")
@@ -424,7 +425,7 @@ func nodeJobAt(req M, blob []byte, workspace string) (M, []byte, error) {
 			}
 		} else {
 			goal := "仅修改当前任务项目文件，保留验证入口。禁止提交、部署、推送和访问凭据。\n" + str(req["goal"])
-			if _, e = nodeRunModel(repo, goal, false, time.Now().Add(20*time.Minute)); e != nil {
+			if usage, e = nodeRunModel(repo, goal, false, time.Now().Add(20*time.Minute)); e != nil {
 				return nil, nil, e
 			}
 		}
@@ -468,7 +469,7 @@ func nodeJobAt(req M, blob []byte, workspace string) (M, []byte, error) {
 		if e != nil {
 			return nil, nil, e
 		}
-		return M{"sha": candidate, "quick": true, "deps": deps}, bundle, nil
+		return addNodeUsage(nil, usage, M{"sha": candidate, "quick": true, "deps": deps}), bundle, nil
 	}
 	parent, err := nodeGitText(repo, "rev-parse", "HEAD^")
 	if err != nil || parent != base {
@@ -530,8 +531,8 @@ func nodeJobAt(req M, blob []byte, workspace string) (M, []byte, error) {
 		return nil, nil, err
 	}
 	details := nodeSanitized(findings)
-	return M{"sha": sha, "full": true, "deps": deps, "passed": passed,
-		"findings": len(findings), "details": details}, nil, nil
+	return addNodeUsage(nil, report, M{"sha": sha, "full": true, "deps": deps, "passed": passed,
+		"findings": len(findings), "details": details}), nil, nil
 }
 
 func nodeAudit(repo, prompt, reviewer string, deadline time.Time) (M, error) {
@@ -662,7 +663,8 @@ func nodeRunModel(repo, prompt string, review bool, deadline time.Time) (M, erro
 	cmd := exec.CommandContext(ctx, exe, args...)
 	cmd.Dir = repo
 	cmd.Stdin = strings.NewReader(prompt)
-	cmd.Stdout, cmd.Stderr = io.Discard, io.Discard
+	usage := new(nodeUsageWriter)
+	cmd.Stdout, cmd.Stderr = usage, io.Discard
 	if err = cmd.Run(); err != nil {
 		if ctx.Err() != nil {
 			return nil, errors.New("Codex 任务超时")
@@ -670,7 +672,7 @@ func nodeRunModel(repo, prompt string, review bool, deadline time.Time) (M, erro
 		return nil, errors.New("Codex 进程失败，请检查授权、沙箱和模型可用性")
 	}
 	if !review {
-		return M{}, nil
+		return usage.result(), nil
 	}
 	resultPath := filepath.Join(tmp, "result.json")
 	st, err := os.Stat(resultPath)
@@ -685,5 +687,8 @@ func nodeRunModel(repo, prompt string, review bool, deadline time.Time) (M, erro
 	if json.Unmarshal(data, &result) != nil || result == nil {
 		return nil, errors.New("审查格式异常")
 	}
-	return result, nil
+	delete(result, "tokens")
+	delete(result, "input")
+	delete(result, "output")
+	return addNodeUsage(nil, usage.result(), result), nil
 }

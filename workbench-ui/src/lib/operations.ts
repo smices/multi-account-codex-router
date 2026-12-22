@@ -1,4 +1,33 @@
+export type Progress = {
+  changes?: string;
+  started?: number;
+  updated?: number;
+  elapsed?: number;
+  round?: number;
+  tokens?: number | null;
+  input?: number | null;
+  output?: number | null;
+  activity?: string;
+  events?: { at: number; text: string }[];
+};
+export type CodexSession = {
+  id: string;
+  account: number;
+  project: string;
+  source: string;
+  model: string;
+  phase: string;
+  actions: string[];
+  progress: Progress;
+};
+export type CodexOverview = {
+  sessions: CodexSession[];
+  unavailable: number;
+  detection_unavailable?: boolean;
+};
 export type Task = {
+  history: boolean;
+  progress: Progress;
   id: string;
   project: string;
   projectId: string;
@@ -21,6 +50,7 @@ export type State = {
   scheduler: boolean;
   project: string;
   canPick: boolean;
+  canGemini: boolean;
   projects: Project[];
   receipts: Receipt[];
   accounts: { id: number; alias: string; default: boolean; paused: boolean; auth: boolean }[];
@@ -41,6 +71,15 @@ export type Fleet = {
     reason: string;
     offline: boolean;
     canReceive: boolean;
+    batchId?: string;
+    jobId?: string;
+    mode?: string;
+    projectId?: string;
+    goal?: string;
+    stage?: string;
+    progress?: Progress & { attempt?: number; stage?: string };
+    canIntegrate?: boolean;
+    integration?: { verified: boolean; tree: string; verifiedAt: number };
   }[];
 };
 export type Hub = {
@@ -49,6 +88,15 @@ export type Hub = {
 };
 export const labels: Record<string, string> = {
   terminal: '启动 Codex',
+  delete: '删除记录',
+  cleanup: '清理工作区',
+  purge: '批量清理',
+  collaborate: '同项目协作',
+  integrate: '联合验证',
+  'parallel-rehearse': '并行离线演练',
+  'codex-queue': '追加指令',
+  'codex-resume': '接管并继续',
+  'codex-stop': '停止本轮',
   draft: '保存草稿',
   run: '立即执行',
   queue: '后台排队',
@@ -66,6 +114,10 @@ export const labels: Record<string, string> = {
   'hapi-send': '转发到会话',
 };
 export const phases: Record<string, string> = {
+  managed: '工作台执行中',
+  open: '已打开',
+  idle: '可接管',
+  unknown: '占用未知',
   queued: '排队中',
   waiting: '等待资源',
   candidate: '待审核',

@@ -25,6 +25,7 @@ type webHAPITarget struct {
 	machine   string
 	sessionID string
 	directory string
+	root      string
 	dirName   string
 	peerPath  string
 	project   string
@@ -184,7 +185,7 @@ func webHAPIPlan(action, target, message string) (string, func() (string, error)
 				return "", errors.New("HAPI 暂不可用")
 			}
 			state, err := readWebHAPIState(call)
-			if err != nil || !webHAPIDirectoryIsAllowed(state, targetInfo.machineID, targetInfo.directory) {
+			if err != nil || !webDirectoryValid(state, call, targetInfo) {
 				return "", errors.New("所选机器或目录已不允许使用，未启动会话")
 			}
 			args := []string{

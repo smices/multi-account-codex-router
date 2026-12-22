@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -19,16 +20,20 @@ import (
 // A paired client can specify business operations and opaque targets only.
 // It cannot supply a working directory, program, environment or argument vector.
 type webRequest struct {
-	Action    string `json:"action"`
-	Project   string `json:"project"`
-	Task      string `json:"task"`
-	Title     string `json:"title"`
-	Accept    string `json:"accept"`
-	Dev       int    `json:"dev"`
-	Review    int    `json:"review"`
-	Developer string `json:"developer"`
-	Reviewer  string `json:"reviewer"`
-	Target    string `json:"target"`
+	Gemini    bool     `json:"gemini"`
+	Action    string   `json:"action"`
+	Phase     string   `json:"phase"`
+	Mode      string   `json:"mode"`
+	Goals     []string `json:"goals"`
+	Project   string   `json:"project"`
+	Task      string   `json:"task"`
+	Title     string   `json:"title"`
+	Accept    string   `json:"accept"`
+	Dev       int      `json:"dev"`
+	Review    int      `json:"review"`
+	Developer string   `json:"developer"`
+	Reviewer  string   `json:"reviewer"`
+	Target    string   `json:"target"`
 }
 
 type webPlan struct {
@@ -65,9 +70,27 @@ func (w *workbench) rememberProject(root string) string {
 	return id
 }
 
+// Resolve the directory once on the host. Subsequent plans only accept the
+// opaque project ID and revalidate the Git root at the time of use.
+func (w *workbench) projectFromDirectory(path string) (M, error) {
+	if len(path) > 4096 || strings.ContainsAny(path, "\x00\r\n") || !filepath.IsAbs(expandUser(path)) {
+		return nil, errors.New("请输入本机的绝对路径，或以波浪号开头的主目录路径")
+	}
+	dir, err := filepath.EvalSymlinks(expandUser(path))
+	if err != nil {
+		return nil, errors.New("目录不存在或工作台没有访问权限")
+	}
+	root, err := gitAt(dir, "rev-parse", "--show-toplevel")
+	if err != nil || root == "" || !filepath.IsAbs(root) || strings.ContainsAny(root, "\r\n") {
+		return nil, errors.New("请选择已有的 Git 仓库或仓库内的子目录")
+	}
+	return M{"id": w.rememberProject(root), "name": cleanUI(filepath.Base(root))}, nil
+}
+
 func (w *workbench) addControls(state M) {
 	current, _ := repoTop()
 	state["project"] = w.rememberProject(current)
+	state["canGemini"] = geminiReady()
 	state["canPick"] = runtime.GOOS == "darwin"
 	for _, t := range state["tasks"].([]M) {
 		t["projectId"] = w.rememberProject(str(t["localRoot"]))
@@ -86,8 +109,21 @@ func (w *workbench) addControls(state M) {
 
 func webOperation(r webRequest) (string, func() (string, error), error) {
 	switch r.Action {
+	case "delete", "purge", "cleanup":
+		if r.Action == "purge" && r.Task == "" {
+			return taskHistoryPlan(r.Action, "", r.Phase)
+		}
+		key, e := webLocalTaskID(r.Task)
+		if e != nil {
+			return "", nil, e
+		}
+		return taskHistoryPlan(r.Action, key, r.Phase)
+	case "collaborate", "parallel-rehearse", "integrate":
+		return webBatchPlan(r.Action, r.Mode, r.Goals, r.Developer, r.Reviewer, r.Target)
+	case "codex-queue", "codex-resume", "codex-stop":
+		return webCodexPlan(r.Action, r.Target, r.Title)
 	case "terminal":
-		return webTerminalPlan(r.Dev)
+		return webTerminalPlan(r.Dev, r.Gemini)
 	case "draft", "queue", "run", "pause", "retry", "cancel", "recreate", "inspect", "done":
 		return webLocalPlan(r.Action, r.Task, r.Title, r.Accept, r.Dev, r.Review)
 	case "fleet", "fleet-manual", "rehearse", "receive":
@@ -119,7 +155,7 @@ func (w *workbench) prepare(token string, r webRequest) (*webPlan, string, error
 	p := &webPlan{id: randomHex(16), session: token, action: r.Action}
 	var summary string
 	var e error
-	if r.Action == "hapi-send" || r.Action == "hapi-spawn" || r.Action == "rehearse" {
+	if r.Action == "hapi-send" || r.Action == "hapi-spawn" || r.Action == "rehearse" || r.Action == "parallel-rehearse" || strings.HasPrefix(r.Action, "codex-") {
 		summary, p.run, e = webOperation(r)
 	} else {
 		w.mu.Lock()
@@ -222,7 +258,7 @@ func (w *workbench) execute(p *webPlan) {
 }
 
 func webRead(r *http.Request, out http.ResponseWriter, dst any) error {
-	d := json.NewDecoder(http.MaxBytesReader(out, r.Body, 12<<10))
+	d := json.NewDecoder(http.MaxBytesReader(out, r.Body, 32<<10))
 	d.DisallowUnknownFields()
 	if d.Decode(dst) != nil || d.Decode(&struct{}{}) != io.EOF {
 		return errors.New("请求格式错误")
@@ -240,7 +276,7 @@ func (w *workbench) control(out http.ResponseWriter, r *http.Request, token stri
 	switch r.URL.Path {
 	case "/api/v1/preview":
 		var req webRequest
-		if webRead(r, out, &req) != nil {
+		if webRead(r, out, &req) != nil || len(req.Title) > 4096 || len(req.Accept) > 4096 {
 			out.WriteHeader(400)
 			return
 		}
@@ -279,12 +315,32 @@ func (w *workbench) control(out http.ResponseWriter, r *http.Request, token stri
 			return
 		}
 		answer, e = w.confirm(token, in.ID)
-	case "/api/v1/fleet", "/api/v1/hapi", "/api/v1/pick":
+	case "/api/v1/directories":
+		var req struct {
+			Target string `json:"target"`
+		}
+		if webRead(r, out, &req) != nil {
+			out.WriteHeader(400)
+			return
+		}
+		answer, e = webDirectories(req.Target)
+	case "/api/v1/project":
+		var req struct {
+			Path string `json:"path"`
+		}
+		if webRead(r, out, &req) != nil {
+			out.WriteHeader(400)
+			return
+		}
+		answer, e = w.projectFromDirectory(req.Path)
+	case "/api/v1/fleet", "/api/v1/hapi", "/api/v1/pick", "/api/v1/codex":
 		if webRead(r, out, &struct{}{}) != nil {
 			out.WriteHeader(400)
 			return
 		}
 		switch r.URL.Path {
+		case "/api/v1/codex":
+			answer, e = webCodexOverview()
 		case "/api/v1/fleet":
 			answer, e = webFleetOverview()
 		case "/api/v1/hapi":
@@ -294,17 +350,14 @@ func (w *workbench) control(out http.ResponseWriter, r *http.Request, token stri
 				e = errors.New("请从项目目录启动工作台")
 				break
 			}
-			b, err := exec.Command("/usr/bin/osascript", "-e", `POSIX path of (choose folder with prompt "选择允许 Router 处理的 Git 项目")`).Output()
+			ctx, cancel := context.WithTimeout(r.Context(), 90*time.Second)
+			defer cancel()
+			b, err := exec.CommandContext(ctx, "/usr/bin/osascript", "-e", "activate", "-e", `POSIX path of (choose folder with prompt "选择允许 Router 处理的 Git 项目")`).Output()
 			if err != nil {
 				e = errors.New("没有选择项目")
 				break
 			}
-			root, err := gitAt(strings.TrimSpace(string(b)), "rev-parse", "--show-toplevel")
-			if err != nil || root == "" {
-				e = errors.New("请选择已有的 Git 仓库")
-				break
-			}
-			answer = M{"id": w.rememberProject(root), "name": cleanUI(filepath.Base(root))}
+			answer, e = w.projectFromDirectory(strings.TrimSuffix(string(b), "\n"))
 		}
 	}
 	if !w.authorized(token) {
@@ -328,7 +381,7 @@ func webPlanWorker() error {
 		return errors.New("需要工作台管道")
 	}
 	defer pipe.Close()
-	in := json.NewDecoder(io.LimitReader(os.Stdin, 16<<10))
+	in := json.NewDecoder(io.LimitReader(os.Stdin, 36<<10))
 	out := json.NewEncoder(pipe)
 	var req webRequest
 	if in.Decode(&req) != nil {
@@ -395,7 +448,7 @@ func webOtherProject(root string, r webRequest) (string, func() (string, error),
 // Account selection is resolved before approval. Terminal receives only the
 // trusted executable, its numeric account and a selected repository. No task
 // text or arbitrary browser input is ever evaluated as a shell command.
-func webTerminalPlan(requested int) (string, func() (string, error), error) {
+func webTerminalPlan(requested int, gemini bool) (string, func() (string, error), error) {
 	if runtime.GOOS != "darwin" {
 		return "", nil, errors.New("此系统请在终端直接启动 Codex")
 	}
@@ -407,7 +460,16 @@ func webTerminalPlan(requested int) (string, func() (string, error), error) {
 	if e != nil {
 		return "", nil, errors.New("请先选择已登录且未暂停的账号")
 	}
-	return fmt.Sprintf("在本机终端打开 Codex · 账号 #%d。直接使用当前项目目录，未隔离工作区。对话会使用账号配置的模型服务。", account), func() (string, error) {
+	summary := fmt.Sprintf("在本机终端打开 Codex · 账号 #%d。直接使用当前项目目录，未隔离工作区。对话会使用账号配置的模型服务。", account)
+	option := ""
+	if gemini {
+		if !geminiReady() {
+			return "", nil, errors.New("未找到本机 agy")
+		}
+		summary += " 仅本次启用可选 Gemini 咨询，调用时会将咨询内容发给 Google。"
+		option = "--gemini"
+	}
+	return summary, func() (string, error) {
 		actual, e := repoTop()
 		if e != nil || root != actual {
 			return "", errors.New("项目已变化，请重新预览")
@@ -417,12 +479,13 @@ func webTerminalPlan(requested int) (string, func() (string, error), error) {
 		}
 		const script = `on run argv
  set cmd to "cd -- " & quoted form of (item 1 of argv) & " && " & quoted form of (item 2 of argv) & " -a " & quoted form of (item 3 of argv)
+ if (item 4 of argv) is "--gemini" then set cmd to cmd & " --gemini"
  tell application "Terminal"
   activate
   do script cmd
  end tell
 end run`
-		if exec.Command("/usr/bin/osascript", "-e", script, root, selfPath(), fmt.Sprint(account)).Run() != nil {
+		if exec.Command("/usr/bin/osascript", "-e", script, root, selfPath(), fmt.Sprint(account), option).Run() != nil {
 			return "", errors.New("未能打开终端，请检查 macOS 自动化权限")
 		}
 		return "已请求在独立终端启动 Codex。", nil

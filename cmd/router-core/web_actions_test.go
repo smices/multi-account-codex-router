@@ -84,13 +84,22 @@ func TestWebActionsPolicy(t *testing.T) {
 		}
 		return out.Body.String()
 	}
-	for _, endpoint := range []string{"preview", "confirm", "hapi", "fleet", "pick"} {
+	for _, endpoint := range []string{"preview", "confirm", "hapi", "fleet", "pick", "project", "codex", "directories"} {
 		send(endpoint, "bad", origin, "{}", 401)
 		send(endpoint, token, "", "{}", 403)
 		send(endpoint, token, "https://example.invalid", "{}", 403)
 		send(endpoint, token, origin, `{"command":"unsafe"}`, 400)
 	}
 	id := w.rememberProject(root)
+	bodyPath, _ := json.Marshal(M{"path": root + "/.git/.."})
+	selected := send("project", token, origin, string(bodyPath), 200)
+	if strings.Contains(selected, root) || !strings.Contains(selected, id) {
+		t.Fatal("project selection leaked a path or selected wrong repo")
+	}
+	for _, bad := range []string{"relative", root + "/missing", root + "\n"} {
+		payload, _ := json.Marshal(M{"path": bad})
+		send("project", token, origin, string(payload), 409)
+	}
 	send("preview", token, origin, `{"action":"draft","title":"test","project":"`+id+`"}`, 409)
 	send("preview", token, origin, `{"action":"inspect","project":"other","task":"本项目-1"}`, 409)
 	send("preview", token, origin, `{"action":"inspect","project":"`+id+`","task":"000000-1"}`, 409)

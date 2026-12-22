@@ -28,8 +28,9 @@
   } from '@lucide/svelte';
 
   import Controls from '$lib/Controls.svelte';
+  import ProgressView from '$lib/ProgressView.svelte';
   import { labels, type State } from '$lib/operations';
-  import { Network, Radio, Plus } from '@lucide/svelte';
+  import { Network, Radio, Plus, History } from '@lucide/svelte';
   let controls = $state<Controls>()!;
   const pages = [
     { label: '任务', icon: ListChecks },
@@ -38,6 +39,7 @@
     { label: '本机环境', icon: Monitor },
     { label: '多机调度', icon: Network },
     { label: 'HAPI', icon: Radio },
+    { label: '本地 Codex', icon: Terminal },
   ];
   const groups = [
     { id: 'all', label: '全部任务', icon: Layers },
@@ -57,10 +59,14 @@
     copied = $state('');
   let updated = $state('');
   const matches = (value: string) => value.toLowerCase().includes(query.trim().toLowerCase());
+  const visible = $derived((data?.tasks ?? []).filter((t) => t.group !== 'cancelled'));
+  const history = $derived((data?.tasks ?? []).filter((t) => t.history));
   const tasks = $derived(
     (data?.tasks ?? []).filter(
       (t) =>
-        (filter === 'all' || filter === t.group) &&
+        (filter === 'history'
+          ? t.history
+          : t.group !== 'cancelled' && (filter === 'all' || filter === t.group)) &&
         matches([t.project, t.title, t.id, t.phase].join(' ')),
     ),
   );
@@ -176,11 +182,20 @@
     let ticks = 0,
       remoteTicks = 0;
     const id = setInterval(() => {
-      if (!document.hidden && data && page === 4 && ++remoteTicks >= 6) {
+      if (
+        !document.hidden &&
+        data &&
+        (page === 4 || page === 6) &&
+        ++remoteTicks >= (page === 6 ? 2 : 4)
+      ) {
         remoteTicks = 0;
         controls.updateRemote();
       }
-      if (!document.hidden && (data?.receipts.some((r) => r.phase === 'running') || ++ticks >= 5)) {
+      if (
+        !document.hidden &&
+        (data?.receipts.some((r) => r.phase === 'running') ||
+          ++ticks >= (visible.some((t) => t.group === 'running') ? 2 : 5))
+      ) {
         ticks = 0;
         void refresh();
       }
@@ -239,7 +254,7 @@
         </Button>
       </form>
       {#if message}<p class="error" role="alert">{message}</p>{/if}
-      <small><ShieldCheck size={16} /> 仅本机访问 · 执行前确认 · 不读取聊天正文</small>
+      <small><ShieldCheck size={16} /> 仅本机访问 · 执行前确认 · 不展示聊天正文</small>
     </div>
   </main>
 {:else}
@@ -248,7 +263,7 @@
       {@render brand()}
       <div class="nav-label">工作空间</div>
       <nav>
-        {#each [0, 4, 5, 1, 2, 3].map((i) => ({ p: pages[i], i })) as { p, i } (i)}
+        {#each [0, 6, 4, 5, 1, 2, 3].map((i) => ({ p: pages[i], i })) as { p, i } (i)}
           <button
             class={{ active: page === i }}
             aria-current={page === i ? 'page' : undefined}
@@ -256,7 +271,7 @@
           >
             <p.icon size={18} />{p.label}
             {#if i < 3}<span>
-                {[data.tasks.length, data.accounts.length, data.skills.length][i]}
+                {[visible.length, data.accounts.length, data.skills.length][i]}
               </span>{/if}
           </button>
         {/each}
@@ -284,13 +299,24 @@
       </header>
       <section class="content">
         <div class="title">
-          <h1>{['任务总览', '本机账号', '共享 Skills', '本机环境', '多机调度', 'HAPI 协作'][page]}</h1>
+          <h1>
+            {[
+              '任务总览',
+              '本机账号',
+              '共享 Skills',
+              '本机环境',
+              '多机调度',
+              'HAPI 协作',
+              '本地 Codex 会话',
+            ][page]}
+          </h1>
           <div class="controls-row">
             {#if page === 0}
               <span><Monitor size={15} />{data.service}</span>
               {#if data.canPick}<Button variant="outline" onclick={() => controls.open('terminal')}>
                   <Terminal data-icon="inline-start" />启动 Codex
                 </Button>{/if}
+              <Button variant="outline" onclick={() => navigate(6)}>接管会话</Button>
               <Button onclick={() => controls.open('draft')}>
                 <Plus data-icon="inline-start" />新建任务
               </Button>
@@ -314,7 +340,7 @@
                 <span>
                   {group.label}<strong>
                     {group.id === 'all'
-                      ? data.tasks.length
+                      ? visible.length
                       : data.tasks.filter((t) => t.group === group.id).length}
                   </strong>
                 </span>
@@ -324,7 +350,36 @@
         {/if}
         {#if page < 3}
           <div class="toolbar">
-            <h2>{['任务列表', '账号列表', 'Skills 列表'][page]}</h2>
+            <div class="controls-row">
+              <h2>
+                {page === 0 && filter === 'history'
+                  ? '任务历史'
+                  : ['任务列表', '账号列表', 'Skills 列表'][page]}
+              </h2>
+              {#if page === 0}
+                <Button
+                  size="sm"
+                  variant={filter === 'history' ? 'secondary' : 'outline'}
+                  aria-pressed={filter === 'history'}
+                  onclick={() => {
+                    filter = filter === 'history' ? 'all' : 'history';
+                    current = '';
+                    query = '';
+                  }}
+                >
+                  <History data-icon="inline-start" />{filter === 'history'
+                    ? '返回任务'
+                    : '历史记录 · ' + history.length}
+                </Button>
+                {#if filter === 'history' && history.length}<Button
+                    size="sm"
+                    variant="outline"
+                    onclick={() => controls.open('purge', undefined, selected?.projectId)}
+                  >
+                    批量清理
+                  </Button>{/if}
+              {/if}
+            </div>
             <div class="search">
               <Search size={16} />
               <Input
@@ -355,20 +410,28 @@
                   aria-pressed={selected === t}
                   onclick={() => (current = t.id)}
                 >
-                  <span><b>{t.title || '描述已清除'}</b><small>{t.project} · {t.id}</small></span>
+                  <span>
+                    <b>{t.title || (t.group === 'cancelled' ? '已取消的任务' : '未命名任务')}</b><small>
+                      {t.project} · {t.id}
+                    </small>
+                  </span>
                   <span class={'status ' + t.group}><i></i>{t.phase}</span>
                   <span>{t.developer} → {t.reviewer}</span>
                 </button>
               {:else}
                 <div class="empty">
-                  <ListChecks size={28} />{data.tasks.length ? '没有匹配的任务' : '还没有本机任务'}
+                  <ListChecks size={28} />{filter === 'history'
+                    ? '没有匹配的历史记录'
+                    : visible.length
+                      ? '没有匹配的任务'
+                      : '还没有本机任务'}
                 </div>
               {/each}
             </div>
             <section class="panel detail">
               {#if selected}
                 <h2>任务详情 <Badge variant="secondary">{selected.phase}</Badge></h2>
-                <h3>{selected.title || '描述已清除'}</h3>
+                <h3>{selected.title || selected.phase + ' · ' + selected.id}</h3>
                 <dl>
                   <dt>项目</dt>
                   <dd>{selected.project}</dd>
@@ -397,13 +460,19 @@
                   {#each selected.actions ?? [] as op, index (op)}
                     <Button
                       size="sm"
-                      variant={op === 'cancel' ? 'outline' : index === 0 ? 'default' : 'outline'}
+                      variant={op === 'delete'
+                        ? 'destructive'
+                        : op === 'cancel'
+                          ? 'outline'
+                          : index === 0
+                            ? 'default'
+                            : 'outline'}
                       onclick={() => controls.open(op, selected)}
                     >
                       {op === 'draft' ? '编辑草稿' : (labels[op] ?? op)}
                     </Button>
                   {/each}
-                  {#if selected.title && selected.group !== 'running' && selected.group !== 'done'}
+                  {#if selected.title && !selected.history && selected.group !== 'running' && selected.group !== 'done'}
                     <Button
                       size="sm"
                       variant="outline"
@@ -413,11 +482,13 @@
                     </Button>
                   {/if}
                 </div>
+                <ProgressView progress={selected.progress} />
                 <h4>验收条件</h4>
                 <p>{selected.accept || '未填写单独的验收条件'}</p>
               {:else}
                 <h2><Terminal size={17} /> 本机任务向导</h2>
                 <p>先保存草稿，或选择开发和审核账号直接执行。两台机器可以自动分工，也可手动指定。</p>
+                <Button variant="outline" onclick={() => navigate(6)}>接管会话</Button>
                 <Button onclick={() => controls.open('draft')}>创建第一项任务</Button>
               {/if}
             </section>

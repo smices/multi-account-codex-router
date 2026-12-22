@@ -5,6 +5,7 @@ Usage
 
 Global options
   -a <id>            强制指定本次运行账号（绕过默认/轮换）
+  --gemini           本次 Codex 会话可按需咨询本机 agy 的 Gemini，调用前请求确认
   -q                 启动 Codex 时隐藏路由提示（管理命令无效）
   -v, --verbose      启动 Codex 时输出路由诊断（管理命令无效）
   -h, --help         显示帮助
@@ -69,6 +70,9 @@ Engineering
   runners [--save-baseline]    通过 HAPI 检查机器和目录
   verify [quick|full]          执行当前项目 scripts/verify
   review [OPTIONS]             独立只读审查，默认 --uncommitted
+  tasks history                查看已取消和已完成的记录
+  tasks delete ID [--confirm]  预览或删除一条历史记录，保留工作区
+  tasks purge cancelled|done|all [--confirm]  按当前项目清理历史
   tasks [list|add|update|show|pause|cancel|done] 管理本项目的本地检查点
   resume-task ID [--run]       预览或从检查点启动新会话
   metrics                      本项目的本地统计

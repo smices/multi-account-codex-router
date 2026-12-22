@@ -2104,6 +2104,7 @@ func parseAccountID(value, label string) (int, error) {
 }
 
 type parsedRouterArgs struct {
+	gemini    bool
 	accountID int
 	quiet     bool
 	verbose   bool
@@ -2126,6 +2127,9 @@ func parseAccountRouterArgs(args []string) (parsedRouterArgs, error) {
 			}
 			parsed.accountID = id
 			index += 2
+		case "--gemini":
+			parsed.gemini = true
+			index++
 		case "-q":
 			parsed.quiet = true
 			index++
@@ -2327,7 +2331,14 @@ func runRoutedCodex(parsed parsedRouterArgs) error {
 	if parsed.verbose {
 		fmt.Fprintf(os.Stderr, "🔎 route_mode=%s account_id=%d\n", mode, account.ID)
 	}
-	args := append([]string{"-c", `cli_auth_credentials_store="file"`}, parsed.codexArgs...)
+	args := []string{"-c", `cli_auth_credentials_store="file"`}
+	if parsed.gemini {
+		if !geminiReady() {
+			return errors.New("未找到本机 agy，可去掉 --gemini 后启动 Codex")
+		}
+		args = append(args, geminiSessionArgs(selfPath())...)
+	}
+	args = append(args, parsed.codexArgs...)
 	argv := append([]string{codex}, args...)
 	return codexProcessExec(codex, argv, setEnv(os.Environ(), "CODEX_HOME", account.Home))
 }

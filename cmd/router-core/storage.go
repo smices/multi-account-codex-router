@@ -16,6 +16,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -371,16 +372,220 @@ func loadProject(file string) (M, error) {
 	}
 	return m, nil
 }
+
+func numericTaskID(key string) int {
+	n, err := strconv.Atoi(key)
+	if err != nil || n < 0 {
+		return 0
+	}
+	return n
+}
+
+func storedTaskHighWater(value any) int {
+	switch n := value.(type) {
+	case int:
+		if n > 0 {
+			return n
+		}
+	case int64:
+		if n > 0 && int64(int(n)) == n {
+			return int(n)
+		}
+	case float64:
+		if n > 0 && n <= float64(int(^uint(0)>>1)) && n == float64(int(n)) {
+			return int(n)
+		}
+	case json.Number:
+		if parsed, err := strconv.Atoi(n.String()); err == nil && parsed > 0 {
+			return parsed
+		}
+	case string:
+		if parsed, err := strconv.Atoi(n); err == nil && parsed > 0 {
+			return parsed
+		}
+	}
+	return 0
+}
+
+func projectTaskHighWater(states ...M) int {
+	max := 0
+	for _, state := range states {
+		if state == nil {
+			continue
+		}
+		if n := storedTaskHighWater(state["task_high_water"]); n > max {
+			max = n
+		}
+		for key := range obj(state["tasks"]) {
+			if n := numericTaskID(key); n > max {
+				max = n
+			}
+		}
+	}
+	return max
+}
+
+func encodeProjectMap(data M) ([]byte, error) {
+	b, err := json.MarshalIndent(data, "", "  ")
+	if err != nil {
+		return nil, err
+	}
+	return append(b, '\n'), nil
+}
+
+// saveTaskDeletion applies only the explicitly selected task keys. The caller
+// holds the config and flow locks and has already validated the task phases.
+func saveTaskDeletion(file string, data M, ids []string) error {
+	selected := make(map[string]struct{}, len(ids))
+	for _, id := range ids {
+		selected[id] = struct{}{}
+	}
+	if len(selected) == 0 {
+		return nil
+	}
+
+	old, err := legacyProject(file)
+	if err != nil {
+		return err
+	}
+	if !protected() {
+		tasks := obj(old["tasks"])
+		for id := range selected {
+			delete(tasks, id)
+		}
+		old["task_high_water"] = projectTaskHighWater(data, old)
+		encoded, err := encodeProjectMap(old)
+		if err != nil {
+			return err
+		}
+		return atomicWrite(file, encoded, 0600)
+	}
+
+	// Keep the encrypted record as the source of vault-only tasks and metadata.
+	// Preparing its replacement in a transaction lets a failed plaintext write
+	// roll back without changing the vault record.
+	vaultData, err := vaultRead(file, M{})
+	if err != nil {
+		return err
+	}
+	legacyTasks := obj(old["tasks"])
+	vaultTasks := obj(vaultData["tasks"])
+	highWater := projectTaskHighWater(data, old, vaultData)
+	legacyChanged := false
+	for id := range selected {
+		if _, ok := legacyTasks[id]; ok {
+			delete(legacyTasks, id)
+			legacyChanged = true
+		}
+		delete(vaultTasks, id)
+	}
+	if _, exists := old["task_high_water"]; exists && storedTaskHighWater(old["task_high_water"]) != highWater {
+		old["task_high_water"] = highWater
+		legacyChanged = true
+	}
+	vaultData["tasks"] = vaultTasks
+	vaultData["task_high_water"] = highWater
+
+	id, err := recordName(file)
+	if err != nil {
+		return err
+	}
+	plain, err := json.Marshal(vaultData)
+	if err != nil {
+		return err
+	}
+	defer clear(plain)
+	if len(plain) >= 40<<20 {
+		return errors.New("任务记录过大")
+	}
+	sealed, err := vaultCall("seal", id, plain)
+	if err != nil {
+		return err
+	}
+	db, err := checkedDB()
+	if err != nil {
+		return err
+	}
+	defer db.Close()
+	tx, err := db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err = tx.Exec("INSERT OR REPLACE INTO records VALUES(?,?)", id, sealed); err != nil {
+		return err
+	}
+
+	var original []byte
+	var originalMode os.FileMode = 0600
+	originalExists := true
+	if info, statErr := os.Stat(file); statErr == nil {
+		originalMode = info.Mode().Perm()
+		original, err = os.ReadFile(file)
+		if err != nil {
+			return err
+		}
+	} else if os.IsNotExist(statErr) {
+		originalExists = false
+	} else {
+		return statErr
+	}
+	if legacyChanged {
+		encoded, encodeErr := encodeProjectMap(old)
+		if encodeErr != nil {
+			return encodeErr
+		}
+		if err = atomicWrite(file, encoded, originalMode); err != nil {
+			return err
+		}
+	}
+	if err = tx.Commit(); err != nil {
+		if legacyChanged {
+			var restoreErr error
+			if originalExists {
+				restoreErr = atomicWrite(file, original, originalMode)
+			} else {
+				restoreErr = os.Remove(file)
+				if os.IsNotExist(restoreErr) {
+					restoreErr = nil
+				}
+			}
+			if restoreErr != nil {
+				return errors.Join(fmt.Errorf("vault 删除提交失败: %w", err), fmt.Errorf("原有任务文件恢复失败: %w", restoreErr))
+			}
+		}
+		return fmt.Errorf("vault 删除提交失败: %w", err)
+	}
+	return nil
+}
+
 func saveProject(file string, data M) error {
 	if !protected() {
+		if previous, readErr := readMap(file); readErr == nil {
+			data["task_high_water"] = projectTaskHighWater(data, previous)
+		} else if !os.IsNotExist(readErr) {
+			return readErr
+		} else {
+			data["task_high_water"] = projectTaskHighWater(data)
+		}
 		return writeMap(file, data)
 	}
 	old, e := legacyProject(file)
 	if e != nil {
 		return e
 	}
+	vaultData, e := vaultRead(file, M{})
+	if e != nil {
+		return e
+	}
+	highWater := projectTaskHighWater(data, old, vaultData)
+	data["task_high_water"] = highWater
 	oldTasks, items := obj(old["tasks"]), obj(data["tasks"])
 	changed := false
+	if _, exists := old["task_high_water"]; exists && storedTaskHighWater(old["task_high_water"]) != highWater {
+		old["task_high_water"] = highWater
+		changed = true
+	}
 	for k, prev := range oldTasks {
 		item, ok := items[k]
 		if !ok {
@@ -403,6 +608,7 @@ func saveProject(file string, data M) error {
 			delta[k] = v
 		}
 	}
+	delta["task_high_water"] = highWater
 	if e = vaultWrite(file, delta); e != nil {
 		return e
 	}

@@ -1,4 +1,6 @@
 <script lang="ts">
+  import CodexSessions from './CodexSessions.svelte';
+  import type { CodexOverview } from './operations';
   import { tick } from 'svelte';
   import { Button } from '$lib/components/ui/button';
   import { Input } from '$lib/components/ui/input';
@@ -61,6 +63,44 @@
     historyOpen = $state(false),
     examples = $state(false);
   let requestNumber = 0;
+  type Dir = Project & { git?: boolean };
+  let pathStack = $state<Dir[]>([]),
+    folders = $state<Dir[]>([]),
+    runner = $state(''),
+    browsing = $state(false);
+  function currentFolders(id: string, roots: Project[]): Dir[] {
+    return runner === id ? folders : (roots ?? []);
+  }
+  async function browse(machine: string, stack: Dir[]) {
+    if (browsing) return;
+    if (!stack.length) {
+      pathStack = [];
+      runner = '';
+      return;
+    }
+    browsing = true;
+    remoteError = '';
+    try {
+      const result = await post<{ dirs: Dir[] }>('directories', { target: stack[stack.length - 1].id });
+      runner = machine;
+      folders = result.dirs;
+      pathStack = stack;
+    } catch (e) {
+      remoteError = explain(e);
+    } finally {
+      browsing = false;
+    }
+  }
+
+  let codex = $state<CodexOverview>();
+  let gemini = $state(false);
+  let directory = $state(''),
+    phase = $state('cancelled'),
+    mode = $state('parallel'),
+    goals = $state('');
+  const native = $derived(action.startsWith('codex-'));
+  const batch = $derived(action === 'collaborate');
+
   const projects = $derived(
     extra && !data.projects.some((p) => p.id === extra?.id) ? [...data.projects, extra] : data.projects,
   );
@@ -68,13 +108,21 @@
   const machineName = (id: string) => hub?.machines.find((n) => n.id === id)?.name ?? 'Runner';
   const hapi = $derived(action.startsWith('hapi-'));
   const creating = $derived(
-    !task && ['draft', 'run', 'queue', 'fleet', 'fleet-manual'].includes(action),
+    !task && ['draft', 'run', 'queue', 'fleet', 'fleet-manual', 'collaborate'].includes(action),
+  );
+  const needsProject = $derived(
+    creating || ['purge', 'receive', 'terminal', 'integrate'].includes(action),
   );
   const local = $derived(['run', 'queue'].includes(action));
   const nodes = $derived((fleet?.nodes ?? []).filter((n) => n.online));
   const accountOptions = $derived(data.accounts.filter((a) => a.auth && !a.paused));
   const receipt = $derived(data.receipts.find((v) => v.id === latest) ?? data.receipts[0]);
   const visibleJobs = $derived((fleet?.jobs ?? []).filter((j) => examples || !j.offline));
+  const modeNames: Record<string, string> = {
+    parallel: '并行开发',
+    chain: '接力开发',
+    serial: '依次开发',
+  };
   const explain = (e: unknown) => (e instanceof Error ? e.message : '操作失败，请检查连接。');
   export async function loadRemote(section: number) {
     const i = ++requestNumber;
@@ -87,6 +135,9 @@
       } else if (section === 5) {
         const result = await post<Hub>('hapi', {});
         if (i === requestNumber) hub = result;
+      } else if (section === 6) {
+        const result = await post<CodexOverview>('codex', {});
+        if (i === requestNumber) codex = result;
       }
     } catch (e) {
       if (i === requestNumber) remoteError = explain(e);
@@ -97,6 +148,7 @@
 
   export function updateRemote() {
     if (fetching || dialog.open) return;
+    if (page === 6) void loadRemote(6);
     if (
       page === 4 &&
       (examples ||
@@ -110,7 +162,22 @@
     title = row?.title ?? '';
     accept = row?.accept ?? '';
     action = kind;
-    project = row?.projectId || data.project || projects[0]?.id || '';
+    directory = goals = '';
+    phase = 'cancelled';
+    mode = 'parallel';
+    gemini = false;
+    project =
+      (kind === 'purge'
+        ? dest
+        : kind === 'integrate' || kind === 'receive'
+          ? fleet?.jobs.find((j) => (kind === 'integrate' ? j.batchId === dest : j.id === dest))
+              ?.projectId
+          : '') ||
+      row?.projectId ||
+      data.project ||
+      projects[0]?.id ||
+      '';
+    if (kind === 'purge') dest = '';
     target = dest;
     targetName = name;
     dev = review = 0;
@@ -121,13 +188,17 @@
     uncertain = false;
     await tick();
     dialog.showModal();
-    if (kind === 'fleet-manual' && !fleet) void loadRemote(4);
+    if (['fleet-manual', 'collaborate'].includes(kind) && !fleet) void loadRemote(4);
   }
-  async function pick() {
+  async function pick(manual = false) {
+    if (pending) return;
     pending = true;
     error = '';
     try {
-      extra = await post<Project>('pick', {});
+      extra = manual
+        ? await post<Project>('project', { path: directory.trim() })
+        : await post<Project>('pick', {});
+      directory = '';
       project = extra.id;
     } catch (e) {
       error = explain(e);
@@ -143,12 +214,22 @@
     try {
       if (!plan) {
         title = title.trim().replace(/[\r\n\t]+/g, ' ');
+        if (needsProject && directory.trim()) throw new Error('请先点击“使用路径”，核对项目后再预览。');
         const payload = {
+          gemini: action === 'terminal' && gemini,
+          phase: action === 'purge' ? phase : '',
+          mode: batch ? mode : '',
+          goals: batch
+            ? goals
+                .split(/\r?\n/)
+                .map((v) => v.trim())
+                .filter(Boolean)
+            : [],
           action,
           project,
           task: task?.id ?? '',
-          title: task && action !== 'draft' ? '' : title.trim().replace(/[\r\n\t]+/g, ' '),
-          accept: (task && action !== 'draft') || hapi ? '' : accept.trim(),
+          title: batch || (task && action !== 'draft') ? '' : title.trim().replace(/[\r\n\t]+/g, ' '),
+          accept: batch || (task && action !== 'draft') || hapi ? '' : accept.trim(),
           dev,
           review,
           developer,
@@ -160,11 +241,11 @@
       }
       const result = await post<{ id: string }>('confirm', { id: plan.id });
       latest = result.id;
-      if (action === 'rehearse') examples = true;
+      if (action.endsWith('rehearse')) examples = true;
       dialog.close();
       historyOpen = false;
       await reload();
-      if (page === 4 || page === 5) void loadRemote(page);
+      if (page >= 4) void loadRemote(page);
     } catch (e) {
       error = explain(e);
       if (plan) {
@@ -203,16 +284,18 @@
     {/if}
   </section>
 {/if}
-{#if page === 4 || page === 5}
+{#if page >= 4}
   <div class="controls-row remote-heading">
-    <h2>{page === 4 ? (fleet?.service ?? '双机队列') : 'HAPI Runner'}</h2>
+    <h2>{page === 4 ? (fleet?.service ?? '双机队列') : page === 5 ? 'HAPI Runner' : '本机会话'}</h2>
     <Button size="sm" variant="outline" disabled={fetching} onclick={() => loadRemote(page)}>
       <RefreshCw data-icon="inline-start" />{fetching ? '正在连接…' : '刷新连接'}
     </Button>
   </div>
   {#if remoteError}<p class="error" role="alert">{remoteError}</p>{/if}
 {/if}
-{#if page === 4 && fleet}
+{#if page === 6 && codex}
+  <CodexSessions overview={codex} {open} />
+{:else if page === 4 && fleet}
   <div class="machine-grid">
     {#each fleet.nodes ?? [] as node (node.name)}
       <section class="panel detail">
@@ -230,9 +313,17 @@
       </section>
     {:else}<p>未找到已登记的调度节点。</p>{/each}
   </div>
+  <p>
+    同项目协作会把 Git
+    提交检出到独立工作区，开发和审核在不同机器上完成。所有子任务通过后，可联合验证，再接收候选分支。
+  </p>
   <div class="controls-row work-actions">
-    <Button onclick={() => open('fleet')}><Plus data-icon="inline-start" />双机任务</Button>
+    <Button onclick={() => open('collaborate')}><Network data-icon="inline-start" />同项目协作</Button>
+    <Button variant="outline" onclick={() => open('fleet')}>
+      <Plus data-icon="inline-start" />双机任务
+    </Button>
     <Button variant="outline" onclick={() => open('fleet-manual')}>手动分工</Button>
+    <Button variant="outline" onclick={() => open('parallel-rehearse')}>并行离线演练</Button>
     <Button variant="outline" onclick={() => open('rehearse')}>
       <ShieldCheck data-icon="inline-start" />双机离线演练
     </Button>
@@ -242,15 +333,40 @@
     <label><input type="checkbox" bind:checked={examples} /> 显示演练</label>
   </div>
   <div class="panel">
-    {#each visibleJobs as job (job.id)}
+    {#each visibleJobs as job, index (job.id)}
+      {#if job.batchId && job.batchId !== visibleJobs[index - 1]?.batchId}
+        <div class="controls-row batch-heading">
+          <b>{modeNames[job.mode ?? ''] ?? '协作批次'} · {job.batchId.slice(0, 8)}</b>
+          {#if job.base}<small>基准 {job.base}</small>{/if}
+          {#if job.integration?.verified}<Badge variant="secondary">
+              联合验证通过 · {job.integration.tree?.slice(0, 8)}
+            </Badge>
+          {:else if job.canIntegrate}<Button
+              size="sm"
+              variant="outline"
+              onclick={() =>
+                open('integrate', undefined, job.batchId, '批次 ' + job.batchId?.slice(0, 8))}
+            >
+              联合验证
+            </Button>{/if}
+        </div>
+      {/if}
       <article class="remote-job">
         <div>
           <b>{job.title || '未命名任务'}</b>
           {#if job.offline}<Badge variant="outline">演练</Badge>{/if}
           <small>
-            {job.id} · {#if job.base}{job.base} ·
+            {(job.jobId || job.id).slice(0, 8)} · {#if job.base}{job.base} ·
             {/if}
             {job.developer || '待分配'} → {job.reviewer || '待分配'}
+          </small>
+          <small>
+            {#if job.progress?.elapsed != null && job.progress.started}耗时 {Math.floor(
+                job.progress.elapsed / 60,
+              )} 分 {Math.floor(job.progress.elapsed % 60)} 秒 ·
+            {/if}Token {job.progress?.tokens?.toLocaleString('zh-CN') ?? '未上报'}
+            {#if job.progress?.updated}
+              · 更新于 {new Date(job.progress.updated * 1000).toLocaleString('zh-CN')}{/if}
           </small>
           {#if job.reason}<p class="error">{job.reason}</p>{/if}
         </div>
@@ -275,18 +391,57 @@
             {node.online ? '在线' : '离线'}
           </Badge>
         </h2>
-        {#each node.dirs ?? [] as dir (dir.id)}
+        {#if runner === node.id && pathStack.length}
+          <div class="controls-row">
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={browsing}
+              onclick={() => browse(node.id, pathStack.slice(0, -1))}
+            >
+              上一级
+            </Button>
+            <small>{pathStack.map((d) => d.name).join(' / ')}</small>
+          </div>
+        {/if}
+        {#each currentFolders(node.id, node.dirs) as dir (dir.id)}
           <div class="directory-row">
-            <span>{dir.name}</span><Button
+            <span>
+              {dir.name}{#if dir.git}
+                <Badge variant="outline">Git</Badge>{/if}
+            </span>
+            <Button
+              size="sm"
+              variant="ghost"
+              disabled={!node.online || browsing}
+              onclick={() => browse(node.id, [...(runner === node.id ? pathStack : []), dir])}
+            >
+              浏览
+            </Button>
+            <Button
               variant="outline"
               size="sm"
               disabled={!node.online}
-              onclick={() => open('hapi-spawn', undefined, dir.id, node.name + ' / ' + dir.name)}
+              onclick={() =>
+                open(
+                  'hapi-spawn',
+                  undefined,
+                  dir.id,
+                  node.name +
+                    ' / ' +
+                    [...(runner === node.id ? pathStack : []), dir].map((d) => d.name).join(' / '),
+                )}
             >
               <Plus data-icon="inline-start" />新会话
             </Button>
           </div>
-        {:else}<p>{node.online ? '没有可用的授权目录' : '等待 Runner 上线'}</p>{/each}
+        {:else}<p>
+            {node.online
+              ? runner === node.id
+                ? '没有可见子目录'
+                : '没有可用的授权目录'
+              : '等待 Runner 上线'}
+          </p>{/each}
       </section>
     {:else}<p>没有可用的 HAPI 机器，请检查 Hub 与 Runner 的连接。</p>{/each}
   </div>
@@ -341,11 +496,11 @@
     {#if plan}
       <section class="plan">
         <strong>{labels[action]} {targetName}</strong>
-        {#if title}<p>{title}</p>{/if}
-        {#if accept}<small>验收条件 · {accept}</small>{/if}
+        {#if batch}<p>{goals}</p>{:else if title}<p>{title}</p>{/if}
+        {#if accept && !batch}<small>验收条件 · {accept}</small>{/if}
         <p>{plan.summary}</p>
-        {#if ['run', 'queue', 'retry', 'fleet', 'fleet-manual'].includes(action)}<small>
-            将执行项目脚本并向已配置的模型服务发送任务上下文。{action.startsWith('fleet')
+        {#if ['run', 'queue', 'retry', 'fleet', 'fleet-manual', 'collaborate'].includes(action)}<small>
+            将执行项目脚本并向已配置的模型服务发送任务上下文。{action.startsWith('fleet') || batch
               ? '同时传送 Git 历史到两台机器。'
               : ''}
           </small>{/if}
@@ -355,7 +510,7 @@
     {:else}
       {#if targetName}<p>目标 · {targetName}</p>{/if}
       {#if task}<p>{task.project} · {task.id} · {task.title}</p>{/if}
-      {#if creating || action === 'receive' || action === 'terminal'}
+      {#if needsProject}
         <fieldset disabled={pending}>
           <legend>项目</legend>
           <div class="controls-row">
@@ -365,10 +520,33 @@
                   {p.name} · {p.id.slice(0, 6)}
                 </option>{/each}
             </select>
-            {#if data.canPick}<Button type="button" variant="outline" onclick={pick}>
+            {#if data.canPick}<Button type="button" variant="outline" onclick={() => pick()}>
                 <FolderOpen data-icon="inline-start" />选择目录
               </Button>{/if}
           </div>
+          <div class="path-choice">
+            <Input
+              aria-label="本机项目目录"
+              placeholder="输入绝对路径或 ~/ 开头的目录"
+              autocomplete="off"
+              bind:value={directory}
+              onkeydown={(e) => {
+                if (e.key === 'Enter') {
+                  e.preventDefault();
+                  if (directory.trim()) void pick(true);
+                }
+              }}
+            />
+            <Button
+              type="button"
+              variant="outline"
+              disabled={!directory.trim()}
+              onclick={() => pick(true)}
+            >
+              使用路径
+            </Button>
+          </div>
+          <small>可选择仓库内的子目录，工作台会自动定位 Git 根目录。</small>
         </fieldset>
       {/if}
       {#if creating}
@@ -379,7 +557,7 @@
             onchange={(e) => {
               developer = reviewer = '';
               dev = review = 0;
-              if (e.currentTarget.value === 'fleet-manual') void loadRemote(4);
+              if (['fleet-manual', 'collaborate'].includes(e.currentTarget.value)) void loadRemote(4);
             }}
           >
             <optgroup label="本机">
@@ -388,6 +566,7 @@
               <option value="queue">后台排队 · 本机调度器</option>
             </optgroup>
             <optgroup label="多机">
+              <option value="collaborate">同项目协作 · 拆分多项工作</option>
               <option value="fleet">常驻队列 · 自动分配两台机器</option>
               <option value="fleet-manual">自行选择开发机和审核机</option>
             </optgroup>
@@ -402,6 +581,13 @@
               </option>{/each}
           </select>
         </label>
+        {#if data.canGemini}
+          <div>
+            <label class="optional">
+              <input type="checkbox" bind:checked={gemini} /> 本次允许 Codex 咨询 Gemini
+            </label><small>按需调用，调用时会将咨询内容发给 Google。请先核对待发送内容。</small>
+          </div>
+        {/if}
       {:else if local}
         <div class="roles">
           <label>
@@ -419,7 +605,38 @@
             </select>
           </label>
         </div>
-      {:else if action === 'fleet-manual'}
+      {:else if action === 'purge'}
+        <label>
+          仅清理所选项目<select bind:value={phase}>
+            <option value="cancelled">已取消</option><option value="done">已完成</option><option
+              value="all"
+            >
+              已取消和已完成
+            </option>
+          </select>
+        </label>
+        <small>将列出所有符合条件的任务编号，不受列表搜索条件限制。工作区和分支会保留。</small>
+      {:else if action === 'fleet-manual' || batch}
+        {#if batch}
+          <label>
+            协作方式<select bind:value={mode}>
+              <option value="parallel">并行开发 · 同一基准，交叉审核</option><option value="chain">
+                接力开发 · 每项基于上一项成果
+              </option><option value="serial">依次执行 · 各项使用同一基准</option>
+            </select>
+          </label>
+          <label>
+            子任务与验收要求 · 每行一项<textarea
+              required
+              rows="4"
+              maxlength="6012"
+              placeholder={'完善接口并补齐单元测试\n实现界面并验证移动端布局'}
+              bind:value={goals}></textarea>
+          </label>
+          <small>
+            每批 2 至 12 项，每项最多 500 字。并行时两台机器轮换开发和审核，请尽量避免改动同一文件。
+          </small>
+        {/if}
         <div class="roles">
           <label>
             开发机<select required bind:value={developer}>
@@ -462,26 +679,26 @@
           </select>
         </label>
       {/if}
-      {#if creating || hapi || action === 'draft'}
+      {#if (creating && !batch) || hapi || action === 'draft' || (native && action !== 'codex-stop')}
         <label>
-          任务描述<textarea
+          {native ? '追加指令' : '任务描述'}<textarea
             required
             maxlength="500"
             rows="3"
             placeholder="说明需要完成的工作，不要填写凭据"
             bind:value={title}></textarea>
         </label>
-        {#if !hapi}<label>
+        {#if !hapi && !native}<label>
             验收条件<Input maxlength={500} placeholder="留空使用项目默认验收" bind:value={accept} />
           </label>{/if}
       {/if}
       {#if action === 'draft'}<small>只保存至本机加密库。之后可以从任务详情执行或排队。</small>
-      {:else if action === 'rehearse'}<p>
+      {:else if action.endsWith('rehearse')}<p>
           向两台已登记的机器发送合成示例仓库，验证开发与审核流程。不使用当前项目，不调用模型。
         </p>
       {:else if hapi}<small>只转发上方文字，不同步仓库。目标会话可以调用模型并按其授权操作文件。</small>
-      {:else if action === 'fleet' || action === 'fleet-manual'}<small>
-          向两台机器发送提交历史、执行仓库脚本并调用模型。{action === 'fleet-manual'
+      {:else if action === 'fleet' || action === 'fleet-manual' || batch}<small>
+          向两台机器发送提交历史、执行仓库脚本并调用模型。{action === 'fleet-manual' || batch
             ? '本机工作台需保持运行。'
             : '队列接收成功后由常驻节点接管。'}
         </small>
@@ -503,7 +720,13 @@
           返回修改
         </Button>{/if}
       {#if uncertain}<Button type="button" onclick={() => dialog.close()}>查看操作记录</Button>
-      {:else}<Button type="submit" disabled={pending || (!plan && creating && !activeProject)}>
+      {:else}<Button
+          type="submit"
+          variant={plan && ['delete', 'purge', 'cleanup', 'codex-stop'].includes(action)
+            ? 'destructive'
+            : 'default'}
+          disabled={pending || (!plan && needsProject && !activeProject)}
+        >
           {pending ? '处理中…' : plan ? '确认' + labels[action] : '预览操作'}<ArrowRight
             data-icon="inline-end"
           />

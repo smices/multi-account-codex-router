@@ -1,6 +1,11 @@
 package main
 
 import (
+	"bufio"
+	"encoding/json"
+	"io"
+	"os"
+	"path/filepath"
 	"reflect"
 	"sort"
 	"strings"
@@ -28,7 +33,7 @@ func TestWebFleetRowsProjectsOnlyQueuedFleetJobs(t *testing.T) {
 	if len(got) != 2 {
 		t.Fatalf("projected %d jobs, want 2", len(got))
 	}
-	wantKeys := []string{"base", "canReceive", "developer", "id", "offline", "phase", "reason", "reviewer", "title"}
+	wantKeys := []string{"base", "batchId", "canIntegrate", "canReceive", "developer", "goal", "id", "integration", "jobId", "mode", "offline", "phase", "progress", "projectId", "reason", "reviewer", "stage", "title"}
 	for _, row := range got {
 		keys := make([]string, 0, len(row))
 		for key := range row {
@@ -46,6 +51,13 @@ func TestWebFleetRowsProjectsOnlyQueuedFleetJobs(t *testing.T) {
 	}
 	if got[0]["reason"] != "" {
 		t.Fatalf("normal passed job should have no reason: %#v", got[0]["reason"])
+	}
+	if got[0]["goal"] != "Fix a small issue" || got[0]["stage"] != "passed" || got[0]["batchId"] != got[0]["id"] || got[0]["canIntegrate"] != false {
+		t.Fatalf("scheduled row lost goal, stage, or integration fields: %#v", got[0])
+	}
+	progress := obj(got[0]["progress"])
+	if progress["stage"] != "passed" || progress["tokens"] != nil {
+		t.Fatalf("scheduled progress fabricated or omitted values: %#v", progress)
 	}
 	if got[1]["offline"] != true || got[1]["title"] != "离线演练" || got[1]["canReceive"] != false {
 		t.Fatalf("offline candidate was made receivable: %#v", got[1])
@@ -117,4 +129,235 @@ func sortedWebFleetKeys(keys []string) []string {
 	copyKeys := append([]string(nil), keys...)
 	sort.Strings(copyKeys)
 	return copyKeys
+}
+
+func webBatchTestProject(t *testing.T) (string, string) {
+	t.Helper()
+	root, _ := newFlowTestProject(t)
+	if err := os.MkdirAll(clusterRoot(), 0700); err != nil {
+		t.Fatal(err)
+	}
+	nodes := M{
+		"dev-a":    "router@dev-a.invalid",
+		"review-b": "router@review-b.invalid",
+		"extra-c":  "router@extra-c.invalid",
+	}
+	if err := writeMap(clusterRegistryPath(), nodes); err != nil {
+		t.Fatal(err)
+	}
+	return root, localProjectPath(root)
+}
+
+func TestWebBatchPlanModesRoleSwapsAndProjectBinding(t *testing.T) {
+	root, _ := webBatchTestProject(t)
+	goals := []string{"First independent goal", "Second independent goal", "Third independent goal"}
+	for _, mode := range []string{"serial", "chain", "parallel"} {
+		t.Run(mode, func(t *testing.T) {
+			summary, execute, err := webBatchPlan("collaborate", mode, goals, "dev-a", "review-b", "")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if execute == nil || !strings.Contains(summary, "First independent goal") || !strings.Contains(summary, "Third independent goal") {
+				t.Fatalf("incomplete collaboration preview: %q", summary)
+			}
+			if mode == "parallel" {
+				if !strings.Contains(summary, "review-b → dev-a") {
+					t.Fatalf("parallel plan did not swap roles: %q", summary)
+				}
+			} else if strings.Contains(summary, "review-b → dev-a") {
+				t.Fatalf("%s plan unexpectedly swapped roles: %q", mode, summary)
+			}
+		})
+	}
+
+	_, execute, err := webBatchPlan("collaborate", "parallel", goals[:2], "dev-a", "review-b", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	webLocalCommitFile(t, root, "changed-after-preview.txt", "new HEAD\n")
+	if _, err := execute(); err == nil || !strings.Contains(err.Error(), "重新预览") {
+		t.Fatalf("stale project/base confirmation was accepted: %v", err)
+	}
+}
+
+func TestWebBatchPlanRejectsInvalidModeRolesAndTooFewGoals(t *testing.T) {
+	webBatchTestProject(t)
+	for _, args := range []struct {
+		name, mode  string
+		goals       []string
+		dev, review string
+	}{
+		{"mode", "random", []string{"a", "b"}, "dev-a", "review-b"},
+		{"same roles", "parallel", []string{"a", "b"}, "dev-a", "dev-a"},
+		{"one goal", "parallel", []string{"a"}, "dev-a", "review-b"},
+	} {
+		t.Run(args.name, func(t *testing.T) {
+			if _, execute, err := webBatchPlan("collaborate", args.mode, args.goals, args.dev, args.review, ""); err == nil || execute != nil {
+				t.Fatalf("invalid plan returned execution=%v err=%v", execute != nil, err)
+			}
+		})
+	}
+}
+
+func TestWebBatchReceiveKeepsLegacyCLIBaseBinding(t *testing.T) {
+	root, _ := webBatchTestProject(t)
+	_, head, _, err := webFleetContext()
+	if err != nil {
+		t.Fatal(err)
+	}
+	batchID, jobID := "0123456789abcdef", "fedcba9876543210"
+	folder := clusterBatchDir(batchID)
+	if err := os.MkdirAll(folder, 0700); err != nil {
+		t.Fatal(err)
+	}
+	batch := M{"id": batchID, "base": head, "mode": "serial", "jobs": []any{M{"job": jobID, "phase": "passed", "sha": strings.Repeat("a", 40)}}}
+	if err := writeMap(filepath.Join(folder, "state.json"), batch); err != nil {
+		t.Fatal(err)
+	}
+	if _, execute, err := webFleetPlan("receive", "", "", "", batchID+":"+jobID); err != nil || execute == nil {
+		t.Fatalf("unbound CLI batch receive preview changed: execute=%v err=%v", execute != nil, err)
+	}
+	if root == "" {
+		t.Fatal("test project missing")
+	}
+}
+
+func TestWebFleetManualRowsExposeProgressAndBoundIntegration(t *testing.T) {
+	root, _ := webBatchTestProject(t)
+	_, head, _, err := webFleetContext()
+	if err != nil {
+		t.Fatal(err)
+	}
+	batchID, jobID := "0123456789abcdef", "fedcba9876543210"
+	folder := clusterBatchDir(batchID)
+	if err := os.MkdirAll(folder, 0700); err != nil {
+		t.Fatal(err)
+	}
+	batch := M{
+		"id": batchID, "base": head, "mode": "chain", "web_project_id": webBatchProjectID(root),
+		"jobs": []any{M{
+			"job": jobID, "goal": "Integrate two checked changes", "phase": "passed", "developer": "dev-a", "auditor": "review-b",
+			"started": 100, "updated": 112, "attempt": jobID, "tokens": 37, "input": 21, "output": 16,
+		}},
+	}
+	if err := writeMap(filepath.Join(folder, "state.json"), batch); err != nil {
+		t.Fatal(err)
+	}
+	rows := webFleetManualRows()
+	var row M
+	for _, candidate := range rows {
+		if candidate["batchId"] == batchID {
+			row = candidate
+			break
+		}
+	}
+	if row == nil {
+		t.Fatalf("batch %s missing from fleet projection", batchID)
+	}
+	progress := obj(row["progress"])
+	if row["projectId"] != webBatchProjectID(root) || len(str(row["projectId"])) != 24 || row["mode"] != "chain" || row["goal"] != "Integrate two checked changes" || row["stage"] != "passed" || row["canIntegrate"] != true {
+		t.Fatalf("fleet row lost batch, goal, project, or integration binding: %#v", row)
+	}
+	if progress["stage"] != "passed" || progress["started"] != 100 || progress["updated"] != 112 || progress["elapsed"] != 12 || progress["tokens"] != 37 || progress["input"] != 21 || progress["output"] != 16 {
+		t.Fatalf("fleet progress projection lost worker usage or duration: %#v", progress)
+	}
+	_, execute, err := webBatchPlan("integrate", "", nil, "", "", batchID)
+	if err != nil || execute == nil {
+		t.Fatalf("valid bound integration preview rejected: execute=%v err=%v", execute != nil, err)
+	}
+	webLocalCommitFile(t, root, "advance-head.txt", "moved HEAD\n")
+	if _, err := execute(); err == nil || !strings.Contains(err.Error(), "基准") {
+		t.Fatalf("stale integration plan ignored project base binding: %v", err)
+	}
+}
+
+func TestWebBatchFakePeer(t *testing.T) {
+	if os.Getenv("WEB_BATCH_FAKE_PEER") != "1" {
+		return
+	}
+	reader := bufio.NewReader(os.Stdin)
+	header, err := nodeReadHeader(reader)
+	if err != nil {
+		_ = nodeFrameResponse(os.Stdout, M{"error": err.Error()}, nil)
+		os.Exit(0)
+	}
+	request := M{}
+	if err := json.Unmarshal(header, &request); err != nil {
+		_ = nodeFrameResponse(os.Stdout, M{"error": "test request invalid"}, nil)
+		os.Exit(0)
+	}
+	body := make([]byte, num(request["size"]))
+	if _, err := io.ReadFull(reader, body); err != nil {
+		_ = nodeFrameResponse(os.Stdout, M{"error": "test body invalid"}, nil)
+		os.Exit(0)
+	}
+	info, payload, err := nodeHandle(request, body, false)
+	if err != nil {
+		info, payload = M{"error": nodeError(err)}, nil
+	}
+	if err := nodeFrameResponse(os.Stdout, info, payload); err != nil {
+		os.Exit(2)
+	}
+	os.Exit(0)
+}
+
+func TestWebBatchParallelRehearseRunsSyntheticIntegration(t *testing.T) {
+	webBatchTestProject(t)
+	if err := os.MkdirAll(nodeWorkspace(), 0700); err != nil {
+		t.Fatal(err)
+	}
+	bin, err := filepath.Abs(os.Args[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	sshDir := t.TempDir()
+	ssh := filepath.Join(sshDir, "ssh")
+	if err := os.WriteFile(ssh, []byte("#!/bin/sh\nexec \"$WEB_BATCH_FAKE_TEST_BIN\" -test.run='^TestWebBatchFakePeer$'\n"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("WEB_BATCH_FAKE_TEST_BIN", bin)
+	t.Setenv("WEB_BATCH_FAKE_PEER", "1")
+	t.Setenv("PATH", sshDir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	if _, _, err := clusterRPC("dev-a", "doctor", M{"live": false}, nil); err != nil {
+		t.Fatalf("synthetic SSH peer failed its preflight frame: %v", err)
+	}
+
+	_, execute, err := webBatchPlan("parallel-rehearse", "parallel", nil, "", "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	result, err := execute()
+	if err != nil {
+		t.Fatal(err)
+	}
+	batchID := strings.TrimSuffix(strings.TrimPrefix(result, "并行演练批次 "), " 已通过交叉审核与联合验证")
+	if !clusterHex16.MatchString(batchID) {
+		t.Fatalf("rehearsal result omitted batch id: %q", result)
+	}
+	folder := clusterBatchDir(batchID)
+	batch, err := readMap(filepath.Join(folder, "state.json"))
+	if err != nil || !webBatchAllPassed(batch) || batch["offline"] != true || str(batch["mode"]) != "parallel" {
+		t.Fatalf("synthetic rehearsal did not pass both parallel jobs: %#v err=%v", batch, err)
+	}
+	integration, err := readMap(filepath.Join(folder, "integration.json"))
+	if err != nil || num(integration["verified"]) == 0 || !clusterHex40.MatchString(str(integration["tree"])) {
+		t.Fatalf("synthetic joint integration did not pass: %#v err=%v", integration, err)
+	}
+	rows := webFleetManualRows()
+	found := false
+	for _, row := range rows {
+		if row["batchId"] == batchID {
+			found = true
+			progress := obj(row["progress"])
+			if row["mode"] != "parallel" || row["phase"] != "passed" || row["stage"] != "passed" || row["canIntegrate"] != false || str(row["projectId"]) != webBatchOfflineProjectID || progress["stage"] != "passed" {
+				t.Fatalf("fleet row omitted collaboration progress or integration state: %#v", row)
+			}
+			if obj(row["integration"])["verified"] != true {
+				t.Fatalf("fleet row omitted completed integration: %#v", row["integration"])
+			}
+		}
+	}
+	if !found {
+		t.Fatalf("synthetic batch %s missing from fleet rows", batchID)
+	}
 }
