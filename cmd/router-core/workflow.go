@@ -136,16 +136,18 @@ type workflowCheck struct {
 	Evidence  string `json:"evidence"`
 }
 type workflowEvent struct {
-	Review []workflowFinding `json:"review,omitempty"`
-	Checks []workflowCheck   `json:"checks,omitempty"`
-	SHA    string            `json:"sha,omitempty"`
-	Stage  string            `json:"stage"`
-	At     int64             `json:"at"`
-	End    int64             `json:"end,omitempty"`
-	Status string            `json:"status"`
-	Reason string            `json:"reason,omitempty"`
-	ID     string            `json:"id"`
-	Tokens int               `json:"tokens,omitempty"`
+	Review         []workflowFinding `json:"review,omitempty"`
+	Checks         []workflowCheck   `json:"checks,omitempty"`
+	SHA            string            `json:"sha,omitempty"`
+	Stage          string            `json:"stage"`
+	At             int64             `json:"at"`
+	End            int64             `json:"end,omitempty"`
+	Status         string            `json:"status"`
+	Reason         string            `json:"reason,omitempty"`
+	ID             string            `json:"id"`
+	Tokens         int               `json:"tokens,omitempty"`
+	CodexStartedMs int64             `json:"codexStartedMs,omitempty"`
+	CodexEndedMs   int64             `json:"codexEndedMs,omitempty"`
 }
 type workflowJob struct {
 	Findings  []workflowFinding `json:"findings,omitempty"`

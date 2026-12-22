@@ -371,9 +371,13 @@ func clusterStatusCommand(action string, args []string) error {
 	fs := flag.NewFlagSet("cluster "+action, flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	node := fs.String("node", "", "")
+	build := fs.Bool("build", false, "")
 	apply := fs.Bool("apply", false, "")
 	if err := fs.Parse(args); err != nil || fs.NArg() != 0 {
 		return errors.New("用法：cluster status|sync [--node NAME] [--apply]")
+	}
+	if *build && action != "status" {
+		return errors.New("--build 仅用于 cluster status")
 	}
 	if action == "status" && *apply {
 		return errors.New("status 不接受 --apply")
@@ -387,6 +391,21 @@ func clusterStatusCommand(action string, args []string) error {
 			return errors.New("请选择已登记的节点")
 		}
 		names = []string{*node}
+	}
+	if *build {
+		for _, name := range names {
+			info, _, e := clusterRPC(name, "doctor", M{"build": true}, nil)
+			if e != nil {
+				return e
+			}
+			tools := obj(info["build"])
+			if len(tools) == 0 {
+				return errors.New("节点尚不支持构建工具检查")
+			}
+			for _, tool := range []string{"go", "node", "npm"} {
+				fmt.Println(name, tool, webFleetSafeText(str(tools[tool]), 120))
+			}
+		}
 	}
 	_, err = clusterPreflight(names, action == "sync" && *apply, false, "codex", nil)
 	return err

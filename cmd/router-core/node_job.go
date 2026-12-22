@@ -127,6 +127,7 @@ func nodeProjectCommand(repo string, args []string, timeout time.Duration, netwo
 	env = append(env, "HOME="+tmp, "TMPDIR="+tmp, "CI=1", "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL=/dev/null", "GIT_TERMINAL_PROMPT=0")
 	command := append([]string(nil), args...)
 	if runtime.GOOS == "darwin" {
+		env = append(env, "ROUTER_NODE_SANDBOX=1")
 		profile := "(version 1)\n(allow default)\n" +
 			"(deny file-write* (require-not (subpath (param \"WORK\"))) (with no-log))\n" +
 			"(allow file-write* (subpath (param \"TEMP\")) (literal \"/dev/null\"))\n" +
@@ -705,14 +706,17 @@ func nodeRunModelCriteria(repo, prompt string, review bool, deadline time.Time, 
 	cmd.Stdin = strings.NewReader(prompt)
 	usage := new(nodeUsageWriter)
 	cmd.Stdout, cmd.Stderr = usage, io.Discard
+	started := time.Now()
 	if err = cmd.Run(); err != nil {
 		if ctx.Err() != nil {
 			return nil, errors.New("Codex 任务超时")
 		}
 		return nil, errors.New("Codex 进程失败，请检查授权、沙箱和模型可用性")
 	}
+	counts := usage.result()
+	counts["codexStartedMs"], counts["codexEndedMs"] = started.UnixMilli(), time.Now().UnixMilli()
 	if !review {
-		return usage.result(), nil
+		return counts, nil
 	}
 	resultPath := filepath.Join(tmp, "result.json")
 	st, err := os.Stat(resultPath)
@@ -730,5 +734,5 @@ func nodeRunModelCriteria(repo, prompt string, review bool, deadline time.Time, 
 	delete(result, "tokens")
 	delete(result, "input")
 	delete(result, "output")
-	return addNodeUsage(nil, usage.result(), result), nil
+	return addNodeUsage(nil, counts, result), nil
 }

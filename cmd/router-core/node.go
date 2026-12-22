@@ -166,7 +166,15 @@ func nodeHandle(req M, body []byte, peer bool) (M, []byte, error) {
 	}
 	switch op {
 	case "doctor":
-		return nodeDoctor(numBool(req["live"])), nil, nil
+		info := nodeDoctor(numBool(req["live"]))
+		if numBool(req["build"]) {
+			versions := M{}
+			for _, name := range []string{"go", "node", "npm"} {
+				versions[name] = nodeEnvironmentToolVersion(name)
+			}
+			info["build"] = versions
+		}
+		return info, nil, nil
 	case "install":
 		return nodeInstall(req, body)
 	case "develop", "review":

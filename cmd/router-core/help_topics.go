@@ -296,7 +296,7 @@ var routerTopics = []helpTopic{
 		Summary: "管理 SSH 执行节点，预览、执行和恢复多机任务批次。",
 		Forms: []helpForm{
 			{"wizard", "打开多机交互向导。", ""},
-			{"status [--node NAME]", "检查全部已登记节点或指定节点。", ""},
+			{"status [--node NAME] [--build]", "检查已登记节点。--build 同时显示 Go、Node.js 和 npm 的可用版本。", "cluster status --build"},
 			{"sync [--node NAME] [--apply]", "默认只检查节点版本；加 --apply 后同步 Router 和受管依赖。", ""},
 			{"enroll NAME SSH_TARGET --apply", "将指定 SSH 目标登记为执行节点并更新远端 authorized_keys。", ""},
 			{"rehearse [--mode serial|parallel] [--nodes NAME [NAME]] [--reviewer NAME]", "运行双机离线示例演练，不接受任务文本。", ""},

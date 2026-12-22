@@ -669,5 +669,8 @@ func webProgressInteger(value any) (int, bool) {
 	if value == nil {
 		return 0, false
 	}
+	if n, ok := value.(int64); ok {
+		return int(n), int64(int(n)) == n
+	}
 	return value.(int), true
 }

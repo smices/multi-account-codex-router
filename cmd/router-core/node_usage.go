@@ -48,7 +48,26 @@ func (w *nodeUsageWriter) result() M {
 	}
 	return addNodeUsage(nil, w.counts, M{})
 }
+
+// Only forward timestamps from the local CLI process. A model response and a
+// cumulative job counter are not measurements of an individual invocation.
+func codexInterval(report M) (int64, int64) {
+	start, a := webProgressInteger(report["codexStartedMs"])
+	end, b := webProgressInteger(report["codexEndedMs"])
+	if !a || !b || start <= 0 || end < start || end-start > 24*60*60*1000 {
+		return 0, 0
+	}
+	return int64(start), int64(end)
+}
+
 func addNodeUsage(job, report, fields M) M {
+	if job == nil {
+		delete(fields, "codexStartedMs")
+		delete(fields, "codexEndedMs")
+		if start, end := codexInterval(report); start != 0 {
+			fields["codexStartedMs"], fields["codexEndedMs"] = start, end
+		}
+	}
 	for _, k := range []string{"tokens", "input", "output"} {
 		n, ok := webProgressInteger(report[k])
 		if ok && n <= 1<<40 {

@@ -261,6 +261,9 @@ func (w *workflow) finish(dir string, u *workflowUnit) {
 	j := &w.Jobs[u.i]
 	event := &j.Attempts[len(j.Attempts)-1]
 	event.End = time.Now().Unix()
+	if !w.Spec.Offline {
+		event.CodexStartedMs, event.CodexEndedMs = codexInterval(u.info)
+	}
 	if n, ok := webProgressInteger(u.info["tokens"]); ok && n <= 1<<40 {
 		event.Tokens = n
 		j.Tokens += n
