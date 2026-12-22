@@ -166,7 +166,7 @@ func fleetRecorded(req M, body []byte) (M, []byte, error) {
 	}
 	info, out, e := nodeJob(current, body)
 	if e != nil {
-		return nil, nil, errors.New(fleetAttemptFailed + " · " + webActionError(e))
+		return nodeFailedUsage(info), nil, errors.New(fleetAttemptFailed + " · " + webActionError(e))
 	}
 	if e = atomicWrite(file, out, 0600); e != nil {
 		return nil, nil, e

@@ -436,7 +436,15 @@ func nodeJobAt(req M, blob []byte, workspace string) (M, []byte, error) {
 
 // The local dispatcher selects the account. Incoming node requests never
 // supply an account path.
-func nodeJobAs(req M, blob []byte, workspace, account string) (M, []byte, error) {
+func nodeJobAs(req M, blob []byte, workspace, account string) (info M, payload []byte, jobErr error) {
+	var usage M
+	// A successful model call can still fail the subsequent content guard,
+	// validation or Git checks. Preserve only measurements, never a candidate.
+	defer func() {
+		if jobErr != nil {
+			info, payload = nodeFailedUsage(usage), nil
+		}
+	}()
 	token := str(req["job"])
 	op := str(req["op"])
 	if !regexp.MustCompile(`^[0-9a-f]{16}$`).MatchString(token) || (op != "develop" && op != "review") {
@@ -467,7 +475,6 @@ func nodeJobAs(req M, blob []byte, workspace, account string) (M, []byte, error)
 	}
 	offline := req["offline"] == true
 	if op == "develop" {
-		var usage M
 		revision := req["revision"] == true
 		if revision {
 			parent, e := nodeGitText(repo, "rev-parse", "HEAD^")
@@ -500,7 +507,7 @@ func nodeJobAs(req M, blob []byte, workspace, account string) (M, []byte, error)
 				}
 			}
 		} else {
-			goal := "仅修改当前任务项目文件，保留验证入口。禁止提交、部署、推送和访问凭据。\n" + str(req["goal"])
+			goal := "仅修改当前任务项目文件，保留验证入口。禁止提交、部署、推送和访问凭据。测试脱敏时仅用普通占位文本，不要写入凭据格式的样例。\n" + str(req["goal"])
 			if usage, e = nodeRunModel(repo, goal, false, time.Now().Add(20*time.Minute), account); e != nil {
 				return nil, nil, e
 			}
@@ -606,6 +613,9 @@ func nodeJobAs(req M, blob []byte, workspace, account string) (M, []byte, error)
 		}
 		if err != nil {
 			return nil, nil, err
+		}
+		if reviewer == "" || reviewer == "codex" {
+			usage = report
 		}
 	}
 	after, err := nodeFingerprint(repo)

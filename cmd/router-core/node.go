@@ -134,7 +134,13 @@ func nodeCommand(args []string) error {
 	}
 	info, payload, callErr := nodeHandle(req, body, peer)
 	if callErr != nil {
-		info = M{"error": nodeError(callErr)}
+		metrics := M{"error": nodeError(callErr)}
+		if op == "develop" || op == "review" {
+			for k, v := range nodeFailedUsage(info) {
+				metrics[k] = v
+			}
+		}
+		info = metrics
 		payload = nil
 	}
 	return nodeFrameResponse(os.Stdout, info, payload)

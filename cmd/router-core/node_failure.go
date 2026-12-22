@@ -8,6 +8,12 @@ func nodeFailureReason(kind string, turnFailed bool) string {
 		return "Codex 请求未获授权，请检查节点授权状态后重试"
 	case "quota":
 		return "Codex 额度不足或受限，请检查账户额度后重试"
+	case "sandbox":
+		return "Codex 操作被沙箱拒绝，请检查任务所需的目录和工具权限"
+	case "permission":
+		return "Codex 请求被拒绝，请核对节点访问权限后重试"
+	case "model":
+		return "Codex 模型不可用，请核对节点账号可用的模型后重试"
 	case "network":
 		return "Codex 网络连接失败，请检查网络后重试"
 	case "timeout":

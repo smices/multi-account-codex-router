@@ -57,7 +57,7 @@
 
 ## 用 Router 仓库做真实双机开发
 
-先运行 `./codex.sh cluster status --build` 核对两台开发机的 Go、Node.js 和 npm 版本。使用常驻双机队列的并行模式，并发上限设为 2。把不同的文件分给两个步骤，同时核对开发和审查是否互换了机器。可以用 `workflow status ID` 查看每次成功执行 Codex 的毫秒时间戳 `codexStartedMs` 和 `codexEndedMs`。它们表示 CLI 进程的时间范围，包含读取代码和调用工具的时间。跨机对比依赖时钟同步。缺失时间戳时不能用整个步骤的耗时推断模型调用并发。
+先运行 `./codex.sh cluster status --build` 核对两台开发机的 Go、Node.js 和 npm 版本。使用常驻双机队列的并行模式，并发上限设为 2。把不同的文件分给两个步骤，同时核对开发和审查是否互换了机器。运行 `./codex.sh workflow status ID --summary` 查看各步分工、历次尝试、Token 和耗时。没有回执的用量标为“未报告”。即使模型运行成功后补丁被内容检查拦截，节点也会返回测得的用量和时间，拦截的补丁留在节点。用 `workflow status ID` 查看每次成功执行 Codex 的毫秒时间戳 `codexStartedMs` 和 `codexEndedMs`。它们表示 CLI 进程的时间范围，包含读取代码和调用工具的时间。跨机对比依赖时钟同步。缺失时间戳时不能用整个步骤的耗时推断模型调用并发。
 
 在项目根目录运行 `go mod download` 和 `go mod verify` 准备控制端缓存。用 `./codex.sh cluster prepare-go` 预览依赖标识和大小，确认所有登记节点都可以接收这些依赖的源码后，再加 `--apply`。传输仅从本机模块缓存中选取 `go.sum` 对应的文件。节点按 `go.mod` 与 `go.sum` 的组合标识匹配私有包，依赖变更后需重新准备。回执校验包的传输完整性，实际依赖的校验和由准备脚本复核。未命中时保留原有的项目准备方式。
 

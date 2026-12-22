@@ -108,3 +108,17 @@ func (w *nodeUsageWriter) drain(dst M, final bool) bool {
 	dst["pending_events"] = events[max(0, len(events)-webProgressEventLimit):]
 	return true
 }
+
+// Failed attempts never carry a patch, model output or status flags. Require
+// a measured invocation interval before counting usage on that error path.
+func nodeFailedUsage(record M) M {
+	start, end := codexInterval(record)
+	if start == 0 {
+		return nil
+	}
+	stats := M{"codexStartedMs": start, "codexEndedMs": end}
+	if n, ok := webProgressInteger(record["tokens"]); ok && n > 0 && n <= 1<<40 {
+		stats["tokens"] = n
+	}
+	return stats
+}

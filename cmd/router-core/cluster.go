@@ -141,7 +141,11 @@ func clusterTransport(command []string, name, op string, fields M, body []byte) 
 	delete(info, "size")
 	delete(info, "sum")
 	if message := str(info["error"]); message != "" {
-		return nil, nil, fmt.Errorf("%s · %s", name, message)
+		var metrics M
+		if op == "develop" || op == "review" {
+			metrics = nodeFailedUsage(info)
+		}
+		return metrics, nil, fmt.Errorf("%s · %s", name, message)
 	}
 	return info, rest, nil
 }
