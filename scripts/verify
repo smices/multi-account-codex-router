@@ -16,12 +16,15 @@ if [[ "${ROUTER_NODE_SANDBOX:-}" == 1 ]]; then
   export GOMODCACHE="$PWD/.git/router-verify-mod"
   [[ -d .git && ! -L .git && ! -L "$GOMODCACHE" && -f "$GOMODCACHE/.router-ready" ]] ||
     { echo 'Run scripts/agent-setup in a fresh node checkout first' >&2; exit 1; }
-  trap 'rm -rf -- "$GOMODCACHE"' EXIT
+  # Legacy receipt rechecks run quick and full on the same checkout.
+  if [[ "$level" != quick || "${ROUTER_NODE_MORE_CHECKS:-}" != 1 ]]; then
+    trap 'rm -rf -- "$GOMODCACHE"' EXIT
+  fi
   export GOTOOLCHAIN=local GOPROXY=off CGO_ENABLED=0
   go mod verify
   # Compile the complete test binary. Only the controller can start listeners,
   # create system-wide temporary directories and run nested sandbox tests.
-  portable='^Test(ClusterPlan|NodeBuild|NodeCodex|NodeFailure|NodeUsage|WebProgress|FlowProgress(Events|Parses)|FlowFailureCapture|WebFailure|WorkflowSummary|WorkflowCriteriaEvidence|RouterHelp|ClassifyHelp|WebModel|PythonAndUV)'
+  portable='^Test(ClusterPlan|NodeBuild|NodeGoPackage|NodeCodex|NodeFailure|NodeUsage|WebProgress|FlowProgress(Events|Parses)|FlowFailureCapture|WebFailure|WorkflowSummary|WorkflowCriteriaEvidence|RouterHelp|ClassifyHelp|WebModel|PythonAndUV)'
   echo 'Node checks only. Controller release verification is required.'
   go test -mod=readonly -count=1 -run "$portable" ./...
 else

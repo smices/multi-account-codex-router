@@ -342,6 +342,8 @@ func clusterCommand(args []string) error {
 		return errors.New("需要指定集群操作")
 	}
 	switch args[0] {
+	case "prepare-go":
+		return clusterPrepareGo(args[1:])
 	case "status", "sync":
 		return clusterStatusCommand(args[0], args[1:])
 	case "history":
@@ -374,7 +376,7 @@ func clusterStatusCommand(action string, args []string) error {
 	build := fs.Bool("build", false, "")
 	apply := fs.Bool("apply", false, "")
 	if err := fs.Parse(args); err != nil || fs.NArg() != 0 {
-		return errors.New("用法：cluster status|sync [--node NAME] [--apply]")
+		return errors.New("用法：cluster status [--node NAME] [--build] 或 cluster sync [--node NAME] [--apply]")
 	}
 	if *build && action != "status" {
 		return errors.New("--build 仅用于 cluster status")

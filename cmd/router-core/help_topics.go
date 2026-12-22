@@ -297,6 +297,7 @@ var routerTopics = []helpTopic{
 		Forms: []helpForm{
 			{"wizard", "打开多机交互向导。", ""},
 			{"status [--node NAME] [--build]", "检查已登记节点。--build 同时显示 Go、Node.js 和 npm 的可用版本。", "cluster status --build"},
+			{"prepare-go [--apply]", "预览本项目的 Go 模块缓存包，确认后传给已登记节点，供依赖准备时使用。", "cluster prepare-go"},
 			{"sync [--node NAME] [--apply]", "默认只检查节点版本；加 --apply 后同步 Router 和受管依赖。", ""},
 			{"enroll NAME SSH_TARGET --apply", "将指定 SSH 目标登记为执行节点并更新远端 authorized_keys。", ""},
 			{"rehearse [--mode serial|parallel] [--nodes NAME [NAME]] [--reviewer NAME]", "运行双机离线示例演练，不接受任务文本。", ""},

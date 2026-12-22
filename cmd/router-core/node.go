@@ -175,6 +175,8 @@ func nodeHandle(req M, body []byte, peer bool) (M, []byte, error) {
 			info["build"] = versions
 		}
 		return info, nil, nil
+	case "install-go-cache":
+		return installModulePackage(str(req["key"]), body)
 	case "install":
 		return nodeInstall(req, body)
 	case "develop", "review":

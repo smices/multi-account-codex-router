@@ -112,10 +112,10 @@ func nodeCheckout(repo string, bundle []byte, sha string) error {
 	return err
 }
 
-func nodeProjectCommand(repo string, args []string, timeout time.Duration, network bool) error {
+func nodeProjectCommand(repo string, args []string, timeout time.Duration, network bool, verifyEnv ...string) error {
 	tmp, err := os.MkdirTemp("", "router-project-*")
 	if err != nil {
-		return err
+		return errors.New("无法创建项目临时目录")
 	}
 	defer os.RemoveAll(tmp)
 	env := []string{}
@@ -125,9 +125,27 @@ func nodeProjectCommand(repo string, args []string, timeout time.Duration, netwo
 		}
 	}
 	env = append(env, "HOME="+tmp, "TMPDIR="+tmp, "CI=1", "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL=/dev/null", "GIT_TERMINAL_PROMPT=0")
+	if network && len(args) > 0 && filepath.Base(args[0]) == "agent-setup" {
+		proxy, e := localModuleProxy(repo, tmp)
+		if e != nil {
+			return e
+		}
+		if proxy != "" {
+			env = append(env, "GOPROXY="+proxy)
+		}
+	}
 	command := append([]string(nil), args...)
 	if runtime.GOOS == "darwin" {
+		// sandbox-exec compares physical paths. In particular, macOS often
+		// spells temporary directories under /var as /private/var.
+		work, workErr := filepath.EvalSymlinks(repo)
+		scratch, tempErr := filepath.EvalSymlinks(tmp)
+		user, userErr := filepath.EvalSymlinks(nodeHome())
+		if workErr != nil || tempErr != nil || userErr != nil {
+			return errors.New("无法解析隔离目录")
+		}
 		env = append(env, "ROUTER_NODE_SANDBOX=1")
+		env = append(env, verifyEnv...)
 		profile := "(version 1)\n(allow default)\n" +
 			"(deny file-write* (require-not (subpath (param \"WORK\"))) (with no-log))\n" +
 			"(allow file-write* (subpath (param \"TEMP\")) (literal \"/dev/null\"))\n" +
@@ -135,24 +153,57 @@ func nodeProjectCommand(repo string, args []string, timeout time.Duration, netwo
 			"(allow file-read* (subpath (param \"WORK\")) (subpath (param \"TEMP\")))\n" +
 			"(deny process-exec (subpath \"/usr/bin/osascript\"))\n" +
 			"(deny mach-lookup (global-name \"com.apple.securityd\"))"
+		// Git checks for symlink components on the way to a nested checkout.
+		// Only permit stat of its existing parent directories, never listing or
+		// reading other entries in the user's home.
+		params := []string{"-D", "WORK=" + work, "-D", "TEMP=" + scratch, "-D", "USER=" + user}
+		for dir := filepath.Dir(work); dir == user || strings.HasPrefix(dir, user+string(os.PathSeparator)); dir = filepath.Dir(dir) {
+			name := fmt.Sprintf("PARENT%d", len(params))
+			params = append(params, "-D", name+"="+dir)
+			profile += "\n(allow file-read-metadata (literal (param \"" + name + "\")))"
+			if dir == user {
+				break
+			}
+		}
 		if !network {
 			profile += "\n(deny network*)"
 		}
-		command = append([]string{"/usr/bin/sandbox-exec", "-D", "WORK=" + repo, "-D", "TEMP=" + tmp,
-			"-D", "USER=" + nodeHome(), "-p", profile}, command...)
+		prefix := append([]string{"/usr/bin/sandbox-exec"}, params...)
+		command = append(append(prefix, "-p", profile), command...)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, command[0], command[1:]...)
 	cmd.Dir, cmd.Env = repo, env
-	cmd.Stdout, cmd.Stderr = io.Discard, io.Discard
+	// Keep bounded stderr only until classification. Never send script output
+	// (potentially credentials, absolute paths or code) in a task receipt.
+	var diagnostic flowFailureCapture
+	cmd.Stdout, cmd.Stderr = io.Discard, &diagnostic
 	if err := cmd.Run(); err != nil {
 		if ctx.Err() != nil {
 			return errors.New("项目命令超时或失败")
 		}
-		return errors.New("项目命令失败")
+		return nodeProjectFailure(string(diagnostic.stderr))
 	}
 	return nil
+}
+
+func nodeProjectFailure(stderr string) error {
+	text := strings.ToLower(stderr)
+	switch {
+	case strings.Contains(text, "operation not permitted"), strings.Contains(text, "permission denied"):
+		return errors.New("访问被拒绝，请检查项目路径和沙箱权限")
+	case strings.Contains(text, "checksum mismatch"), strings.Contains(text, "has been modified"):
+		return errors.New("依赖校验失败，请核对锁文件和模块缓存")
+	case strings.Contains(text, "missing go toolchain"), strings.Contains(text, "command not found"):
+		return errors.New("缺少构建工具，请用 cluster status --build 核对节点")
+	case strings.Contains(text, "go-proxy/"), strings.Contains(text, "module lookup disabled"), strings.Contains(text, "run scripts/agent-setup"):
+		return errors.New("本地依赖不完整，请检查模块缓存并重新准备")
+	case strings.Contains(text, "dial tcp"), strings.Contains(text, "no such host"), strings.Contains(text, "i/o timeout"):
+		return errors.New("依赖服务连接失败，请检查网络或准备离线依赖")
+	default:
+		return errors.New("项目命令退出异常，请在隔离副本中复测")
+	}
 }
 
 func nodeFingerprint(repo string) (string, error) {
@@ -245,7 +296,7 @@ func nodePrepare(repo string, offline bool) (string, error) {
 			return "", errors.New("项目准备脚本不可用")
 		}
 		if err = nodeProjectCommand(repo, []string{entry}, 5*time.Minute, true); err != nil {
-			return "", errors.New("项目准备失败")
+			return "", fmt.Errorf("项目准备失败：%w", err)
 		}
 		return "agent-setup", nodeRequireClean(repo)
 	} else if !errors.Is(err, os.ErrNotExist) {
@@ -300,6 +351,10 @@ func nodeRequireClean(repo string) error {
 }
 
 func nodeVerify(repo, level string) error {
+	return nodeVerifyStage(repo, level, false)
+}
+
+func nodeVerifyStage(repo, level string, more bool) error {
 	entry := filepath.Join(repo, "scripts", "verify")
 	st, err := os.Lstat(entry)
 	if err != nil || !st.Mode().IsRegular() || st.Mode()&os.ModeSymlink != 0 || st.Mode()&0111 == 0 {
@@ -312,8 +367,12 @@ func nodeVerify(repo, level string) error {
 	if _, err := nodeGit(repo, "diff", "--check", "HEAD"); err != nil {
 		return errors.New("diff 检查失败")
 	}
-	if err = nodeProjectCommand(repo, []string{entry, level}, 10*time.Minute, false); err != nil {
-		return errors.New(level + " 验证失败")
+	var env []string
+	if more {
+		env = []string{"ROUTER_NODE_MORE_CHECKS=1"}
+	}
+	if err = nodeProjectCommand(repo, []string{entry, level}, 10*time.Minute, false, env...); err != nil {
+		return fmt.Errorf("%s 验证失败：%w", level, err)
 	}
 	return nil
 }

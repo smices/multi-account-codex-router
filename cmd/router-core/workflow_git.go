@@ -104,7 +104,7 @@ func (w *workflow) recheckLegacy(dir string) error {
 				checkErr = fingerprintErr
 				break
 			}
-			if checkErr = nodeVerify(repo, level); checkErr != nil {
+			if checkErr = nodeVerifyStage(repo, level, level == "quick"); checkErr != nil {
 				break
 			}
 			after, fingerprintErr := nodeFingerprint(repo)
