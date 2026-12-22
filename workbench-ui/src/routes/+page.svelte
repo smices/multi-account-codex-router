@@ -16,6 +16,7 @@
     ChevronRight,
     ShieldCheck,
     Terminal,
+    Eye,
     PanelsTopLeft,
     CircleAlert,
     CircleCheck,
@@ -74,18 +75,23 @@
   );
   const selected = $derived(tasks.find((t) => t.id === current) ?? tasks[0]);
   const accounts = $derived((data?.accounts ?? []).filter((a) => matches(a.alias + ' #' + a.id)));
+  let taskDetail: HTMLElement | undefined = $state();
   const help = $derived(selected?.recovery);
   const skills = $derived(
     (data?.skills ?? []).filter((s) => matches(s.name + ' ' + s.kind + ' ' + s.status)),
   );
   let focusedTab = $state('');
+  let interactiveTab = $state('');
+  const watching = $derived(page === 7 && focusedTab.startsWith('watch:'));
   function showTerminal(id: string) {
+    if (!id.startsWith('watch:')) interactiveTab = id;
     focusedTab = id;
     navigate(7);
   }
   function navigate(i: number) {
     page = i;
     if (i >= 4 && i <= 6) void controls.loadRemote(i);
+    if (i === 7 && focusedTab.startsWith('watch:')) void controls.loadRemote(6);
     query = '';
     filter = 'all';
     current = '';
@@ -99,6 +105,7 @@
   function clearSession(reason: string) {
     token = '';
     focusedTab = '';
+    interactiveTab = '';
     code = '';
     data = null;
     message = reason;
@@ -206,7 +213,7 @@
       if (
         !document.hidden &&
         data &&
-        (page === 4 || page === 6) &&
+        (page === 4 || page === 6 || watching) &&
         ++remoteTicks >= (page === 6 ? 2 : 4)
       ) {
         remoteTicks = 0;
@@ -312,6 +319,7 @@
           onclick={() => {
             void refresh();
             if (page >= 4 && page <= 6) void controls.loadRemote(page);
+            if (watching) void controls.loadRemote(6);
           }}
         >
           <RefreshCw data-icon="inline-start" />刷新
@@ -344,8 +352,16 @@
               <Button onclick={() => controls.open('draft')}>
                 <Plus data-icon="inline-start" />新建任务
               </Button>
+            {:else if watching}
+              <Button variant="outline" onclick={() => navigate(6)}>本地会话</Button>
+              <Button variant="outline" onclick={() => showTerminal(interactiveTab)}>
+                <Terminal data-icon="inline-start" />返回交互终端
+              </Button>
             {:else if page === 7 || page === 6}
               {#if page === 7}
+                <Button variant="outline" onclick={() => showTerminal('watch:')}>
+                  <Eye data-icon="inline-start" />只读查看
+                </Button>
                 <Button variant="outline" onclick={() => navigate(6)}>接管本地会话</Button>
               {:else}
                 <Button variant="outline" onclick={() => navigate(7)}>Web 控制台</Button>
@@ -451,12 +467,27 @@
                 <button
                   class={['line task', { chosen: selected === t }]}
                   aria-pressed={selected === t}
-                  onclick={() => (current = t.id)}
+                  onclick={() => {
+                    current = t.id;
+                    if (window.matchMedia('(max-width: 1100px)').matches) {
+                      requestAnimationFrame(() => taskDetail?.scrollIntoView({ block: 'start' }));
+                    }
+                  }}
                 >
                   <span>
                     <b>{t.title || (t.group === 'cancelled' ? '已取消的任务' : '未命名任务')}</b><small>
                       {t.project} · {t.id}
                     </small>
+                    {#if t.recovery && t.group === 'attention'}
+                      <small class="blocker">{t.recovery.title}</small>
+                      {#if t.recovery.cause && t.recovery.cause !== t.recovery.title}
+                        <small class="last-failure">上次失败 · {t.recovery.cause}</small>
+                      {/if}
+                      <small class="next-step">下一步 · {t.recovery.label}</small>
+                    {:else if t.group === 'attention' && t.reason}
+                      <small class="blocker">{t.reason}</small>
+                      {#if t.advice}<small class="next-step">{t.advice}</small>{/if}
+                    {/if}
                   </span>
                   <span class={'status ' + t.group}><i></i>{t.phase}</span>
                   <span>{t.developer} → {t.reviewer}</span>
@@ -471,24 +502,19 @@
                 </div>
               {/each}
             </div>
-            <section class="panel detail">
+            <section class="panel detail" bind:this={taskDetail}>
               {#if selected}
                 <h2>任务详情 <Badge variant="secondary">{selected.phase}</Badge></h2>
                 <h3>{selected.title || selected.phase + ' · ' + selected.id}</h3>
-                <dl>
-                  <dt>项目</dt>
-                  <dd>{selected.project}</dd>
-                  <dt>开发账号</dt>
-                  <dd>{selected.developer}</dd>
-                  <dt>审查账号</dt>
-                  <dd>{selected.reviewer}</dd>
-                  <dt>基准版本</dt>
-                  <dd><GitCommitHorizontal size={16} />{selected.base || '未记录'}</dd>
-                </dl>
                 {#if help}
                   <div class="diagnosis recovery">
                     <b>{help.title}</b>
-                    <p>{help.detail}</p>
+                    {#if help.cause}
+                      {#if help.cause !== help.title}
+                        <p><strong>上次失败</strong>　{help.cause}</p>
+                      {/if}
+                      {#if help.changes}<p>{help.changes}</p>{/if}
+                    {:else if help.detail}<p>{help.detail}</p>{/if}
                     <p><strong>下一步</strong>　{help.next}</p>
                     <Button
                       size="sm"
@@ -542,6 +568,16 @@
                     </Button>
                   {/if}
                 </div>
+                <dl>
+                  <dt>项目</dt>
+                  <dd>{selected.project}</dd>
+                  <dt>开发账号</dt>
+                  <dd>{selected.developer}</dd>
+                  <dt>审查账号</dt>
+                  <dd>{selected.reviewer}</dd>
+                  <dt>基准版本</dt>
+                  <dd><GitCommitHorizontal size={16} />{selected.base || '未记录'}</dd>
+                </dl>
                 <ProgressView progress={selected.progress} />
                 <h4>验收条件</h4>
                 <p>{selected.accept || '未填写单独的验收条件'}</p>
@@ -581,7 +617,7 @@
             {:else}<div class="empty">没有匹配的 Skills</div>{/each}
           </div>
         {:else if page === 3}
-          <section class="panel detail">
+          <section class="panel detail" bind:this={taskDetail}>
             <h2><Monitor size={18} /> 本机服务</h2>
             <dl>
               <dt>调度器</dt>

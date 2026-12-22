@@ -19,6 +19,7 @@ export function terminalStream(
   token: string,
   status: (state: Connection, detail?: string) => void,
   warn: (detail: string) => void,
+  readOnly = false,
 ) {
   let socket: WebSocket | undefined;
   let offset = 0,
@@ -37,11 +38,11 @@ export function terminalStream(
     return id;
   }
   function resize() {
-    if (ready && socket?.readyState === WebSocket.OPEN)
+    if (!readOnly && ready && socket?.readyState === WebSocket.OPEN)
       request('resize', { cols: term.cols, rows: term.rows });
   }
   function input(data: string) {
-    if (!data || !ready || socket?.readyState !== WebSocket.OPEN) return;
+    if (readOnly || !data || !ready || socket?.readyState !== WebSocket.OPEN) return;
     if (data.length > 65536 || socket.bufferedAmount > 256 * 1024 || inputs.size > 128) {
       warn('输入过长或发送过快，本次未发送。请分段输入。');
       return;
@@ -63,7 +64,8 @@ export function terminalStream(
     socket = ws;
     const deadline = window.setTimeout(() => ws.close(), 6500);
     ws.onopen = () => {
-      if (!disposed && socket === ws) attached = request('attach', { token, target, after: offset });
+      if (!disposed && socket === ws)
+        attached = request(readOnly ? 'watch' : 'attach', { token, target, after: offset });
     };
     ws.onmessage = (e) => {
       if (disposed || socket !== ws || ended) return;
@@ -120,8 +122,8 @@ export function terminalStream(
       retryTimer = window.setTimeout(connect, 400 * 2 ** (attempts - 1));
     };
   }
-  const keys = term.onData(input);
-  const sizes = term.onResize(resize);
+  const keys = readOnly ? undefined : term.onData(input);
+  const sizes = readOnly ? undefined : term.onResize(resize);
   connect();
   return {
     input,
@@ -132,8 +134,8 @@ export function terminalStream(
     dispose() {
       disposed = true;
       ready = false;
-      keys.dispose();
-      sizes.dispose();
+      keys?.dispose();
+      sizes?.dispose();
       window.clearTimeout(retryTimer);
       socket?.close();
     },

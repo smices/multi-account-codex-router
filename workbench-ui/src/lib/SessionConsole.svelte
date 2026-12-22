@@ -13,20 +13,25 @@
     X,
   } from '@lucide/svelte';
   import { labels, phases, type CodexSession } from './operations';
+  import { watchSession, type Stream, type Entry } from './session-watch';
 
   let {
     session,
+    watchToken,
+    revoked,
     post,
     open,
     remove,
   }: {
     session: CodexSession;
-    post: <T>(path: string, payload: object) => Promise<T>;
-    open: (kind: string, row?: undefined, dest?: string, name?: string) => void;
-    remove: (items: CodexSession[]) => void;
+    watchToken?: string;
+    revoked?: () => void;
+    post?: <T>(path: string, payload: object) => Promise<T>;
+    open?: (kind: string, row?: undefined, dest?: string, name?: string) => void;
+    remove?: (items: CodexSession[]) => void;
   } = $props();
-  type Entry = { at: number; kind: string; text: string; phase?: string };
-  type Stream = { cursor: string; reset: boolean; truncated: boolean; entries: Entry[] | null };
+  let watcher: ReturnType<typeof watchSession> | undefined;
+  let connection = $state('正在连接');
   const names: Record<string, string> = {
     user: '你',
     assistant: 'Codex',
@@ -87,27 +92,34 @@
   );
   const target = $derived(session.project + ' · #' + session.account + ' · ' + session.id.slice(0, 8));
   function act(kind: string) {
-    open(kind, undefined, session.id, target);
+    open?.(kind, undefined, session.id, target);
   }
   function end() {
     if (log) log.scrollTop = log.scrollHeight;
   }
+  async function receive(data: Stream) {
+    if (disposed) return;
+    cursor = data.cursor;
+    problem = '';
+    const added = data.entries ?? [];
+    if (data.reset || added.length) {
+      const next = data.reset ? added : [...entries, ...added];
+      truncated = (!data.reset && truncated) || data.truncated || next.length > 250;
+      entries = next.slice(-250);
+      await tick();
+      if (following) end();
+    }
+  }
   async function update() {
     if (pending || disposed || document.hidden) return;
+    if (watchToken) {
+      watcher?.reconnect();
+      return;
+    }
+    if (!post) return;
     pending = true;
     try {
-      const data = await post<Stream>('codex-console', { target: session.id, cursor });
-      if (disposed) return;
-      cursor = data.cursor;
-      problem = '';
-      const added = data.entries ?? [];
-      if (data.reset || added.length) {
-        const next = data.reset ? added : [...entries, ...added];
-        truncated = (!data.reset && truncated) || data.truncated || next.length > 250;
-        entries = next.slice(-250);
-        await tick();
-        if (following) end();
-      }
+      await receive(await post<Stream>('codex-console', { target: session.id, cursor }));
     } catch (err) {
       problem = err instanceof Error ? err.message : '读取会话失败，请刷新。';
     } finally {
@@ -115,6 +127,7 @@
     }
   }
   async function git() {
+    if (!post || watchToken) return;
     loadingGit = true;
     gitError = '';
     commit = '';
@@ -131,6 +144,26 @@
     if (following) void tick().then(end);
   }
   onMount(() => {
+    if (watchToken) {
+      watcher = watchSession(
+        watchToken,
+        session.id,
+        receive,
+        (text, err) => {
+          connection = text;
+          pending = text === '正在连接' || text === '重新连接中';
+          problem = err ?? '';
+        },
+        () => {
+          entries = [];
+          revoked?.();
+        },
+      );
+      return () => {
+        disposed = true;
+        watcher?.dispose();
+      };
+    }
     let timer: ReturnType<typeof setTimeout>;
     async function poll() {
       await update();
@@ -171,61 +204,67 @@
       {#if expanded}<Minimize2 />{:else}<Maximize2 />{/if}
     </Button>
   </div>
-  <div class="buttons">
-    {#if session.terminal}
-      <Button size="sm" onclick={() => open('web-return', undefined, session.terminal)}>
-        返回 Web 终端
+  {#if watchToken}
+    <p class="watch-status" role="status">
+      <b>只读 · {connection}</b> 仅显示 Codex 写入本机的会话记录。未记录的终端菜单和审批弹窗请在原窗口查看。
+    </p>
+  {:else}
+    <div class="buttons">
+      {#if session.terminal}
+        <Button size="sm" onclick={() => open?.('web-return', undefined, session.terminal)}>
+          返回 Web 终端
+        </Button>
+      {:else if session.actions.includes('codex-resume')}
+        <Button size="sm" onclick={() => act('web-resume')}>在终端接管</Button>
+      {/if}
+      {#each session.actions as op (op)}
+        <Button
+          size="sm"
+          variant={op === 'codex-stop' ? 'destructive' : op === 'codex-resume' ? 'outline' : 'default'}
+          onclick={() => act(op)}
+        >
+          {labels[op]}
+        </Button>
+      {/each}
+      {#if session.actions.length}<Button size="sm" variant="outline" onclick={() => act('codex-new')}>
+          <Plus />新会话
+        </Button>{/if}
+      <Button size="sm" variant="outline" disabled={loadingGit} onclick={git}>
+        <GitCommitHorizontal />{loadingGit ? '读取中…' : '最近提交'}<span class="free">0 Token</span>
       </Button>
-    {:else if session.actions.includes('codex-resume')}
-      <Button size="sm" onclick={() => act('web-resume')}>在终端接管</Button>
-    {/if}
-    {#each session.actions as op (op)}
       <Button
         size="sm"
-        variant={op === 'codex-stop' ? 'destructive' : op === 'codex-resume' ? 'outline' : 'default'}
-        onclick={() => act(op)}
+        variant="ghost"
+        class="danger"
+        disabled={!session.canDelete}
+        title={session.deleteReason || '删除此会话'}
+        onclick={() => remove?.([session])}
       >
-        {labels[op]}
+        <Trash2 />删除
       </Button>
-    {/each}
-    {#if session.actions.length}<Button size="sm" variant="outline" onclick={() => act('codex-new')}>
-        <Plus />新会话
-      </Button>{/if}
-    <Button size="sm" variant="outline" disabled={loadingGit} onclick={git}>
-      <GitCommitHorizontal />{loadingGit ? '读取中…' : '最近提交'}<span class="free">0 Token</span>
-    </Button>
-    <Button
-      size="sm"
-      variant="ghost"
-      class="danger"
-      disabled={!session.canDelete}
-      title={session.deleteReason || '删除此会话'}
-      onclick={() => remove([session])}
-    >
-      <Trash2 />删除
-    </Button>
-  </div>
-  {#if session.actions.includes('codex-queue')}<p class="hint">
-      可先追加指令。请在原终端退出 Codex，刷新确认空闲后再接管键盘。
-    </p>
-  {:else if !session.actions.length && !session.terminal}<p class="hint">
-      请检查原账号登录状态和项目目录。当前只能查看已有记录。
-    </p>{/if}
-  {#if gitError}<p class="hint error" role="alert">{gitError}</p>{/if}
-  {#if commit}
-    <section class="git-result">
-      <div>
-        <b>本地最新提交</b><small>读取当前 HEAD · 未联网或调用模型</small><Button
-          size="icon-sm"
-          variant="ghost"
-          aria-label="关闭提交摘要"
-          onclick={() => (commit = '')}
-        >
-          <X />
-        </Button>
-      </div>
-      <pre>{commit}</pre>
-    </section>
+    </div>
+    {#if session.actions.includes('codex-queue')}<p class="hint">
+        可先追加指令。请在原终端退出 Codex，刷新确认空闲后再接管键盘。
+      </p>
+    {:else if !session.actions.length && !session.terminal}<p class="hint">
+        请检查原账号登录状态和项目目录。当前只能查看已有记录。
+      </p>{/if}
+    {#if gitError}<p class="hint error" role="alert">{gitError}</p>{/if}
+    {#if commit}
+      <section class="git-result">
+        <div>
+          <b>本地最新提交</b><small>读取当前 HEAD · 未联网或调用模型</small><Button
+            size="icon-sm"
+            variant="ghost"
+            aria-label="关闭提交摘要"
+            onclick={() => (commit = '')}
+          >
+            <X />
+          </Button>
+        </div>
+        <pre>{commit}</pre>
+      </section>
+    {/if}
   {/if}
   <div class="facts">
     <div><small>本轮 Token</small><strong>{count(turn?.tokens)}</strong></div>
@@ -323,6 +362,15 @@
 </div>
 
 <style>
+  .watch-status {
+    margin: 2px 18px 12px;
+    font-size: 13px;
+    line-height: 1.6;
+  }
+  .watch-status b {
+    color: var(--brand);
+    margin-inline-end: 6px;
+  }
   .console {
     min-width: 0;
     container-type: inline-size;

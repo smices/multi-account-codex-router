@@ -1,4 +1,12 @@
-export type Recovery = { title: string; detail: string; next: string; action: string; label: string };
+export type Recovery = {
+  cause?: string;
+  changes?: string;
+  title: string;
+  detail: string;
+  next: string;
+  action: string;
+  label: string;
+};
 export type ModelOption = { id: string; efforts: string[]; speeds: string[] };
 export type Turn = {
   tokens?: number;

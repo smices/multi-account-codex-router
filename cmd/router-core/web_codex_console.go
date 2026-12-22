@@ -84,12 +84,22 @@ var webCodexConsolePatterns = struct {
 // rollout. Browser supplied values are used only as opaque IDs and cursors;
 // rollout paths always come from the account's local state database.
 func webCodexConsole(target, cursor string) (M, error) {
+	record, err := webCodexConsoleRecord(target, false)
+	if err != nil {
+		return nil, err
+	}
+	return webCodexConsoleForRecord(target, record, cursor)
+}
+
+// Resolve an opaque ID from the local index. An active watch additionally
+// requires a verified open file or a workbench-managed process on attachment.
+func webCodexConsoleRecord(target string, requireOpen bool) (webCodexRecord, error) {
 	if !webCodexValidOpaqueID(target) {
-		return nil, errors.New("Codex 会话不可用")
+		return webCodexRecord{}, errors.New("Codex 会话不可用")
 	}
 	_, accounts, err := readAccountConfig()
 	if err != nil {
-		return nil, errors.New("Codex 会话不可用")
+		return webCodexRecord{}, errors.New("Codex 会话不可用")
 	}
 	if len(accounts) > webCodexAccountLimit {
 		accounts = accounts[:webCodexAccountLimit]
@@ -97,25 +107,38 @@ func webCodexConsole(target, cursor string) (M, error) {
 	openFiles, detectErr := webCodexOpenFileDetector()
 	if detectErr != nil {
 		openFiles = map[string]bool{}
+	} else if requireOpen {
+		openFiles = webCodexWatchCanonicalOpenFiles(openFiles)
 	}
-	var record *webCodexRecord
+	managed := requireOpen && webCodexManaged(target)
 	for _, account := range accounts {
 		rows, readErr := webCodexReadAccount(account, openFiles)
 		if readErr != nil {
 			continue
 		}
-		for i := range rows {
-			if webCodexOpaqueID(account.Home, rows[i].thread) == target {
-				copy := rows[i]
-				record = &copy
-				break
+		for _, record := range rows {
+			if webCodexOpaqueID(account.Home, record.thread) != target {
+				continue
 			}
-		}
-		if record != nil {
-			break
+			if !requireOpen {
+				return record, nil
+			}
+			path, _, pathErr := webCodexConsoleRolloutPath(record.account.Home, record.rollout)
+			if pathErr != nil || !managed && (detectErr != nil || !openFiles[path]) {
+				return webCodexRecord{}, errors.New("Codex 会话不可用")
+			}
+			record.rollout = path
+			return record, nil
 		}
 	}
-	if record == nil {
+	return webCodexRecord{}, errors.New("Codex 会话不可用")
+}
+
+// webCodexConsoleForRecord reads an already resolved session without repeating
+// account discovery. It keeps the same path, cursor and size checks as the
+// public console read while allowing a watcher to pin one verified rollout.
+func webCodexConsoleForRecord(target string, record webCodexRecord, cursor string) (M, error) {
+	if !webCodexValidOpaqueID(target) {
 		return nil, errors.New("Codex 会话不可用")
 	}
 	path, info, err := webCodexConsoleRolloutPath(record.account.Home, record.rollout)

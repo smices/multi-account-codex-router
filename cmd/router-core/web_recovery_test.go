@@ -150,6 +150,10 @@ func TestWebRecoveryCarryRejectsConflictWithoutChangingSource(t *testing.T) {
 
 func TestWebRecoveryCheckpointKeepsFilesAndInvalidatesReview(t *testing.T) {
 	state, source := webRecoveryTestState(t, false)
+	if err := flowUpdateTask(state.file, state.key, M{"failure": M{"stage": "editing", "kind": "network"}}); err != nil {
+		t.Fatal(err)
+	}
+	state.task, _ = flowStateTask(state.file, state.key)
 	webRecoveryWrite(t, source, "README.md", "checkpointed change\n")
 	webRecoveryWrite(t, source, "checkpoint-new.txt", "checkpointed untracked\n")
 	headBefore, err := flowGit(source, "rev-parse", "HEAD")
@@ -165,7 +169,7 @@ func TestWebRecoveryCheckpointKeepsFilesAndInvalidatesReview(t *testing.T) {
 		t.Fatalf("checkpoint execution failed: result=%q err=%v", result, err)
 	}
 	task, err := flowStateTask(state.file, state.key)
-	if err != nil || task["phase"] != "paused" || task["review"] != nil {
+	if err != nil || task["phase"] != "paused" || task["review"] != nil || task["failure"] != nil {
 		t.Fatalf("checkpoint did not pause task and clear review: %#v err=%v", task, err)
 	}
 	fingerprint, err := flowFingerprint(source)

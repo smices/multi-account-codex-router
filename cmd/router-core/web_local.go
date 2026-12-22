@@ -75,7 +75,11 @@ func webLocalInfo(j taskRow) M {
 	case orphaned:
 		parts = append(parts, "上次执行中断，任务没有运行锁。")
 	case storedError:
-		parts = append(parts, webLocalStoredReason(str(task["reason"])))
+		if failure := webTaskFailure(task); failure.summary != "" {
+			parts = append(parts, failure.summary+"。")
+		} else {
+			parts = append(parts, webLocalStoredReason(str(task["reason"])))
+		}
 	case locked && (activePhases[phase] || phase == "queued"):
 		parts = append(parts, "任务当前正在运行。")
 	case locked:
@@ -187,6 +191,8 @@ func webChangeSummary(status []byte) string {
 	return fmt.Sprintf("工作区变更 · 新增 %d 项 · 修改 %d 项 · 删除 %d 项", added, changed, deleted)
 }
 
+const webUnknownReason = "最近一次操作未通过，详细错误已隐藏。"
+
 func webLocalStoredReason(reason string) string {
 	if code := webCodexExit.FindStringSubmatch(strings.TrimSpace(reason)); len(code) > 1 {
 		return "上次 Codex 进程异常退出，退出码 " + code[1] + "。没有更具体的错误记录。"
@@ -210,8 +216,12 @@ func webLocalStoredReason(reason string) string {
 		return "上次执行没有产生新的工作区变更。"
 	case "没有待交付的变更":
 		return "上次执行没有留下可交付变更。"
+	case "达到 Token 预算，停止后续调用", "模型未返回用量，暂停后续调用",
+		"快速验证改变了工作内容", "验收期间工作内容已变化", "审查期间文件已变化", "工作区已变化",
+		"审查格式异常", "审查问题格式异常", "未收到有效的审查报告", "任务启动失败":
+		return strings.TrimSpace(reason) + "。"
 	default:
-		return "最近一次操作未通过；详细错误已隐藏。"
+		return webUnknownReason
 	}
 }
 

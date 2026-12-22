@@ -467,6 +467,20 @@ header {
 .line small {
   margin-top: 4px;
 }
+.task small:is(.blocker, .last-failure, .next-step) {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  line-height: 1.5;
+}
+.task .blocker {
+  margin-block-start: 8px;
+  font-weight: 600;
+  color: var(--warn);
+}
+.task .next-step {
+  color: var(--brand);
+  font-weight: 550;
+}
 .line + .line {
   border-top: 1px solid #edf0f4;
 }

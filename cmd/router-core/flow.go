@@ -24,6 +24,7 @@ import (
 var activePhases = map[string]bool{"editing": true, "verifying": true, "reviewing": true}
 var finalPhases = map[string]bool{"done": true, "cancelled": true}
 var flowSelfPath = selfPath
+var errFlowTimeout = errors.New("超出任务时限")
 
 func flowRequire(ok bool, message string) error {
 	if !ok {
@@ -191,6 +192,10 @@ func flowStateTask(file, key string) (M, error) {
 }
 
 func flowUpdateTask(file, key string, fields M) error {
+	return flowUpdateTaskClearing(file, key, fields)
+}
+
+func flowUpdateTaskClearing(file, key string, fields M, clear ...string) error {
 	return withConfigLock(func() error {
 		data, err := flowProjectState(file)
 		if err != nil {
@@ -210,6 +215,9 @@ func flowUpdateTask(file, key string, fields M) error {
 		}
 		for k, v := range fields {
 			item[k] = v
+		}
+		for _, k := range clear {
+			delete(item, k)
 		}
 		item["updated"] = time.Now().Unix()
 		return flowSave(file, data)
@@ -515,7 +523,7 @@ func flowTasks(args []string) error {
 			if e != nil {
 				return e
 			}
-			if e = flowUpdateTask(file, key, M{"phase": "paused", "snapshot": snapshot, "review": nil, "reason": "已核对工作区"}); e != nil {
+			if e = flowUpdateTaskClearing(file, key, M{"phase": "paused", "snapshot": snapshot, "review": nil, "reason": "已核对工作区"}, "failure"); e != nil {
 				return e
 			}
 			fmt.Println("已记录当前工作区，使用 retry 继续")
@@ -733,8 +741,12 @@ func flowWorktree(args []string) error {
 }
 
 func flowTimed(command []string, cwd, input string, deadline time.Time, check func() error, usage M, visible bool) (int, error) {
+	return flowTimedWithFailure(command, cwd, input, deadline, check, usage, visible, nil)
+}
+
+func flowTimedWithFailure(command []string, cwd, input string, deadline time.Time, check func() error, usage M, visible bool, failure *flowFailureCapture) (int, error) {
 	if time.Now().After(deadline) {
-		return 0, errors.New("超出任务时限")
+		return 0, errFlowTimeout
 	}
 	cmd := exec.Command(command[0], command[1:]...)
 	cmd.Dir = cwd
@@ -744,11 +756,19 @@ func flowTimed(command []string, cwd, input string, deadline time.Time, check fu
 	if usage != nil {
 		stream.activity = true
 		cmd.Stdout, cmd.Stderr = &stream, io.Discard
+		if failure != nil {
+			jsonWriter, stderrWriter := flowFailureWriter(failure)
+			cmd.Stdout = io.MultiWriter(cmd.Stdout, jsonWriter)
+			cmd.Stderr = stderrWriter
+		}
 		cmd.WaitDelay = 2 * time.Second
 	} else if visible {
 		cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
 	} else {
 		cmd.Stdout, cmd.Stderr = io.Discard, io.Discard
+		if failure != nil {
+			cmd.Stdout, cmd.Stderr = flowFailureWriter(failure)
+		}
 	}
 	if err := cmd.Start(); err != nil {
 		return 0, err
@@ -782,7 +802,7 @@ func flowTimed(command []string, cwd, input string, deadline time.Time, check fu
 		select {
 		case waitErr = <-done:
 			if time.Now().After(deadline) {
-				return 0, errors.New("超出任务时限")
+				return 0, errFlowTimeout
 			}
 			goto finished
 		case <-ticker.C:
@@ -800,7 +820,7 @@ func flowTimed(command []string, cwd, input string, deadline time.Time, check fu
 				if usageErr := readUsage(true); usageErr != nil {
 					return 0, usageErr
 				}
-				return 0, errors.New("超出任务时限")
+				return 0, errFlowTimeout
 			}
 			if err := readUsage(false); err != nil {
 				stop()
@@ -1088,12 +1108,26 @@ func flowModel(cwd string, account int, prompt string, readOnly bool, deadline t
 		command = append(command, "--output-schema", output+".schema.json", "-o", output)
 	}
 	command = append(command, "-")
-	code, err := flowTimed(command, cwd, prompt, deadline, check, usage, false)
+	failure := &flowFailureCapture{}
+	code, err := flowTimedWithFailure(command, cwd, prompt, deadline, check, usage, false, failure)
 	if err != nil {
+		if errors.Is(err, errFlowTimeout) {
+			return &flowCodedError{err: err, kind: "timeout"}
+		}
 		return err
 	}
+	kind, failed := failure.result()
 	if code != 0 {
-		return fmt.Errorf("Codex 进程退出 %d，请检查授权、沙箱和模型可用性", code)
+		if kind == "" {
+			kind = "unknown"
+		}
+		return &flowCodedError{err: fmt.Errorf("Codex 进程退出 %d，请检查授权、沙箱和模型可用性", code), kind: kind, code: &code}
+	}
+	if failed {
+		if kind == "" {
+			kind = "unknown"
+		}
+		return &flowCodedError{err: errors.New("Codex 执行失败，请检查授权、沙箱和模型可用性"), kind: kind}
 	}
 	return nil
 }
@@ -1617,6 +1651,7 @@ func flowExecute(opts flowRunOptions, requested int) error {
 		}
 		current["phase"], current["account"], current["review_account"] = "starting", account, reviewer
 		current["review"], current["reason"] = nil, ""
+		delete(current, "failure")
 		return flowSave(file, data)
 	})
 	if err != nil {
@@ -1624,6 +1659,11 @@ func flowExecute(opts flowRunOptions, requested int) error {
 	}
 	progressBaseline, err := flowProgressStart(file, key, item)
 	if err != nil {
+		current, stateErr := flowStateTask(file, key)
+		if stateErr == nil && current["phase"] != "paused" && current["phase"] != "cancelled" {
+			record := flowFailureFor(err, "starting", "unknown")
+			_ = flowUpdateTask(file, key, M{"phase": "blocked", "reason": "任务启动失败", "failure": record.taskValue()})
+		}
 		return err
 	}
 	lastProgressWrite := time.Now().Add(-time.Second)
@@ -1658,7 +1698,7 @@ func flowExecute(opts flowRunOptions, requested int) error {
 			return errors.New("任务已暂停或取消")
 		}
 		if time.Now().After(deadline) {
-			return errors.New("超出任务时限")
+			return errFlowTimeout
 		}
 		return reportProgress()
 	}
@@ -1691,6 +1731,9 @@ func flowExecute(opts flowRunOptions, requested int) error {
 		}
 		return nil
 	}
+	failureStage := "starting"
+	var roundFailure *flowFailureRecord
+	roundLimit := false
 	tryErr := func() error {
 		if e := stable(); e != nil {
 			return e
@@ -1702,6 +1745,8 @@ func flowExecute(opts flowRunOptions, requested int) error {
 			return errors.New("任务基准缺少受版本管理的可执行验证入口")
 		}
 		for n := 1; n <= opts.rounds; n++ {
+			failureStage = "editing"
+			roundFailure = nil
 			if e = stable(); e != nil {
 				return e
 			}
@@ -1739,6 +1784,7 @@ func flowExecute(opts flowRunOptions, requested int) error {
 			if e != nil || len(status) == 0 {
 				return errors.New("没有待交付的变更")
 			}
+			failureStage = "verify_quick"
 			if e = setProgress("运行快速验证", step); e != nil {
 				return e
 			}
@@ -1751,13 +1797,17 @@ func flowExecute(opts flowRunOptions, requested int) error {
 			}
 			if code != 0 {
 				previous = "快速验证未通过，请复现并修复"
+				failedCode := code
+				roundFailure = &flowFailureRecord{Stage: failureStage, Kind: "verify", Code: &failedCode}
 			} else {
+				roundFailure = nil
 				if e = stable(); e != nil {
 					return e
 				}
 				if snapshot != mustFlowFingerprint(path) {
 					return errors.New("快速验证改变了工作内容")
 				}
+				failureStage = "reviewing"
 				if e = flowUpdateTask(file, key, M{"phase": "reviewing"}); e != nil {
 					return e
 				}
@@ -1772,9 +1822,12 @@ func flowExecute(opts flowRunOptions, requested int) error {
 					return e
 				}
 				if !passed {
+					roundFailure = &flowFailureRecord{Stage: failureStage, Kind: "review"}
 					raw, _ := json.Marshal(findings)
 					previous = "审查未通过 " + string(raw)
 				} else {
+					roundFailure = nil
+					failureStage = "verify_full"
 					if e = setProgress("运行完整验证", step); e != nil {
 						return e
 					}
@@ -1787,7 +1840,10 @@ func flowExecute(opts flowRunOptions, requested int) error {
 					}
 					if code != 0 {
 						previous = "完整验证未通过，请复现并修复"
+						failedCode := code
+						roundFailure = &flowFailureRecord{Stage: failureStage, Kind: "verify", Code: &failedCode}
 					} else {
+						roundFailure = nil
 						if e = stable(); e != nil {
 							return e
 						}
@@ -1814,6 +1870,7 @@ func flowExecute(opts flowRunOptions, requested int) error {
 			fmt.Println(reason)
 		}
 		reason := strings.SplitN(previous, " ", 2)[0]
+		roundLimit = true
 		return fmt.Errorf("已达轮次上限，%s", reason)
 	}()
 	if tryErr == nil {
@@ -1824,12 +1881,20 @@ func flowExecute(opts flowRunOptions, requested int) error {
 	if stateErr == nil && (current["phase"] == "paused" || current["phase"] == "cancelled") {
 		phase = str(current["phase"])
 	}
-	message := tryErr.Error()
+	message := flowStoredFailureReason(tryErr)
 	snapshot, snapErr := flowFingerprint(path)
 	if snapErr != nil {
 		snapshot = ""
 	}
-	if updateErr := flowUpdateTask(file, key, M{"phase": phase, "reason": message, "snapshot": snapshot, "tokens": num(item["tokens"]) + num(usage["tokens"])}); updateErr != nil {
+	updates := M{"phase": phase, "reason": message, "snapshot": snapshot, "tokens": num(item["tokens"]) + num(usage["tokens"])}
+	if phase != "paused" && phase != "cancelled" {
+		failure := flowFailureFor(tryErr, failureStage, flowFailureKindForStage(failureStage))
+		if roundLimit && roundFailure != nil {
+			failure = *roundFailure
+		}
+		updates["failure"] = failure.taskValue()
+	}
+	if updateErr := flowUpdateTask(file, key, updates); updateErr != nil {
 		return updateErr
 	}
 	finalActivity := "执行受阻"

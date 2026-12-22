@@ -24,17 +24,25 @@ func webRecovery(title, detail, next, action, label string) M {
 func webLocalRecovery(state webLocalPlanState, result M, moved, dirty, exists, verifyMissing bool) {
 	actions := result["actions"].([]string)
 	phase := str(state.task["phase"])
+	failure := webTaskFailure(state.task)
 	set := func(title, next, action, label string) {
 		detail := str(result["reason"])
 		if str(result["changes"]) != "" {
 			detail += " " + str(result["changes"])
 		}
-		result["recovery"] = webRecovery(title, detail, next, action, label)
+		recovery := webRecovery(title, detail, next, action, label)
+		if failure.summary != "" {
+			recovery["cause"] = failure.summary
+		}
+		if changes := str(result["changes"]); changes != "" {
+			recovery["changes"] = changes
+		}
+		result["recovery"] = recovery
 	}
 	if moved {
 		if dirty && phase != "queued" && phase != "ready" && phase != "created" && state.head["branch"] == state.task["branch"] && str(result["changes"]) != "" {
 			result["actions"] = append(actions, "carry")
-			set("项目有新提交，旧工作区还有改动", "先预览改动。确认后会在最新提交上建立独立任务并复制改动，原任务保持不变。新任务先暂停，再由你决定是否继续。", "carry", "保留改动创建新任务")
+			set("项目有新提交，旧工作区还有改动", "预览并检查冲突。确认后，改动会复制到最新提交上的新任务。新任务先暂停，原任务和工作区保留。", "carry", "保留改动创建新任务")
 		} else {
 			set("当前分支或提交与任务基准不一致", "核对当前项目和分支，再复制需求。新草稿不含旧工作区的文件，旧任务和改动都会保留。", "recreate", "按当前提交复制需求")
 		}
@@ -79,12 +87,11 @@ func webLocalRecovery(state webLocalPlanState, result M, moved, dirty, exists, v
 			return
 		}
 	}
-	title, next := "上次执行未完成", "先查看改动，再从当前检查点继续。继续执行会调用模型并重新验收。"
-	if webCodexExit.MatchString(str(state.task["reason"])) {
-		title = "Codex 异常退出"
-		next = "先检查账号登录、模型权限和工作区访问权限。确认后继续执行，保留现有改动并重新验收。"
+	if failure.summary != "" {
+		set(failure.summary, failure.next, failure.action, failure.label)
+		return
 	}
-	set(title, next, "retry", "从检查点继续")
+	set("上次执行未完成", "先查看改动，再从当前检查点继续。继续执行会调用模型并重新验收。", "retry", "从检查点继续")
 }
 
 type webRecoverySnapshot struct {
@@ -249,7 +256,7 @@ func webRecoveryPlan(s webLocalPlanState, carry bool) (string, func() (string, e
 			}
 			msg = "已保留改动创建新任务 #" + key + "，原任务不变。新任务已暂停，可查看后继续执行。"
 		}
-		if e = flowUpdateTask(s.file, key, M{"phase": "paused", "snapshot": snapshot, "review": nil, "reason": "已核对工作区"}); e != nil {
+		if e = flowUpdateTaskClearing(s.file, key, M{"phase": "paused", "snapshot": snapshot, "review": nil, "reason": "已核对工作区"}, "failure"); e != nil {
 			return partial, webSafeLocalError(e)
 		}
 		return msg, nil

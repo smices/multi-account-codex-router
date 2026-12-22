@@ -1,4 +1,5 @@
 <script lang="ts">
+  import ConsoleWatch from './ConsoleWatch.svelte';
   import CodexSessions from './CodexSessions.svelte';
   import type { CodexOverview, CodexSession } from './operations';
   import { tick } from 'svelte';
@@ -198,7 +199,7 @@
 
   export function updateRemote() {
     if (fetching || dialog.open) return;
-    if (page === 6) void loadRemote(6);
+    if (page === 6 || (page === 7 && focusedTab.startsWith('watch:'))) void loadRemote(6);
     if (
       page === 4 &&
       (examples ||
@@ -208,6 +209,13 @@
   }
   export async function open(kind: string, row?: Task, dest = '', name = '') {
     if (dialog.open) return;
+    if (kind === 'web-watch') {
+      const session = codex?.sessions.find((row) => row.id === dest);
+      showTerminal(
+        'watch:' + (session?.terminal ? 'terminal/' + session.terminal : dest ? 'session/' + dest : ''),
+      );
+      return;
+    }
     if (kind === 'web-return') {
       showTerminal(dest);
       return;
@@ -362,7 +370,19 @@
     {/if}
   </section>
 {/if}
-{#if page === 7}
+{#if page === 7 && focusedTab.startsWith('watch:')}
+  <ConsoleWatch
+    {token}
+    {reload}
+    tabs={data.terminals}
+    target={focusedTab.slice(6)}
+    overview={codex}
+    {fetching}
+    problem={remoteError}
+    onselect={(key) => showTerminal('watch:' + key)}
+    refresh={() => loadRemote(6)}
+  />
+{:else if page === 7}
   <WebTerminals
     tabs={data.terminals}
     {token}
@@ -375,17 +395,21 @@
       latest === focusedTab &&
       (receipt?.id !== focusedTab || receipt?.phase === 'running')}
   />
+{:else if page === 6}
+  {#if !codex && fetching}<p role="status">正在读取本机会话…</p>{/if}
+  {#if remoteError}<p class="error" role="alert">{remoteError}</p>{/if}
 {:else if page >= 4}
   <div class="controls-row remote-heading">
-    <h2>{page === 4 ? (fleet?.service ?? '双机队列') : page === 5 ? 'HAPI Runner' : '本机会话'}</h2>
+    <h2>{page === 4 ? (fleet?.service ?? '双机队列') : 'HAPI Runner'}</h2>
     <Button size="sm" variant="outline" disabled={fetching} onclick={() => loadRemote(page)}>
       <RefreshCw data-icon="inline-start" />{fetching ? '正在连接…' : '刷新连接'}
     </Button>
   </div>
   {#if remoteError}<p class="error" role="alert">{remoteError}</p>{/if}
 {/if}
-{#if page === 6 && codex}
+{#if codex && (page === 6 || (page === 7 && focusedTab.startsWith('watch:')))}
   <CodexSessions
+    active={page === 6}
     overview={codex}
     {open}
     {remove}

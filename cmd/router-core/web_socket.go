@@ -75,21 +75,65 @@ func (w *workbench) terminalSocket(out http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		return
 	}
-	var a struct {
-		Token  string `json:"token"`
-		Target string `json:"target"`
-		After  int64  `json:"after"`
-	}
-	if first.Method != "terminal.attach" || !parseTerminalJSON(first.Params, &a) || a.After < 0 || !w.authorized(a.Token) {
+	var token, target, cursor string
+	var after int64
+	var tab *webTerminal
+	var readOnly bool
+	var sessionRecord webCodexRecord
+	var sessionInitial M
+	switch first.Method {
+	case "terminal.attach", "terminal.watch":
+		var a struct {
+			Token  string `json:"token"`
+			Target string `json:"target"`
+			After  int64  `json:"after"`
+		}
+		if !parseTerminalJSON(first.Params, &a) || a.After < 0 || !w.authorized(a.Token) {
+			fail(first.ID, -32001, "需要重新配对")
+			return
+		}
+		token, target, after = a.Token, a.Target, a.After
+		readOnly = first.Method == "terminal.watch"
+		tab = w.getTerminal(target)
+		if tab == nil {
+			fail(first.ID, -32004, errTerminalMissing.Error())
+			return
+		}
+	case "session.watch":
+		var a struct {
+			Token  string `json:"token"`
+			Target string `json:"target"`
+			Cursor string `json:"cursor"`
+		}
+		if !parseTerminalJSON(first.Params, &a) || !w.authorized(a.Token) {
+			fail(first.ID, -32001, "需要重新配对")
+			return
+		}
+		token, target, cursor = a.Token, a.Target, a.Cursor
+		var resolveErr error
+		sessionRecord, resolveErr = webCodexConsoleRecord(target, true)
+		if resolveErr != nil {
+			fail(first.ID, -32004, "Codex 会话不可用")
+			return
+		}
+		sessionInitial, resolveErr = webCodexConsoleForRecord(target, sessionRecord, cursor)
+		if resolveErr != nil {
+			fail(first.ID, -32004, "Codex 会话记录不可用")
+			return
+		}
+		if !w.checkPair(token, true) {
+			fail(first.ID, -32001, "配对已失效，请重新连接")
+			return
+		}
+	default:
 		fail(first.ID, -32001, "需要重新配对")
 		return
 	}
-	tab := w.getTerminal(a.Target)
-	if tab == nil {
-		fail(first.ID, -32004, errTerminalMissing.Error())
+	if !ack(first.ID) {
 		return
 	}
-	if !ack(first.ID) {
+	if first.Method == "session.watch" {
+		w.sessionWatchSocket(ctx, c, token, target, sessionRecord, sessionInitial, send, fail)
 		return
 	}
 
@@ -113,19 +157,19 @@ func (w *workbench) terminalSocket(out http.ResponseWriter, r *http.Request) {
 	}()
 	go func() {
 		defer close(frames)
-		after := a.After
+		streamAfter := after
 		for {
-			frame, e := tab.process.read(ctx, after, 15*time.Second)
+			frame, e := tab.process.read(ctx, streamAfter, 15*time.Second)
 			if e != nil {
 				return
 			}
-			if frame.Next != after || frame.Reset || frame.Done {
+			if frame.Next != streamAfter || frame.Reset || frame.Done {
 				select {
 				case frames <- frame:
 				case <-ctx.Done():
 					return
 				}
-				after = frame.Next
+				streamAfter = frame.Next
 				if frame.Done {
 					return
 				}
@@ -150,11 +194,11 @@ func (w *workbench) terminalSocket(out http.ResponseWriter, r *http.Request) {
 			}
 			frame, output = f, true
 		}
-		if !w.checkPair(a.Token, verify) {
+		if !w.checkPair(token, verify) {
 			fail(request.ID, -32001, "配对已失效，请重新连接")
 			return
 		}
-		if w.getTerminal(a.Target) != tab {
+		if w.getTerminal(target) != tab {
 			fail(request.ID, -32004, errTerminalMissing.Error())
 			return
 		}
@@ -163,6 +207,12 @@ func (w *workbench) terminalSocket(out http.ResponseWriter, r *http.Request) {
 		}
 		if output {
 			if !send(M{"method": "terminal.output", "params": frame}) || frame.Done {
+				return
+			}
+			continue
+		}
+		if readOnly {
+			if !fail(request.ID, -32003, "此连接仅允许只读查看") {
 				return
 			}
 			continue

@@ -6,8 +6,12 @@
   import type { WebTerminal } from './operations';
   import { terminalStream, type Connection } from './terminal-stream';
 
-  let { token, tab, reload }: { token: string; tab: WebTerminal; reload: () => Promise<void> } =
-    $props();
+  let {
+    token,
+    tab,
+    reload,
+    readOnly = false,
+  }: { readOnly?: boolean; token: string; tab: WebTerminal; reload: () => Promise<void> } = $props();
   let host: HTMLDivElement;
   let term: Terminal | undefined;
   let stream: ReturnType<typeof terminalStream> | undefined;
@@ -22,7 +26,7 @@
     exited: '已退出',
     invalid: '连接失效',
   };
-  const live = $derived(phase === 'connected' && !tab.exited);
+  const live = $derived(!readOnly && phase === 'connected' && !tab.exited);
   let composing = $state(false),
     draft = $state('');
   function press(text: string) {
@@ -49,7 +53,8 @@
       ]);
       if (cancelled) return;
       const xterm = new Terminal({
-        cursorBlink: true,
+        cursorBlink: !readOnly,
+        disableStdin: readOnly,
         scrollback: 6000,
         scrollOnUserInput: true,
         allowProposedApi: false,
@@ -99,6 +104,7 @@
           note = detail ?? '';
           if (state === 'exited' || state === 'invalid') void reload();
           if (
+            !readOnly &&
             state === 'connected' &&
             matchMedia('(pointer:fine)').matches &&
             !document.querySelector('dialog[open]')
@@ -106,6 +112,7 @@
             xterm.focus();
         },
         (message) => (warning = message),
+        readOnly,
       );
     }
     void mount().catch(() => {
@@ -151,7 +158,8 @@
     <i></i>{labels[phase]}{note ? ' · ' + note : ''}
   </span>
   {#if phase === 'offline'}<button onclick={() => stream?.reconnect()}>重新连接</button>{/if}
-  {#if phase === 'connected' || phase === 'retrying' || phase === 'connecting'}
+  {#if readOnly}<span>只读 · 仅接收终端输出</span>
+  {:else if phase === 'connected' || phase === 'retrying' || phase === 'connecting'}
     <div class="keys" role="group" aria-label="终端快捷键">
       <button
         disabled={!live}
