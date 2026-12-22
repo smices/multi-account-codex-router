@@ -182,7 +182,9 @@ func (w *workbench) prepare(token string, r webRequest) (*webPlan, string, error
 	}
 	var summary string
 	var e error
-	if r.Action == "hapi-send" || r.Action == "hapi-spawn" || r.Action == "rehearse" || r.Action == "parallel-rehearse" || strings.HasPrefix(r.Action, "codex-") {
+	if r.Action == "web-terminal" || r.Action == "web-resume" || r.Action == "web-terminal-stop" || r.Action == "web-terminal-close" {
+		summary, p.run, e = w.prepareTerminal(token, p.id, r)
+	} else if r.Action == "hapi-send" || r.Action == "hapi-spawn" || r.Action == "rehearse" || r.Action == "parallel-rehearse" || strings.HasPrefix(r.Action, "codex-") {
 		summary, p.run, e = webOperation(r)
 	} else {
 		w.mu.Lock()

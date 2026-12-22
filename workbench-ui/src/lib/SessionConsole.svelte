@@ -172,10 +172,17 @@
     </Button>
   </div>
   <div class="buttons">
+    {#if session.terminal}
+      <Button size="sm" onclick={() => open('web-return', undefined, session.terminal)}>
+        返回 Web 终端
+      </Button>
+    {:else if session.actions.includes('codex-resume')}
+      <Button size="sm" onclick={() => act('web-resume')}>在终端接管</Button>
+    {/if}
     {#each session.actions as op (op)}
       <Button
         size="sm"
-        variant={op === 'codex-stop' ? 'destructive' : 'default'}
+        variant={op === 'codex-stop' ? 'destructive' : op === 'codex-resume' ? 'outline' : 'default'}
         onclick={() => act(op)}
       >
         {labels[op]}
@@ -198,7 +205,10 @@
       <Trash2 />删除
     </Button>
   </div>
-  {#if !session.actions.length}<p class="hint">
+  {#if session.actions.includes('codex-queue')}<p class="hint">
+      可先追加指令。请在原终端退出 Codex，刷新确认空闲后再接管键盘。
+    </p>
+  {:else if !session.actions.length && !session.terminal}<p class="hint">
       请检查原账号登录状态和项目目录。当前只能查看已有记录。
     </p>{/if}
   {#if gitError}<p class="hint error" role="alert">{gitError}</p>{/if}

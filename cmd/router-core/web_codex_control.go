@@ -18,7 +18,10 @@ import (
 
 // Only processes started here can be interrupted. A preview holds the specific
 // execution, so a delayed stop cannot affect a new turn in the same session.
-type webCodexRun struct{ cancel context.CancelFunc }
+type webCodexRun struct {
+	cancel   context.CancelFunc
+	terminal string
+}
 
 var webCodexRuns = struct {
 	sync.Mutex
@@ -44,8 +47,8 @@ type webTurnOptions struct {
 func webCodexPlan(action, target, message string, options ...webTurnOptions) (string, func() (string, error), error) {
 	if action == "codex-stop" {
 		run := webCodexRunning(target)
-		if run == nil {
-			return "", nil, errors.New("只能停止本工作台恢复的执行")
+		if run == nil || run.terminal != "" {
+			return "", nil, errors.New("请在对应的 Web 控制台中断本轮或结束终端")
 		}
 		return "停止工作台恢复的当前轮次。已写入的文件和会话记录会保留。", func() (string, error) {
 			webCodexRuns.Lock()

@@ -27,13 +27,21 @@
     type Project,
   } from './operations';
 
+  import WebTerminals from './WebTerminals.svelte';
+
   let {
+    token,
+    focusedTab,
+    showTerminal,
     data,
     page,
     post,
     reload,
     focusTask,
   }: {
+    token: string;
+    focusedTab: string;
+    showTerminal: (id: string) => void;
     data: State;
     page: number;
     post: <T>(path: string, payload: object) => Promise<T>;
@@ -105,13 +113,12 @@
   let model = $state(''),
     effort = $state(''),
     speed = $state('');
+  const launch = $derived(action === 'terminal' || action === 'web-terminal');
   const configure = $derived(action === 'codex-resume' || action === 'codex-new');
   const origin = $derived(codex?.sessions.find((s) => s.id === target));
   let terminalModels = $state<CodexOverview['models']>();
   const models = $derived(
-    action === 'terminal'
-      ? (terminalModels?.[dev] ?? [])
-      : (codex?.models?.[origin?.account ?? -1] ?? []),
+    launch ? (terminalModels?.[dev] ?? []) : (codex?.models?.[origin?.account ?? -1] ?? []),
   );
   const option = $derived(models.find((m) => m.id === model));
   let pendingTask = $state<{ id: string; project: string }>();
@@ -154,7 +161,7 @@
     !task && ['draft', 'run', 'queue', 'fleet', 'fleet-manual', 'collaborate'].includes(action),
   );
   const needsProject = $derived(
-    creating || ['purge', 'receive', 'terminal', 'integrate'].includes(action),
+    creating || ['purge', 'receive', 'terminal', 'web-terminal', 'integrate'].includes(action),
   );
   const local = $derived(['run', 'queue'].includes(action));
   const nodes = $derived((fleet?.nodes ?? []).filter((n) => n.online));
@@ -201,6 +208,10 @@
   }
   export async function open(kind: string, row?: Task, dest = '', name = '') {
     if (dialog.open) return;
+    if (kind === 'web-return') {
+      showTerminal(dest);
+      return;
+    }
     task = kind === 'fleet' ? undefined : row;
     title = row?.title ?? '';
     accept = row?.accept ?? '';
@@ -233,7 +244,7 @@
     uncertain = false;
     await tick();
     dialog.showModal();
-    if (kind === 'terminal') {
+    if (kind === 'terminal' || kind === 'web-terminal') {
       dev = accountOptions.find((a) => a.default)?.id ?? 0;
       terminalModels = undefined;
       try {
@@ -270,31 +281,37 @@
         title = title.trim().replace(/[\r\n\t]+/g, ' ');
         if (needsProject && directory.trim()) throw new Error('请先点击“使用路径”，核对项目后再预览。');
         const payload =
-          action === 'codex-delete'
-            ? { action, targets: removal.map((s) => s.id) }
-            : {
-                settings: configure || action === 'terminal' ? { model, effort, speed } : undefined,
-                gemini: action === 'terminal' && gemini,
-                phase: action === 'purge' ? phase : '',
-                mode: batch ? mode : '',
-                goals: batch
-                  ? goals
-                      .split(/\r?\n/)
-                      .map((v) => v.trim())
-                      .filter(Boolean)
-                  : [],
-                action,
-                project,
-                task: task?.id ?? '',
-                title:
-                  batch || (task && action !== 'draft') ? '' : title.trim().replace(/[\r\n\t]+/g, ' '),
-                accept: batch || (task && action !== 'draft') || hapi ? '' : accept.trim(),
-                dev,
-                review,
-                developer,
-                reviewer,
-                target,
-              };
+          action === 'web-resume'
+            ? { action, target, settings: { model, effort, speed } }
+            : action === 'web-terminal-stop' || action === 'web-terminal-close'
+              ? { action, target }
+              : action === 'codex-delete'
+                ? { action, targets: removal.map((s) => s.id) }
+                : {
+                    settings: configure || launch ? { model, effort, speed } : undefined,
+                    gemini: launch && gemini,
+                    phase: action === 'purge' ? phase : '',
+                    mode: batch ? mode : '',
+                    goals: batch
+                      ? goals
+                          .split(/\r?\n/)
+                          .map((v) => v.trim())
+                          .filter(Boolean)
+                      : [],
+                    action,
+                    project,
+                    task: task?.id ?? '',
+                    title:
+                      batch || (task && action !== 'draft')
+                        ? ''
+                        : title.trim().replace(/[\r\n\t]+/g, ' '),
+                    accept: batch || (task && action !== 'draft') || hapi ? '' : accept.trim(),
+                    dev,
+                    review,
+                    developer,
+                    reviewer,
+                    target,
+                  };
         plan = await post<{ id: string; summary: string }>('preview', payload);
         return;
       }
@@ -304,8 +321,9 @@
       if (action.endsWith('rehearse')) examples = true;
       dialog.close();
       historyOpen = false;
+      if (action === 'web-terminal' || action === 'web-resume') showTerminal(result.id);
       await reload();
-      if (page >= 4) void loadRemote(page);
+      if (page >= 4 && page <= 6) void loadRemote(page);
     } catch (e) {
       error = explain(e);
       if (plan) {
@@ -318,7 +336,7 @@
   }
 </script>
 
-{#if data.receipts.length && receipt}
+{#if data.receipts.length && receipt && (page !== 7 || (receipt.id === latest && receipt.phase === 'error'))}
   <section class="activity-strip panel" aria-label="操作记录">
     <div class="controls-row">
       <Badge variant={receipt.phase === 'error' ? 'destructive' : 'secondary'}>
@@ -344,7 +362,20 @@
     {/if}
   </section>
 {/if}
-{#if page >= 4}
+{#if page === 7}
+  <WebTerminals
+    tabs={data.terminals}
+    {token}
+    {focusedTab}
+    {showTerminal}
+    {open}
+    {reload}
+    canPick={data.canPick}
+    starting={!!focusedTab &&
+      latest === focusedTab &&
+      (receipt?.id !== focusedTab || receipt?.phase === 'running')}
+  />
+{:else if page >= 4}
   <div class="controls-row remote-heading">
     <h2>{page === 4 ? (fleet?.service ?? '双机队列') : page === 5 ? 'HAPI Runner' : '本机会话'}</h2>
     <Button size="sm" variant="outline" disabled={fetching} onclick={() => loadRemote(page)}>
@@ -585,6 +616,13 @@
     {:else}
       {#if targetName}<p>目标 · {targetName}</p>{/if}
       {#if task}<p>{task.project} · {task.id} · {task.title}</p>{/if}
+      {#if action === 'web-terminal-stop'}
+        <p>结束进程会中止当前执行。若只想中断一轮，请返回终端按 Ctrl+C。</p>
+      {:else if action === 'web-terminal-close'}
+        <p>关闭标签会清除这台终端的屏幕缓存，保留 Codex 会话。</p>
+      {:else if action === 'web-resume'}
+        <p>使用原账号和项目恢复会话。连接后可直接输入指令和处理审批。</p>
+      {/if}
       {#if action === 'codex-delete'}
         <p>只删除已选中的空闲本地会话。确认前会再次核对子会话和占用情况。</p>
         {#each removal as s (s.id)}<small>{s.project} · #{s.account} · {s.id.slice(0, 8)}</small>{/each}
@@ -652,7 +690,7 @@
           </select>
         </label>
       {/if}
-      {#if action === 'terminal'}
+      {#if launch}
         <label>
           启动账号<select
             bind:value={dev}
@@ -763,7 +801,7 @@
           </select>
         </label>
       {/if}
-      {#if configure || (action === 'terminal' && dev > 0)}
+      {#if configure || action === 'web-resume' || (launch && dev > 0)}
         {#if configure}<p>
             {action === 'codex-new'
               ? '同目录、同账号，只读运行，不带旧对话。适合简短查询。'
@@ -807,7 +845,7 @@
                 ? '此模型没有公布可选的加速档位。'
                 : '仅对本次启动生效。加速可能额外消耗额度。'}
         </small>
-      {:else if action === 'terminal'}<small>选择具体的账号可设置模型、推理等级和速度。</small>
+      {:else if launch}<small>选择具体的账号可设置模型、推理等级和速度。</small>
       {:else if action === 'codex-queue'}
         <p>
           追加指令沿用原终端的模型、推理等级和速度。要调整设置，可另开「新会话」，或退出原终端后接管。
@@ -856,7 +894,10 @@
       {#if uncertain}<Button type="button" onclick={() => dialog.close()}>查看操作记录</Button>
       {:else}<Button
           type="submit"
-          variant={plan && ['delete', 'purge', 'cleanup', 'codex-stop', 'codex-delete'].includes(action)
+          variant={plan &&
+          ['delete', 'purge', 'cleanup', 'codex-stop', 'web-terminal-stop', 'codex-delete'].includes(
+            action,
+          )
             ? 'destructive'
             : 'default'}
           disabled={pending || (!plan && needsProject && !activeProject)}

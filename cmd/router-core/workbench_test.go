@@ -55,6 +55,10 @@ func TestWorkbenchPolicy(t *testing.T) {
 	send("POST", state, origin, session.Token, "", 405)
 	send("GET", state+"?foo=bar", origin, session.Token, "", 403)
 	send("POST", "/api/v1/exec", origin, session.Token, "", 404)
+	for _, old := range []string{"terminal-read", "terminal-input", "terminal-size"} {
+		send("POST", "/api/v1/"+old, origin, session.Token, "{}", 404)
+	}
+	send("POST", "/api/v1/terminal", origin, session.Token, "{}", 403)
 	payload := send("GET", state, "", session.Token, "", 200)
 	if !strings.Contains(payload, "accounts") || strings.Contains(payload, home) || strings.Contains(payload, session.Token) || strings.Contains(payload, "auth.json") {
 		t.Fatal("bad state projection")
@@ -74,6 +78,21 @@ func TestWorkbenchPolicy(t *testing.T) {
 	}
 	send("GET", state, origin, token, "", 401)
 	send("POST", pair, origin, "", body, 423)
+}
+
+func TestWorkbenchNumericPairing(t *testing.T) {
+	accountTestHome(t)
+	w := &workbench{}
+	for i := 0; i < 64; i++ {
+		code := w.issue()
+		if len(code) != 6 || strings.Trim(code, "0123456789") != "" {
+			t.Fatal("pairing code must be six digits")
+		}
+	}
+	w.code = "000012"
+	if w.pair("12") != "" || w.pair("000012") == "" || w.pair("000012") != "" {
+		t.Fatal("leading zeros and single use")
+	}
 }
 
 func TestWorkbenchExpiration(t *testing.T) {

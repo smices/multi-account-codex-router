@@ -117,7 +117,8 @@ func webCodexOverview() (M, error) {
 			}
 			opaque := webCodexOpaqueID(record.account.Home, record.thread)
 			open := rolloutErr == nil && openFiles[rollout.path]
-			managed := webCodexManaged(opaque)
+			run := webCodexRunning(opaque)
+			managed := run != nil
 			phase := "unknown"
 			if managed {
 				phase = "managed"
@@ -161,6 +162,10 @@ func webCodexOverview() (M, error) {
 				"phase":    phase,
 				"actions":  actions,
 				"progress": progress,
+			}
+			if managed && run.terminal != "" {
+				row["terminal"] = run.terminal
+				row["actions"] = []string{}
 			}
 			candidates = append(candidates, candidate{
 				row: row,

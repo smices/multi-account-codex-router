@@ -1,7 +1,6 @@
 package main
 
 import (
-	_ "embed"
 	"errors"
 	"fmt"
 	"os"
@@ -12,9 +11,6 @@ import (
 	"syscall"
 )
 
-//go:embed usage.txt
-var usage string
-
 func run(args []string) (err error) {
 	defer catchCancel(&err)
 	p, e := parseAccountRouterArgs(args)
@@ -22,26 +18,20 @@ func run(args []string) (err error) {
 		return e
 	}
 	a := p.codexArgs
+	if topic, router, native := classifyHelp(a, p.native); router {
+		return showRouterHelp(topic)
+	} else if native {
+		exe, e := exec.LookPath("codex")
+		if e != nil {
+			return commandError(2, "未找到 Codex CLI。可运行 "+helpProgram()+" help 查看 Router 帮助。")
+		}
+		return syscall.Exec(exe, append([]string{"codex", "-c", `cli_auth_credentials_store="file"`}, a...), os.Environ())
+	}
 	if len(a) == 0 || p.native {
 		return accountCommand(args)
 	}
 	op, rest := a[0], a[1:]
-	if op == "--help" || op == "-h" || op == "account" && len(rest) == 0 {
-		fmt.Print(usage)
-		return nil
-	}
-	management := slices.Contains([]string{"account", "config", "status", "update", "router-version", "workbench", "vault", "local", "fleet", "cluster", "doctor", "tasks", "worktree", "dashboard", "acceptance", "deck", "tui", "console", "security", "context", "hooks", "skills", "project", "metrics", "resume-task", "run", "retry", "runners", "gate", "verify", "review"}, op)
-	if management {
-		for _, arg := range rest {
-			if arg == "--" {
-				break
-			}
-			if arg == "-h" || arg == "--help" {
-				fmt.Print(usage)
-				return nil
-			}
-		}
-	}
+	management := op != "resume" && findRouterTopic(op) != nil
 	if p.accountID > 0 && management && !slices.Contains([]string{"status", "run", "retry", "review", "doctor", "resume-task", "tui"}, op) {
 		return commandError(2, "此管理命令不接受 -a")
 	}
@@ -142,13 +132,6 @@ func run(args []string) (err error) {
 	case "exec":
 		defer keepAwake()()
 	}
-	if op == "help" || len(rest) == 1 && (rest[0] == "--help" || rest[0] == "-h") {
-		exe, e := exec.LookPath("codex")
-		if e != nil {
-			return e
-		}
-		return syscall.Exec(exe, append([]string{"codex", "-c", "cli_auth_credentials_store=\"file\""}, a...), os.Environ())
-	}
 	return accountCommand(args)
 }
 func main() {
@@ -163,6 +146,13 @@ func main() {
 		}
 		if os.Args[0] != "" {
 			fmt.Fprintln(os.Stderr, e)
+			if p, parseErr := parseAccountRouterArgs(os.Args[1:]); parseErr == nil && !p.native && len(p.codexArgs) > 0 {
+				if t := findRouterTopic(p.codexArgs[0]); t != nil {
+					if _, local, native := classifyHelp(p.codexArgs, false); !local && !native {
+						fmt.Fprintln(os.Stderr, "用法与示例  "+helpProgram()+" help "+t.Name)
+					}
+				}
+			}
 		}
 		os.Exit(code)
 	}

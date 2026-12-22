@@ -12,6 +12,8 @@
     "@sveltejs/kit": "^2",
     "@sveltejs/vite-plugin-svelte": "^6",
     "@tailwindcss/vite": "^4",
+    "@xterm/addon-fit": "0.11.0",
+    "@xterm/xterm": "6.0.0",
     "cn": "^0.5.2",
     "shadcn-svelte": "^1.8.2",
     "svelte": "^5",

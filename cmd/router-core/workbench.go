@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"compress/gzip"
 	"context"
+	"crypto/rand"
 	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/base64"
@@ -11,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math/big"
 	"net"
 	"net/http"
 	"os"
@@ -41,6 +43,9 @@ type workbench struct {
 	plan           *webPlan
 	receipts       []webReceipt
 	projects       map[string]string
+	terminals      []*webTerminal
+	sockets        int
+	stopping       bool
 }
 
 func newWorkbench(host string) (*workbench, error) {
@@ -62,13 +67,17 @@ func newWorkbench(host string) (*workbench, error) {
 	if hashes == "" {
 		return nil, errors.New("工作台资源不完整")
 	}
-	policy := "default-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'; img-src 'self' data:; connect-src 'self'; style-src 'unsafe-inline'; script-src" + hashes
+	policy := "default-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'; img-src 'self' data:; connect-src 'self' ws://" + host + "; style-src 'unsafe-inline'; script-src" + hashes
 	return &workbench{host: host, html: page, policy: policy}, nil
 }
 func (w *workbench) issue() string {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	w.code = randomHex(6)
+	n, err := rand.Int(rand.Reader, big.NewInt(1000000))
+	if err != nil {
+		panic(err)
+	}
+	w.code = fmt.Sprintf("%06d", n.Int64())
 	w.until = time.Now().Add(2 * time.Minute)
 	w.attempts = 5
 	return w.code
@@ -92,6 +101,13 @@ func (w *workbench) pair(code string) string {
 	return w.token
 }
 func (w *workbench) authorized(token string) bool {
+	return w.checkPair(token, true)
+}
+
+// A live stream checks token, expiry and vault socket identity on every frame.
+// Verify the vault proof on attachment and heartbeat instead of reopening SQLite
+// for each keystroke or terminal fragment.
+func (w *workbench) checkPair(token string, verifyVault bool) bool {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	if w.token == "" || subtle.ConstantTimeCompare([]byte(token), []byte(w.token)) != 1 || !time.Now().Before(w.expires) {
@@ -100,7 +116,7 @@ func (w *workbench) authorized(token string) bool {
 	// A lock followed by a rapid re-unlock still replaces the vault socket.
 	if protected() {
 		current, err := os.Lstat(privatePath(".vault.sock"))
-		if err != nil || w.vault == nil || !os.SameFile(w.vault, current) || !isUnlocked() {
+		if err != nil || w.vault == nil || !os.SameFile(w.vault, current) || (verifyVault && !isUnlocked()) {
 			w.token = ""
 			w.forgetPlan()
 			return false
@@ -122,6 +138,14 @@ func (w *workbench) ServeHTTP(out http.ResponseWriter, r *http.Request) {
 	if r.URL.Path == "/" && r.Method == "GET" {
 		out.Header().Set("Content-Type", "text/html; charset=utf-8")
 		_, _ = out.Write(w.html)
+		return
+	}
+	if r.URL.Path == "/api/v1/terminal" {
+		if r.Method != "GET" || r.Header.Get("Origin") != origin {
+			out.WriteHeader(http.StatusForbidden)
+			return
+		}
+		w.terminalSocket(out, r)
 		return
 	}
 	out.Header().Set("Content-Type", "application/json")
@@ -191,6 +215,7 @@ func (w *workbench) ServeHTTP(out http.ResponseWriter, r *http.Request) {
 	state, err := workbenchState()
 	if err == nil {
 		state["receipts"] = receipts
+		state["terminals"] = w.terminalList()
 		w.addControls(state)
 	}
 	if !w.authorized(token) {
@@ -372,6 +397,7 @@ func workbenchCommand(args []string) error {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	defer w.stopTerminals()
 	srv := &http.Server{Handler: w, ReadTimeout: 5 * time.Second, WriteTimeout: 2 * time.Minute, IdleTimeout: 45 * time.Second, MaxHeaderBytes: 8192}
 	go serveWebControl(ctx, control, w, stop)
 	go func() { <-ctx.Done(); _ = srv.Close() }()

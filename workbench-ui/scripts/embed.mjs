@@ -7,4 +7,9 @@ if (
 ) {
   throw new Error('The workbench must be self-contained');
 }
-writeFileSync('embedded.html.gz', gzipSync(html, { level: 9 }));
+// Keep the terminal packages' attribution with the single embedded asset.
+const notices = ['xterm', 'addon-fit'].map((name) =>
+  readFileSync(`node_modules/@xterm/${name}/LICENSE`, 'utf8').trim(),
+);
+if (notices.some((notice) => notice.includes('-->'))) throw new Error('Invalid license text');
+writeFileSync('embedded.html.gz', gzipSync(html + '\n<!--\n' + notices.join('\n\n') + '\n-->\n', { level: 9 }));

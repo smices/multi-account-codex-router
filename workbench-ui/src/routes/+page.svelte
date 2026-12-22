@@ -16,6 +16,7 @@
     ChevronRight,
     ShieldCheck,
     Terminal,
+    PanelsTopLeft,
     CircleAlert,
     CircleCheck,
     Layers,
@@ -39,7 +40,8 @@
     { label: '本机环境', icon: Monitor },
     { label: '多机调度', icon: Network },
     { label: 'HAPI', icon: Radio },
-    { label: '本地 Codex', icon: Terminal },
+    { label: '本地 Codex', icon: PanelsTopLeft },
+    { label: 'Web 控制台', icon: Terminal },
   ];
   const groups = [
     { id: 'all', label: '全部任务', icon: Layers },
@@ -76,9 +78,14 @@
   const skills = $derived(
     (data?.skills ?? []).filter((s) => matches(s.name + ' ' + s.kind + ' ' + s.status)),
   );
+  let focusedTab = $state('');
+  function showTerminal(id: string) {
+    focusedTab = id;
+    navigate(7);
+  }
   function navigate(i: number) {
     page = i;
-    if (i >= 4) void controls.loadRemote(i);
+    if (i >= 4 && i <= 6) void controls.loadRemote(i);
     query = '';
     filter = 'all';
     current = '';
@@ -91,6 +98,7 @@
   }
   function clearSession(reason: string) {
     token = '';
+    focusedTab = '';
     code = '';
     data = null;
     message = reason;
@@ -125,6 +133,10 @@
         headers: { Authorization: 'Bearer ' + active },
         signal: AbortSignal.timeout(12000),
       });
+      if (r.status === 401 || r.status === 423) {
+        if (active === token) clearSession('配对已失效，请重新连接。');
+        return;
+      }
       if (!r.ok) throw new Error();
       const next: State = await r.json();
       if (active !== token) return;
@@ -134,11 +146,14 @@
           data?.receipts.some((old) => old.id === r.id && old.phase === 'running'),
       );
       data = next;
-      if (completed && page >= 4) void controls.loadRemote(page);
+      if (completed && page >= 4 && page <= 6) void controls.loadRemote(page);
       updated = new Date().toLocaleTimeString('zh-CN', { hour12: false });
       message = '';
     } catch {
-      if (active === token) clearSession('连接已断开。请检查工作台和任务库状态，重新配对。');
+      if (active === token) {
+        if (data) message = '工作台暂时无法连接，正在恢复。';
+        else clearSession('连接已断开。请检查工作台和任务库状态，重新配对。');
+      }
     } finally {
       if (active === token) busy = false;
     }
@@ -151,7 +166,7 @@
       const r = await fetch('/api/v1/pair', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ code: code.trim().toLowerCase() }),
+        body: JSON.stringify({ code: code.trim() }),
       });
       if (!r.ok) {
         message =
@@ -241,7 +256,7 @@
     <div class="pair">
       {@render brand()}
       <h1>连接本机工作台</h1>
-      <p>输入启动终端里的 12 位一次性配对码。配对码在两分钟内有效。</p>
+      <p>输入启动终端里的 6 位数字配对码，两分钟内有效。</p>
       <form onsubmit={pair}>
         <label for="pair">配对码</label>
         <Input
@@ -249,18 +264,20 @@
           name="code"
           bind:value={code}
           required
-          maxlength={12}
-          autocomplete="off"
+          inputmode="numeric"
+          pattern={'[0-9]{6}'}
+          maxlength={6}
+          autocomplete="one-time-code"
           spellcheck="false"
-          placeholder="输入配对码"
+          placeholder="6 位数字"
         />
-        <Button type="submit" disabled={busy || code.trim().length !== 12}>
+        <Button type="submit" disabled={busy || !/^[0-9]{6}$/.test(code.trim())}>
           {busy ? '连接中…' : '连接工作台'}
           <ArrowRight data-icon="inline-end" />
         </Button>
       </form>
       {#if message}<p class="error" role="alert">{message}</p>{/if}
-      <small><ShieldCheck size={16} /> 仅本机访问 · 执行前确认 · 不展示聊天正文</small>
+      <small><ShieldCheck size={16} /> 仅限本机。配对后可查看会话并操作 Codex 终端。</small>
     </div>
   </main>
 {:else}
@@ -269,7 +286,7 @@
       {@render brand()}
       <div class="nav-label">工作空间</div>
       <nav>
-        {#each [0, 6, 4, 5, 1, 2, 3].map((i) => ({ p: pages[i], i })) as { p, i } (i)}
+        {#each [0, 7, 6, 4, 5, 1, 2, 3].map((i) => ({ p: pages[i], i })) as { p, i } (i)}
           <button
             class={{ active: page === i }}
             aria-current={page === i ? 'page' : undefined}
@@ -294,7 +311,7 @@
           disabled={busy}
           onclick={() => {
             void refresh();
-            if (page >= 4) void controls.loadRemote(page);
+            if (page >= 4 && page <= 6) void controls.loadRemote(page);
           }}
         >
           <RefreshCw data-icon="inline-start" />刷新
@@ -314,17 +331,27 @@
               '多机调度',
               'HAPI 协作',
               '本地 Codex 会话',
+              'Web 控制台',
             ][page]}
           </h1>
           <div class="controls-row">
             {#if page === 0}
               <span><Monitor size={15} />{data.service}</span>
-              {#if data.canPick}<Button variant="outline" onclick={() => controls.open('terminal')}>
-                  <Terminal data-icon="inline-start" />启动 Codex
-                </Button>{/if}
+              <Button variant="outline" onclick={() => navigate(7)}>
+                <Terminal data-icon="inline-start" />Web 控制台
+              </Button>
               <Button variant="outline" onclick={() => navigate(6)}>接管会话</Button>
               <Button onclick={() => controls.open('draft')}>
                 <Plus data-icon="inline-start" />新建任务
+              </Button>
+            {:else if page === 7 || page === 6}
+              {#if page === 7}
+                <Button variant="outline" onclick={() => navigate(6)}>接管本地会话</Button>
+              {:else}
+                <Button variant="outline" onclick={() => navigate(7)}>Web 控制台</Button>
+              {/if}
+              <Button onclick={() => controls.open('web-terminal')}>
+                <Plus data-icon="inline-start" />新建 Web 终端
               </Button>
             {/if}
           </div>
@@ -336,6 +363,9 @@
             {page}
             {post}
             {focusTask}
+            {focusedTab}
+            {showTerminal}
+            {token}
             reload={refresh}
           />{/key}
         {#if page === 0}

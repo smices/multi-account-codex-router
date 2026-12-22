@@ -53,7 +53,7 @@ Global options
 | `-a <id>` | 强制指定本次运行账号（绕过默认/轮换） |
 | `-q` | 启动 Codex 时隐藏路由提示；管理命令无效 |
 | `-v` / `--verbose` | 启动 Codex 时输出路由诊断；管理命令无效 |
-| `-h` / `--help` | 显示帮助 |
+| `help` / `-h` / `--help` | 常用入口和分组索引。用 `help all` 展开全部命令 |
 | `--` | 后续参数交给原生 Codex，例如 `codex.sh -- review` |
 
 Account management
@@ -84,7 +84,20 @@ Session & routing
 | `codex.sh -p quality resume <SESSION_ID>` | 使用 quality profile，按会话原账号恢复 |
 | `codex.sh help exec` | 显示 Codex 原生命令帮助，无需账号 |
 
-`account`、`config`、`status`、`update` 是路由器管理命令，均支持 `-h` / `--help`，例如 `codex.sh account remove --help`。`-a` 只适用于启动 Codex 和 `status`，其他管理命令拒绝该选项。路由器的 `update` 更新本仓库；升级 Codex CLI 请直接运行 `codex update`。登录使用 `account add` / `account retry`，路由器不提供 `login` 子命令。
+### 命令行帮助
+
+```sh
+~/codex.sh help
+~/codex.sh help all
+~/codex.sh help workbench
+~/codex.sh help tasks add
+~/codex.sh tasks add --help
+~/codex.sh account remove --help
+```
+
+上面的两种 `tasks add` 帮助写法显示同一页用法和示例。管理命令的帮助在本机生成，不要求登录，也不会执行所查的操作。`help exec` 和 `-- --help` 分别查看 Codex 原生子命令和完整帮助。
+
+`-a` 可用于启动 Codex、恢复原生会话、`status`、`run`、`retry`、`review`、`doctor`、`resume-task` 和 `tui`。路由器的 `update` 更新本仓库；升级 Codex CLI 请直接运行 `codex update`。登录使用 `account add` / `account retry`，路由器不提供 `login` 子命令。
 
 `account remove <id>` 同时清除该账号的会话路由缓存，以及默认 Codex 目录中精确指向该账号的认证、会话软链接。账号目录中的数据和共享配置保留，也不会注销远端登录；保留的目录仍占用原 ID。移除默认账号后，可用 `account default <id>` 选择其他账号，否则路由器按轮换选择；直接运行 `codex` 可能需要重新选择默认账号或登录。
 
@@ -124,7 +137,11 @@ Codex 原生的 `-a` 表示审批策略。交互启动时可用 `codex.sh -- -a 
 
 ### 本机 Web 工作台
 
-在项目目录执行 `~/codex.sh workbench`。在浏览器输入本机终端显示的一次性配对码。配对后可以新建任务、处理阻塞、选择双机分工、向 HAPI 在线会话转发任务，或在授权目录启动 Codex。操作先预览再确认。「本地 Codex」可查看答复、命令输出和本轮用量，直接查询最近提交，按需新建、接管、追加指令或批量删除空闲会话。新建或接管时可选模型、推理等级和速度。「历史记录」支持清理已取消和已完成的任务。「多机调度 → 同项目协作」支持并行开发、接力和联合验证。其他终端可同时运行多个 Codex。`~/codex.sh workbench stop` 仅停止工作台。
+在项目目录执行 `~/codex.sh workbench`，在浏览器输入本机终端显示的 **6 位一次性数字码**。
+
+- **Web 控制台** → **新建 Web 终端**。选项目和账号，按需选模型、推理等级和速度。确认后在浏览器直接操作 Codex CLI，查看输出、使用命令菜单、审批和中断。切页或断线不结束进程。停止工作台会结束它托管的交互终端。
+- **本地 Codex** → **在终端接管**。恢复空闲会话，沿用原项目和账号。外部终端仍占用时可追加指令。这里还可查看答复、命令输出、本轮用量，查询最近提交或批量删除空闲会话。
+- **任务** 可新建、处理阻塞或清理已结束的任务。**多机调度 → 同项目协作** 支持并行开发、接力和联合验证。**HAPI** 可向在线会话转发任务或在授权目录启动 Codex。
 
 本机已安装并登录 agy 时，执行 `~/codex.sh --gemini` 或 `~/codex.sh -a 3 --gemini` 可为这次会话提供 Gemini 咨询工具。默认关闭。调用会将咨询内容发送给 Google。
 

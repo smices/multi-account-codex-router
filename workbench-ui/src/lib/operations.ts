@@ -25,7 +25,17 @@ export type Progress = {
   activity?: string;
   events?: { at: number; text: string }[];
 };
+export type WebTerminal = {
+  id: string;
+  account: number;
+  project: string;
+  source: string;
+  model: string;
+  started: number;
+  exited: boolean;
+};
 export type CodexSession = {
+  terminal?: string;
   id: string;
   account: number;
   project: string;
@@ -64,6 +74,7 @@ export type Task = {
 export type Project = { id: string; name: string };
 export type Receipt = { id: string; action: string; phase: string; message: string; session?: string };
 export type State = {
+  terminals: WebTerminal[];
   service: string;
   encrypted: boolean;
   scheduler: boolean;
@@ -107,7 +118,11 @@ export type Hub = {
   peers: { id: string; machine: string; project: string; busy: boolean }[];
 };
 export const labels: Record<string, string> = {
-  terminal: '启动 Codex',
+  terminal: '在 Mac 终端打开',
+  'web-terminal': '新建 Web 终端',
+  'web-resume': '在终端接管',
+  'web-terminal-stop': '结束终端',
+  'web-terminal-close': '关闭标签',
   delete: '删除记录',
   cleanup: '清理工作区',
   purge: '批量清理',
@@ -115,7 +130,7 @@ export const labels: Record<string, string> = {
   integrate: '联合验证',
   'parallel-rehearse': '并行离线演练',
   'codex-queue': '追加指令',
-  'codex-resume': '接管并继续',
+  'codex-resume': '继续一轮',
   'codex-stop': '停止本轮',
   'codex-delete': '删除会话',
   'codex-new': '新会话',
