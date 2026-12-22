@@ -221,6 +221,7 @@
       if (
         !document.hidden &&
         data &&
+        !data.readOnly &&
         (page === 4 || page === 6 || watching) &&
         ++remoteTicks >= (page === 6 ? 2 : 4)
       ) {
@@ -230,7 +231,8 @@
       if (
         !document.hidden &&
         (data?.receipts.some((r) => r.phase === 'running') ||
-          ++ticks >= (page === 8 || visible.some((t) => t.group === 'running') ? 2 : 5))
+          ++ticks >=
+            (data?.readOnly || page === 8 || visible.some((t) => t.group === 'running') ? 2 : 5))
       ) {
         ticks = 0;
         void refresh();
@@ -292,8 +294,46 @@
         </Button>
       </form>
       {#if message}<p class="error" role="alert">{message}</p>{/if}
-      <small><ShieldCheck size={16} /> 仅限本机。配对后可查看会话并操作 Codex 终端。</small>
+      <small><ShieldCheck size={16} /> 仅限本机。只读码可看任务，控制码还可操作 Codex 终端。</small>
     </div>
+  </main>
+{:else if data.readOnly}
+  <main class="workspace viewer">
+    <header>
+      <Badge variant="outline"><Eye size={15} />只读</Badge>
+      <small>更新于 {updated}</small>
+      <Button variant="outline" size="sm" disabled={busy} onclick={() => void refresh()}>
+        <RefreshCw data-icon="inline-start" />刷新
+      </Button>
+      <Button
+        variant="ghost"
+        size="icon-sm"
+        onclick={logout}
+        title="断开连接"
+        aria-label="断开连接"
+      >
+        <LogOut />
+      </Button>
+    </header>
+    <section class="content">
+      <h1>工作流看板</h1>
+      {#if message}<p class="error" role="alert">{message}</p>{/if}
+      <WorkflowPanel {data} {post} reload={refresh} />
+      <h2>本机任务 <Badge variant="secondary">{data.tasks.length}</Badge></h2>
+      <div class="panel">
+        {#each data.tasks as task (task.projectId + '-' + task.id)}
+          <article>
+            <h3>{task.title} <Badge variant="outline">{task.phase}</Badge></h3>
+            <small>{task.project} · {task.id}</small>
+            {#if task.progress?.activity}<p>{task.progress.activity}</p>{/if}
+            {#if task.reason}<p>{task.reason}</p>{/if}
+            {#if task.advice}<p>{task.advice}</p>{/if}
+          </article>
+        {:else}
+          <p>暂时没有本机任务。</p>
+        {/each}
+      </div>
+    </section>
   </main>
 {:else}
   <div class="shell">
@@ -701,3 +741,24 @@
     </main>
   </div>
 {/if}
+
+<style>
+  .viewer header small {
+    margin-right: auto;
+  }
+  .viewer h2 {
+    margin: 28px 0 12px;
+  }
+  .viewer article,
+  .viewer .panel > p {
+    padding: 16px 20px;
+    overflow-wrap: anywhere;
+  }
+  .viewer article + article {
+    border-top: 1px solid var(--hairline);
+  }
+  .viewer article p {
+    margin-top: 6px;
+    font-size: 14px;
+  }
+</style>

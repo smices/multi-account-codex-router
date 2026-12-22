@@ -126,9 +126,20 @@ export type WorkflowEvent = {
   id: string;
   tokens?: number;
   reason?: string;
+  sha?: string;
+  review?: { severity: string; detail: string }[];
+  checks?: WorkflowCheck[];
+};
+export type WorkflowCheck = {
+  criterion: string;
+  sha: string;
+  status: 'passed' | 'failed' | 'unverified';
+  evidence: string;
 };
 export type WorkflowJob = {
   feedback?: string[];
+  findings?: { severity: string; detail: string }[];
+  checks?: WorkflowCheck[];
   revise?: boolean;
   phase: string;
   reason?: string;
@@ -140,18 +151,22 @@ export type WorkflowJob = {
   reviewer?: string;
   dev?: number;
   review?: number;
+  progress?: Progress & { attempt?: number; stage?: string };
 };
 export type Workflow = {
   id: string;
   project: string;
   projectId: string;
   phase: string;
+  pending?: 'pause' | 'cancel';
+  withdrawn?: boolean;
   reason?: string;
   created: number;
   updated: number;
   sha?: string;
   base: string;
   verified?: number;
+  storageBytes?: number;
   imported?: boolean;
   compatible: boolean;
   spec: {
@@ -159,11 +174,12 @@ export type Workflow = {
     mode: string;
     limit: number;
     offline: boolean;
-    steps: { goal: string; needs?: number[] }[];
+    steps: { goal: string; needs?: number[]; criteria?: string[] }[];
   };
   jobs: WorkflowJob[];
 };
 export type State = {
+  readOnly?: boolean;
   workflows?: Workflow[];
   workflowNodes?: string[];
   workflowError?: boolean;
@@ -216,6 +232,11 @@ export const labels: Record<string, string> = {
   'workflow-retry': '重试工作流',
   'workflow-advance': '执行下一阶段',
   'workflow-receive': '接收候选分支',
+  'workflow-pause': '暂停工作流',
+  'workflow-resume': '恢复工作流',
+  'workflow-cancel': '取消工作流',
+  'workflow-delete': '删除工作流',
+  'workflow-upgrade': '升级工作流版本',
   terminal: '在 Mac 终端打开',
   'web-terminal': '新建 Web 终端',
   'web-resume': '在终端接管',

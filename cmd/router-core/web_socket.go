@@ -88,7 +88,7 @@ func (w *workbench) terminalSocket(out http.ResponseWriter, r *http.Request) {
 			Target string `json:"target"`
 			After  int64  `json:"after"`
 		}
-		if !parseTerminalJSON(first.Params, &a) || a.After < 0 || !w.authorized(a.Token) {
+		if !parseTerminalJSON(first.Params, &a) || a.After < 0 || !w.authorized(a.Token) || !w.canControl(a.Token) {
 			fail(first.ID, -32001, "需要重新配对")
 			return
 		}
@@ -105,7 +105,7 @@ func (w *workbench) terminalSocket(out http.ResponseWriter, r *http.Request) {
 			Target string `json:"target"`
 			Cursor string `json:"cursor"`
 		}
-		if !parseTerminalJSON(first.Params, &a) || !w.authorized(a.Token) {
+		if !parseTerminalJSON(first.Params, &a) || !w.authorized(a.Token) || !w.canControl(a.Token) {
 			fail(first.ID, -32001, "需要重新配对")
 			return
 		}

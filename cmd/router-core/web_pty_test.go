@@ -198,15 +198,26 @@ func TestWebPTYWriteCancellationAndGroupTermination(t *testing.T) {
 		t.Fatalf("checking child process %d: %v", childPID, err)
 	}
 
+	checkWebPTYOrphanExit(t)
+}
+
+func TestWebPTYRepeatedParentExit(t *testing.T) {
+	for i := 0; i < 12; i++ {
+		checkWebPTYOrphanExit(t)
+	}
+}
+
+func checkWebPTYOrphanExit(t *testing.T) {
+	t.Helper()
 	orphan, err := startWebPTY(webPTYCommand("orphan"), 80, 24)
 	if err != nil {
 		t.Fatal(err)
 	}
-	ready, err = orphan.read(context.Background(), 0, time.Second)
+	ready, err := orphan.read(context.Background(), 0, time.Second)
 	if err != nil {
 		t.Fatal(err)
 	}
-	fields = strings.Fields(string(ready.Data))
+	fields := strings.Fields(string(ready.Data))
 	if len(fields) != 2 || fields[0] != "orphan-ready" {
 		t.Fatalf("orphan helper did not report its child PID: %q", ready.Data)
 	}

@@ -3,7 +3,13 @@
   import { ArrowRight, Check, GitBranch, Layers, Plus, RefreshCw, X } from '@lucide/svelte';
   import { Button } from '$lib/components/ui/button';
   import { Input } from '$lib/components/ui/input';
-  import { labels, type State, type Workflow, type Project } from './operations';
+  import {
+    labels,
+    type State,
+    type Workflow,
+    type WorkflowCheck,
+    type Project,
+  } from './operations';
 
   let {
     data,
@@ -27,6 +33,8 @@
     queued: '等待执行',
     running: '执行中',
     waiting: '等待资源',
+    paused: '已暂停',
+    cancelled: '已取消',
     unconfirmed: '待核对回执',
     candidate: '等待审核',
     skipped: '等待前序修复',
@@ -39,6 +47,11 @@
     develop: '开发与快验',
     review: '审核与完整验证',
     audit: '只读审计',
+  };
+  const checkStatus: Record<WorkflowCheck['status'], string> = {
+    passed: '通过',
+    failed: '未通过',
+    unverified: '未核验',
   };
   const locations: Record<string, string> = {
     local: '本机',
@@ -54,7 +67,7 @@
   const group = (w: Workflow) =>
     w.phase === 'passed'
       ? 'passed'
-      : ['blocked', 'waiting', 'unconfirmed'].includes(w.phase)
+      : ['blocked', 'waiting', 'unconfirmed', 'paused', 'cancelled'].includes(w.phase)
         ? 'attention'
         : 'active';
   const time = (t: number) =>
@@ -76,6 +89,29 @@
   const nodes = $derived(data.workflowNodes ?? []);
   const accounts = $derived(data.accounts.filter((a) => a.auth && !a.paused));
   const live = $derived(active && ['running', 'waiting', 'queued'].includes(active.phase));
+  const autoRefresh = $derived(live || active?.phase === 'unconfirmed');
+  const canPause = $derived(
+    !data.readOnly &&
+      !!active &&
+      ['running', 'waiting', 'queued'].includes(active.phase) &&
+      !active.pending,
+  );
+  const canResume = $derived(!data.readOnly && active?.phase === 'paused' && active.compatible);
+  const canCancel = $derived(
+    !data.readOnly &&
+      !!active &&
+      ['running', 'waiting', 'queued', 'paused', 'blocked', 'unconfirmed'].includes(active.phase) &&
+      !active.pending,
+  );
+  const canDelete = $derived(
+    !data.readOnly && !!active && ['blocked', 'cancelled', 'passed'].includes(active.phase),
+  );
+  const canUpgrade = $derived(
+    !data.readOnly &&
+      !!active &&
+      !active.compatible &&
+      !['running', 'unconfirmed', 'passed', 'cancelled'].includes(active.phase),
+  );
   const summary = (w: Workflow) =>
     w.jobs.filter((j) => j.phase === 'passed').length + ' / ' + w.jobs.length;
   const role = (host?: string, id?: number) => host || (id ? '本机 #' + id : '待分配');
@@ -100,14 +136,17 @@
     reviewer = $state(''),
     manual = $state(false),
     remoteRole = $state('review');
-  type Goal = { goal: string; needs: number[]; key: number };
+  type Goal = { goal: string; needs: number[]; key: number; criteriaText: string };
   let steps = $state<Goal[]>([]);
   let action = $state('workflow-submit'),
     plan = $state<{ id: string; summary: string }>(),
     pending = $state(false),
     problem = $state('');
   let fetching = $state(false),
-    refreshError = $state('');
+    fetchingId = $state('');
+  let refreshState = $state<
+    Record<string, { lastSuccess?: number; nextRetry?: number; failures: number; error?: string }>
+  >({});
   export function focusWorkflow(id: string) {
     tab = 'all';
     current = id;
@@ -134,9 +173,11 @@
     if (!['single', 'audit'].includes(value) && steps.length < 2) add();
   }
   function add() {
-    if (steps.length < 12) steps.push({ goal: '', needs: [], key: steps.length + 1 });
+    if (steps.length < 12)
+      steps.push({ goal: '', needs: [], key: steps.length + 1, criteriaText: '' });
   }
   export function open() {
+    if (data.readOnly) return;
     page = 0;
     plan = undefined;
     problem = '';
@@ -160,6 +201,7 @@
     modal.querySelector<HTMLElement>('h2')?.focus();
   }
   async function pick(path = false) {
+    if (data.readOnly) return;
     pending = true;
     problem = '';
     try {
@@ -176,6 +218,7 @@
     }
   }
   async function preview(payload: object) {
+    if (data.readOnly) return;
     pending = true;
     problem = '';
     try {
@@ -188,6 +231,7 @@
     }
   }
   async function operate(w: Workflow, kind: string, step = 0) {
+    if (data.readOnly || pending) return;
     action = kind;
     plan = undefined;
     problem = '';
@@ -196,6 +240,10 @@
   }
   async function submit(event: SubmitEvent) {
     event.preventDefault();
+    if (data.readOnly) {
+      problem = '当前角色为只读查看，不能确认工作流操作。';
+      return;
+    }
     if (pending) return;
     if (plan) {
       const id = plan.id;
@@ -221,6 +269,18 @@
       problem = '请先点「使用路径」确认项目，或清空目录输入框。';
       return;
     }
+    if (page === 1) {
+      const issue = (multiple ? steps : steps.slice(0, 1))
+        .map((step, i) => {
+          const reason = criteriaProblem(step.criteriaText);
+          return reason ? `第 ${i + 1} 项：${reason}` : '';
+        })
+        .find(Boolean);
+      if (issue) {
+        problem = issue;
+        return;
+      }
+    }
     if (page < 2) {
       page++;
       await focusPage();
@@ -241,6 +301,7 @@
         steps: (multiple ? steps : steps.slice(0, 1)).map((v, i) => ({
           goal: offline ? '离线演练 ' + (i + 1) : v.goal.trim().replace(/[\r\n\t]+/g, ' '),
           needs: mode === 'custom' ? v.needs : [],
+          criteria: criteriaLines(v.criteriaText),
         })),
         dev: localDev && !offline ? dev : 0,
         review: localReview && !offline ? review : 0,
@@ -251,25 +312,112 @@
     });
   }
   async function refreshRemote(id: string) {
-    if (fetching || pending || modal?.open) return;
+    if (data.readOnly || fetching || pending || modal?.open) return;
     fetching = true;
+    fetchingId = id;
+    let refreshSucceeded = false;
     try {
       await post('workflow-refresh', { id });
-      refreshError = '';
-      await reload();
+      refreshSucceeded = true;
+      refreshState[id] = {
+        lastSuccess: Date.now(),
+        nextRetry: Date.now() + 12_000,
+        failures: 0,
+      };
     } catch (e) {
-      refreshError = describe(e);
+      const failures = (refreshState[id]?.failures ?? 0) + 1;
+      const delay = Math.min(12_000 * 2 ** (failures - 1), 120_000);
+      refreshState[id] = {
+        ...refreshState[id],
+        failures,
+        error: describe(e),
+        nextRetry: Date.now() + delay,
+      };
     } finally {
       fetching = false;
+      fetchingId = '';
     }
+    if (refreshSucceeded) await reload();
   }
   onMount(() => {
     const timer = setInterval(() => {
-      if (!document.hidden && active?.spec.executor === 'fleet' && live && !refreshError)
-        void refreshRemote(active.id);
-    }, 12000);
+      if (
+        document.hidden ||
+        data.readOnly ||
+        pending ||
+        modal?.open ||
+        active?.spec.executor !== 'fleet' ||
+        !autoRefresh
+      )
+        return;
+      const nextRetry = refreshState[active.id]?.nextRetry ?? 0;
+      if (Date.now() >= nextRetry) void refreshRemote(active.id);
+    }, 1000);
     return () => clearInterval(timer);
   });
+  function criteriaLines(value: string) {
+    return value
+      .split(/\r?\n/)
+      .map((line) => line.trim())
+      .filter(Boolean);
+  }
+  function criteriaProblem(value: string) {
+    const lines = criteriaLines(value);
+    if (lines.length > 10) return '每项任务最多填写 10 条验收标准。';
+    if (lines.some((line) => [...line].length > 240)) return '每条验收标准最多 240 字。';
+    if (new Set(lines).size !== lines.length) return '验收标准不能重复。';
+    return '';
+  }
+  function formatBytes(value: number) {
+    if (value < 1024) return `${value} B`;
+    if (value < 1024 ** 2) return `${(value / 1024).toFixed(1)} KB`;
+    if (value < 1024 ** 3) return `${(value / 1024 ** 2).toFixed(1)} MB`;
+    return `${(value / 1024 ** 3).toFixed(1)} GB`;
+  }
+  function reviewFindings(job: Workflow['jobs'][number]) {
+    if (job.findings?.length) return job.findings;
+    return (job.feedback ?? []).map((detail) => ({ severity: 'review', detail }));
+  }
+  function criterionCheck(job: Workflow['jobs'][number], criterion: string) {
+    return job.checks?.find(
+      (item) => item.criterion === criterion && (!job.sha || item.sha === job.sha),
+    );
+  }
+  function historicalFindings(
+    job: Workflow['jobs'][number],
+    attempt: NonNullable<Workflow['jobs'][number]['attempts']>[number],
+    index: number,
+  ) {
+    const findings = attempt.review ?? [];
+    if (index !== (job.attempts?.length ?? 0) - 1) return findings;
+    const current = reviewFindings(job);
+    return findings.filter(
+      (finding) =>
+        !current.some(
+          (current) =>
+            current.detail === finding.detail &&
+            (current.severity === finding.severity || current.severity === 'review'),
+        ),
+    );
+  }
+  function historicalChecks(
+    job: Workflow['jobs'][number],
+    attempt: NonNullable<Workflow['jobs'][number]['attempts']>[number],
+    index: number,
+  ) {
+    const checks = attempt.checks ?? [];
+    if (index !== (job.attempts?.length ?? 0) - 1) return checks;
+    return checks.filter(
+      (check) =>
+        !job.checks?.some(
+          (current) =>
+            current.criterion === check.criterion &&
+            current.sha === check.sha &&
+            current.status === check.status &&
+            current.evidence === check.evidence,
+        ),
+    );
+  }
 </script>
 
 <div class="controls-row filters" aria-label="筛选工作流">
@@ -279,15 +427,19 @@
       onclick={() => {
         tab = t[0];
         current = '';
-        refreshError = '';
       }}
     >
       {t[1]} <b>{all.filter((w) => t[0] === 'all' || group(w) === t[0]).length}</b>
     </button>
   {/each}
 </div>
-{#if !data.scheduler}<p class="notice">
+{#if !data.readOnly && !data.scheduler && active?.spec.executor !== 'fleet' && (!active || live)}<p
+    class="notice"
+  >
     本机调度器未常驻。入队后可手动执行下一阶段，或在终端运行 <code>~/codex.sh local install</code>。
+  </p>{/if}
+{#if data.readOnly}<p class="notice" role="status">
+    当前角色为只读查看。工作流详情和审查证据仍可查看，所有更改与回执刷新操作均已停用。
   </p>{/if}
 {#if data.workflowError}<p role="alert" class="error">
     工作流记录读取失败，请核对任务库解锁状态并刷新。
@@ -301,7 +453,6 @@
           aria-current={row.id === active.id ? 'true' : undefined}
           onclick={() => {
             current = row.id;
-            refreshError = '';
             if (window.matchMedia('(max-width: 900px)').matches)
               detail?.scrollIntoView({ block: 'start' });
           }}
@@ -341,15 +492,55 @@
           <b>{active.reason}</b>
           <p>
             {active.phase === 'unconfirmed'
-              ? '请先核对回执，避免再次提交。'
+              ? '先刷新回执。未送达时可补送，或选择取消工作流核实后撤销。'
               : active.phase === 'waiting'
                 ? '资源恢复后会自动继续。'
                 : active.compatible
                   ? '核对下方失败阶段和候选内容后再重试。'
-                  : '版本已变化，请按最新基准新建工作流。'}
+                  : '当前运行版本不兼容。可预览升级操作；已通过步骤会保留。'}
           </p>
         </div>{/if}
-      {#if refreshError}<p class="error" role="alert">{refreshError}</p>{/if}
+      {#if active.pending === 'pause'}<p class="notice" role="status">
+          暂停请求已排队，将在当前安全阶段结束后生效。
+        </p>{/if}
+      {#if active.pending === 'cancel'}<p class="notice" role="status">
+          取消请求已排队，将在当前安全阶段结束后生效。
+        </p>{/if}
+      {#if active.phase === 'paused'}<p class="notice" role="status">
+          工作流已暂停。{active.compatible
+            ? '恢复后会从尚未通过的安全阶段继续。'
+            : '先升级到当前兼容版本，再手动恢复。'}
+        </p>{/if}
+      {#if active.phase === 'cancelled'}<p class="notice" role="status">
+          工作流已取消，不会继续执行；可删除记录及其工作流数据。
+        </p>{/if}
+      {#if !active.compatible && active.phase !== 'unconfirmed' && active.phase !== 'cancelled' && active.phase !== 'passed'}<p
+          class="attention"
+        >
+          此工作流由其他版本创建；升级预览会说明版本重绑和保留的已通过步骤。
+        </p>{/if}
+      {#if active.storageBytes !== undefined && canDelete}<small>
+          本机可清理的 Git 包约 {formatBytes(active.storageBytes)}。
+        </small>{/if}
+      {#if active.spec.executor === 'fleet' && !active.withdrawn && !data.readOnly}
+        <p class="refresh-meta" aria-live="polite">
+          {#if fetchingId === active.id}正在核对常驻节点回执…
+          {:else if refreshState[active.id]?.error}
+            {refreshState[active.id].error}
+            {#if refreshState[active.id].lastSuccess}
+              · 最近成功 {time(Math.floor(refreshState[active.id].lastSuccess! / 1000))}
+            {/if}
+            {#if autoRefresh}· 下次自动重试 {time(
+                Math.floor((refreshState[active.id].nextRetry ?? 0) / 1000),
+              )}{:else}· 请手动刷新回执{/if}
+          {:else if refreshState[active.id]?.lastSuccess}
+            最近一次回执核对 {time(Math.floor(refreshState[active.id].lastSuccess! / 1000))}
+            {#if autoRefresh}· 下次自动核对 {time(
+                Math.floor((refreshState[active.id].nextRetry ?? 0) / 1000),
+              )}{/if}
+          {:else if autoRefresh}等待自动核对常驻节点回执{:else}当前为上次同步的快照，可手动刷新回执。{/if}
+        </p>
+      {/if}
       {#if active.verified && active.phase === 'passed'}<p class="done">
           <Check size={16} />{active.spec.mode === 'audit' ? '只读审计已通过' : '联合验收通过'} · {active.sha?.slice(
             0,
@@ -357,36 +548,68 @@
           )} · {time(active.verified)}
         </p>{/if}
       <div class="controls-row actions">
-        {#if active.spec.executor === 'fleet'}
+        {#if active.spec.executor === 'fleet' && !active.withdrawn && !data.readOnly}
           <Button
             variant="outline"
             size="sm"
             disabled={fetching}
             onclick={() => refreshRemote(active.id)}
           >
-            <RefreshCw size={15} />{fetching ? '核对中…' : '刷新常驻节点回执'}
+            <RefreshCw size={15} />{fetchingId === active.id ? '核对中…' : '刷新常驻节点回执'}
           </Button>
-        {:else if live && !data.scheduler}
+        {:else if !data.readOnly && live && !active.pending && active.compatible && !data.scheduler}
           <Button size="sm" onclick={() => operate(active, 'workflow-advance')}>
             执行下一阶段
           </Button>
         {/if}
-        {#if active.phase === 'unconfirmed' && active.compatible}
+        {#if !data.readOnly && active.phase === 'unconfirmed' && active.compatible}
           <Button size="sm" variant="outline" onclick={() => operate(active, 'workflow-resend')}>
             按原编号补送
           </Button>
         {/if}
-        {#if active.phase === 'blocked' && active.compatible}<Button
+        {#if !data.readOnly && active.phase === 'blocked' && active.compatible}<Button
             size="sm"
             onclick={() => operate(active, 'workflow-retry')}
           >
             重试未通过的步骤
           </Button>{/if}
-        {#if active.phase === 'passed' && !active.spec.offline && active.spec.mode !== 'audit'}
+        {#if !data.readOnly && active.phase === 'passed' && !active.spec.offline && active.spec.mode !== 'audit'}
           {#if active.imported}<span>已接收为 router/workflow-{active.id}</span>
           {:else}<Button size="sm" onclick={() => operate(active, 'workflow-receive')}>
               接收候选分支
             </Button>{/if}
+        {/if}
+        {#if canPause}
+          <Button size="sm" variant="outline" onclick={() => operate(active, 'workflow-pause')}>
+            请求暂停
+          </Button>
+        {/if}
+        {#if canResume}
+          <Button size="sm" onclick={() => operate(active, 'workflow-resume')}>恢复工作流</Button>
+        {/if}
+        {#if canCancel}
+          <Button
+            size="sm"
+            variant="destructive"
+            onclick={() => operate(active, 'workflow-cancel')}
+          >
+            取消工作流
+          </Button>
+        {/if}
+        {#if canUpgrade}
+          <Button size="sm" variant="outline" onclick={() => operate(active, 'workflow-upgrade')}>
+            升级到当前版本
+          </Button>
+        {/if}
+        {#if canDelete}
+          <Button
+            size="sm"
+            variant="destructive"
+            onclick={() => operate(active, 'workflow-delete')}
+          >
+            删除工作流{#if active.storageBytes !== undefined}
+              · {formatBytes(active.storageBytes)}{/if}
+          </Button>
         {/if}
       </div>
       <ol>
@@ -413,28 +636,103 @@
                   : role(job.developer, job.dev) + ' → ' + role(job.reviewer, job.review)} · {job.tokens?.toLocaleString() ??
                 '未上报'} Token
             </small>
+            {#if job.progress}
+              <p class="progress" role="status">
+                当前进度：{stage[job.progress.stage ?? ''] ||
+                  job.progress.stage ||
+                  status[job.phase] ||
+                  job.phase}
+                {#if job.progress.activity}
+                  · {job.progress.activity}{/if}
+                {#if job.progress.round}
+                  · 第 {job.progress.round} 轮{/if}
+                {#if job.progress.elapsed !== undefined}
+                  · 已运行 {job.progress.elapsed} 秒{/if}
+                {#if job.progress.updated}
+                  · 更新于 {time(job.progress.updated)}{/if}
+              </p>
+              {#if job.progress.events?.length}
+                <details>
+                  <summary>最近进度记录</summary>
+                  {#each job.progress.events.slice(-3) as event (event.at + '-' + event.text)}
+                    <p>{time(event.at)} · {event.text}</p>
+                  {/each}
+                </details>
+              {/if}
+            {/if}
             {#if job.sha}<p>候选 {job.sha.slice(0, 12)} · 父提交 {job.parent?.slice(0, 12)}</p>{/if}
             {#if job.reason}<p class="attention">{job.reason}</p>{/if}
-            {#if job.feedback?.length}
+            {#if active.spec.steps[i].criteria?.length || job.checks?.length}
+              <details open={job.phase === 'running' || job.phase === 'blocked'}>
+                <summary>验收标准与核验结果</summary>
+                {#each active.spec.steps[i].criteria ?? [] as criterion (criterion)}
+                  <div class="evidence-row">
+                    <b>{criterion}</b>
+                    <span>
+                      {criterionCheck(job, criterion)
+                        ? checkStatus[criterionCheck(job, criterion)!.status]
+                        : '未核验'}
+                    </span>
+                    {#if criterionCheck(job, criterion)?.evidence}<p>
+                        {criterionCheck(job, criterion)?.evidence}
+                      </p>{/if}
+                    {#if criterionCheck(job, criterion)?.sha}<small>
+                        检查提交 {criterionCheck(job, criterion)?.sha.slice(0, 12)}
+                      </small>{/if}
+                  </div>
+                {/each}
+                {#if !active.spec.steps[i].criteria?.length}
+                  {#each job.checks ?? [] as check (check.sha + check.criterion)}
+                    <div class="evidence-row">
+                      <b>{check.criterion}</b><span>{checkStatus[check.status]}</span>
+                      <p>{check.evidence}</p>
+                      <small>检查提交 {check.sha.slice(0, 12)}</small>
+                    </div>
+                  {/each}
+                {/if}
+              </details>
+            {/if}
+            {#if job.findings?.length || job.feedback?.length}
               <details open={job.revise}>
                 <summary>{job.revise ? '待整改的审查意见' : '审查意见'}</summary>
-                {#each job.feedback as note}<p>{note}</p>{/each}
+                {#each reviewFindings(job) as finding, findingIndex (finding.severity + '-' + findingIndex)}
+                  <p><b>{finding.severity}</b> · {finding.detail}</p>
+                {/each}
               </details>
             {/if}
             {#if job.attempts?.length}
               <details>
                 <summary>执行记录 · {job.attempts.length} 次</summary>
-                {#each job.attempts as a (a.id)}
+                {#each job.attempts as a, attemptIndex (a.id)}
                   <p>
-                    {time(a.at)} · {stage[a.stage]} · {status[a.status]}
+                    {time(a.at)} · {stage[a.stage] || a.stage} · {status[a.status] || a.status}
                     {a.end !== undefined ? '· ' + (a.end - a.at) + ' 秒' : ''}
                     {a.tokens ? '· ' + a.tokens.toLocaleString() + ' Token' : ''}
                   </p>
                   {#if a.reason}<small>{a.reason}</small>{/if}
+                  {#if a.sha}<small>检查提交 {a.sha.slice(0, 12)}</small>{/if}
+                  {#if historicalChecks(job, a, attemptIndex).length}
+                    <div class="attempt-evidence">
+                      {#each historicalChecks(job, a, attemptIndex) as check (check.sha + check.criterion)}
+                        <p>
+                          <b>{checkStatus[check.status]}</b> · {check.criterion} · {check.evidence}
+                          <small>提交 {check.sha.slice(0, 12)}</small>
+                        </p>
+                      {/each}
+                    </div>
+                  {/if}
+                  {#if historicalFindings(job, a, attemptIndex).length}
+                    <div class="attempt-evidence">
+                      <b>本次审查发现</b>
+                      {#each historicalFindings(job, a, attemptIndex) as finding, findingIndex (finding.severity + '-' + findingIndex)}
+                        <p><b>{finding.severity}</b> · {finding.detail}</p>
+                      {/each}
+                    </div>
+                  {/if}
                 {/each}
               </details>
             {/if}
-            {#if active.phase === 'blocked' && job.phase === 'passed' && !active.spec.offline}
+            {#if !data.readOnly && active.phase === 'blocked' && job.phase === 'passed' && !active.spec.offline}
               <Button
                 variant="outline"
                 size="sm"
@@ -455,7 +753,8 @@
       <Button variant="outline" onclick={() => (tab = 'all')}>显示全部</Button>
     {:else}<h2>创建第一个工作流</h2>
       <p>从一项本机开发开始，或用离线示例演练并行开发、审核与联合验收。</p>
-      <Button variant="outline" onclick={open}>打开向导</Button>{/if}
+      {#if data.readOnly}<small>只读角色无法创建工作流。</small>
+      {:else}<Button variant="outline" onclick={open}>打开向导</Button>{/if}{/if}
   </section>
 {/if}
 
@@ -487,206 +786,237 @@
         <X />
       </Button>
     </div>
-    {#if problem}<p role="alert" class="error">{problem}</p>{/if}
-    {#if plan}<p class="plan">{plan.summary}</p>
-    {:else if creating}
-      <small>第 {page + 1} 步，共 3 步 · {modes[mode][0]}</small>
-      {#if page === 0}
-        <label>
-          项目<select required bind:value={project}>
-            <option value="" disabled>选择 Git 项目</option>
-            {#each projects as p (p.id)}<option value={p.id}>
-                {p.name} · {p.id.slice(0, 6)}
-              </option>{/each}
-          </select>
-        </label>
-        <div class="controls-row">
-          {#if data.canPick}<Button
+    <fieldset class="dialog-fields" disabled={data.readOnly}>
+      {#if problem}<p role="alert" class="error">{problem}</p>{/if}
+      {#if plan}<p class="plan">{plan.summary}</p>
+      {:else if creating}
+        <small>第 {page + 1} 步，共 3 步 · {modes[mode][0]}</small>
+        {#if page === 0}
+          <label>
+            项目<select required bind:value={project}>
+              <option value="" disabled>选择 Git 项目</option>
+              {#each projects as p (p.id)}<option value={p.id}>
+                  {p.name} · {p.id.slice(0, 6)}
+                </option>{/each}
+            </select>
+          </label>
+          <div class="controls-row">
+            {#if data.canPick}<Button
+                type="button"
+                variant="outline"
+                disabled={pending || data.readOnly}
+                onclick={() => pick()}
+              >
+                选择目录
+              </Button>{/if}
+            <Input
+              aria-label="输入项目路径"
+              placeholder="输入本机项目目录"
+              bind:value={directory}
+            />
+            <Button
               type="button"
               variant="outline"
-              disabled={pending}
-              onclick={() => pick()}
+              disabled={pending || data.readOnly || !directory.trim()}
+              onclick={() => pick(true)}
             >
-              选择目录
-            </Button>{/if}
-          <Input aria-label="输入项目路径" placeholder="输入本机项目目录" bind:value={directory} />
+              使用路径
+            </Button>
+          </div>
+          <label>
+            工作流模板<select value={mode} onchange={(e) => template(e.currentTarget.value)}>
+              {#each Object.entries(modes) as [key, v] (key)}<option value={key}>
+                  {v[0]}
+                </option>{/each}
+            </select>
+          </label>
+          <p>{modes[mode][1]}</p>
+          <label class="check">
+            <input type="checkbox" bind:checked={offline} />离线演练，仅用示例仓库，不调用模型
+          </label>
+        {:else if page === 1}
+          {#if offline}<p>将使用合成目标和示例提交，当前项目内容不会传送给节点。</p>{/if}
+          {#each multiple ? steps : steps.slice(0, 1) as step, i (step.key)}
+            <fieldset>
+              {#if offline}<legend>演练任务 {i + 1}</legend>
+              {:else}<label>
+                  任务 {i + 1} · 目标及验收要求<textarea
+                    rows="2"
+                    required
+                    maxlength="500"
+                    bind:value={step.goal}></textarea>
+                </label>{/if}
+              <label>
+                结构化验收标准（选填，每行一条）<textarea
+                  rows="3"
+                  maxlength="4809"
+                  aria-describedby={'criteria-help-' + step.key}
+                  aria-invalid={!!criteriaProblem(step.criteriaText)}
+                  bind:value={step.criteriaText}></textarea>
+              </label>
+              <small id={'criteria-help-' + step.key}>
+                最多 10 条，每条最多 240 字；运行后会显示逐条核验状态与证据。
+              </small>
+              {#if criteriaProblem(step.criteriaText)}
+                <p class="error">{criteriaProblem(step.criteriaText)}</p>
+              {/if}
+              {#if i > 0 && mode === 'custom'}
+                <div class="controls-row">
+                  <span>依赖</span>
+                  {#each steps.slice(0, i) as prior (prior.key)}
+                    <label class="check">
+                      <input type="checkbox" value={prior.key} bind:group={step.needs} />第 {prior.key}
+                      项
+                    </label>
+                  {/each}
+                </div>
+              {/if}
+            </fieldset>
+          {/each}
+          {#if multiple}<div class="controls-row">
+              <Button
+                type="button"
+                variant="outline"
+                onclick={add}
+                disabled={data.readOnly || steps.length >= 12}
+              >
+                <Plus />添加任务
+              </Button>
+              <Button
+                type="button"
+                variant="ghost"
+                disabled={data.readOnly || steps.length <= 2}
+                onclick={() => steps.pop()}
+              >
+                移除最后一项
+              </Button>
+            </div>{/if}
+        {:else}
+          {#if mode !== 'audit'}
+            <label>
+              执行位置<select
+                bind:value={place}
+                onchange={() => {
+                  developer = reviewer = '';
+                  limit = Math.min(limit, 2);
+                }}
+              >
+                <option value="local">本机</option><option value="hybrid" disabled={!nodes.length}>
+                  本机与远端分工
+                </option>
+                <option value="fleet" disabled={nodes.length !== 2}>常驻双机队列</option>
+              </select>
+            </label>
+            {#if !nodes.length}<small>
+                可直接在本机运行。需要跨机时，先在多机调度中登记节点。
+              </small>{/if}
+          {/if}
+          {#if place === 'fleet'}
+            <p>
+              常驻节点确认后可关闭控制端。{offline
+                ? '只发送示例仓库。'
+                : '将传送 Git 提交历史，使用两台节点各自的默认账号。'}
+            </p>
+            <label class="check">
+              <input type="checkbox" bind:checked={manual} />指定开发机和审核机
+            </label>
+          {:else if place === 'hybrid'}
+            <label>
+              分工<select bind:value={remoteRole}>
+                <option value="review">本机开发，远端审核</option><option value="develop">
+                  远端开发，本机审核
+                </option>
+              </select>
+            </label>
+            <small>由本机队列调度，请保持本机运行。</small>
+          {/if}
+          {#if remoteDev}<label>
+              开发机<select required bind:value={developer}>
+                <option value="">选择机器</option>{#each nodes as n (n)}<option value={n}>
+                    {n}
+                  </option>{/each}
+              </select>
+            </label>{/if}
+          {#if remoteReview}<label>
+              审核机<select required bind:value={reviewer}>
+                <option value="">选择机器</option>{#each nodes as n (n)}<option value={n}>
+                    {n}
+                  </option>{/each}
+              </select>
+            </label>{/if}
+          {#if !offline}
+            {#if localDev}<label>
+                开发账号<select bind:value={dev}>
+                  <option value={0}>按实时额度自动选择</option>{#each accounts as a (a.id)}<option
+                      value={a.id}
+                    >
+                      #{a.id} · {a.alias}
+                    </option>{/each}
+                </select>
+              </label>{/if}
+            {#if localReview}<label>
+                审核账号<select bind:value={review}>
+                  <option value={0}>
+                    自动选择，优先其他账号
+                  </option>{#each accounts as a (a.id)}<option value={a.id}>
+                      #{a.id} · {a.alias}
+                    </option>{/each}
+                </select>
+              </label>{/if}
+            {#if localDev && localReview}<label class="check">
+                <input type="checkbox" bind:checked={distinct} />必须用不同账号审核，资源不足时等待
+              </label>{/if}
+          {/if}
+          {#if multiple && ['parallel', 'custom'].includes(mode)}
+            <label>
+              并发上限<select bind:value={limit}>
+                {#each place === 'fleet' ? [1, 2] : [1, 2, 3, 4] as n (n)}<option value={n}>
+                    {n} 项
+                  </option>{/each}
+              </select>
+            </label>
+          {/if}
+        {/if}
+      {:else if pending}<p role="status">正在核对当前工作流…</p>{/if}
+      <div class="controls-row dialog-actions">
+        {#if creating && (plan || page > 0)}
           <Button
             type="button"
             variant="outline"
-            disabled={pending || !directory.trim()}
-            onclick={() => pick(true)}
+            disabled={pending || data.readOnly}
+            onclick={() => {
+              if (plan) plan = undefined;
+              else page--;
+              problem = '';
+              void focusPage();
+            }}
           >
-            使用路径
+            上一步
           </Button>
-        </div>
-        <label>
-          工作流模板<select value={mode} onchange={(e) => template(e.currentTarget.value)}>
-            {#each Object.entries(modes) as [key, v] (key)}<option value={key}>
-                {v[0]}
-              </option>{/each}
-          </select>
-        </label>
-        <p>{modes[mode][1]}</p>
-        <label class="check">
-          <input type="checkbox" bind:checked={offline} />离线演练，仅用示例仓库，不调用模型
-        </label>
-      {:else if page === 1}
-        {#if offline}<p>将使用合成目标和示例提交，当前项目内容不会传送给节点。</p>{/if}
-        {#each multiple ? steps : steps.slice(0, 1) as step, i (step.key)}
-          <fieldset>
-            {#if offline}<legend>演练任务 {i + 1}</legend>
-            {:else}<label>
-                任务 {i + 1} · 目标及验收要求<textarea
-                  rows="2"
-                  required
-                  maxlength="500"
-                  bind:value={step.goal}></textarea>
-              </label>{/if}
-            {#if i > 0 && mode === 'custom'}
-              <div class="controls-row">
-                <span>依赖</span>
-                {#each steps.slice(0, i) as prior (prior.key)}
-                  <label class="check">
-                    <input type="checkbox" value={prior.key} bind:group={step.needs} />第 {prior.key}
-                    项
-                  </label>
-                {/each}
-              </div>
-            {/if}
-          </fieldset>
-        {/each}
-        {#if multiple}<div class="controls-row">
-            <Button type="button" variant="outline" onclick={add} disabled={steps.length >= 12}>
-              <Plus />添加任务
-            </Button>
-            <Button
-              type="button"
-              variant="ghost"
-              disabled={steps.length <= 2}
-              onclick={() => steps.pop()}
-            >
-              移除最后一项
-            </Button>
-          </div>{/if}
-      {:else}
-        {#if mode !== 'audit'}
-          <label>
-            执行位置<select
-              bind:value={place}
-              onchange={() => {
-                developer = reviewer = '';
-                limit = Math.min(limit, 2);
-              }}
-            >
-              <option value="local">本机</option><option value="hybrid" disabled={!nodes.length}>
-                本机与远端分工
-              </option>
-              <option value="fleet" disabled={nodes.length !== 2}>常驻双机队列</option>
-            </select>
-          </label>
-          {#if !nodes.length}<small>
-              可直接在本机运行。需要跨机时，先在多机调度中登记节点。
-            </small>{/if}
         {/if}
-        {#if place === 'fleet'}
-          <p>
-            常驻节点确认后可关闭控制端。{offline
-              ? '只发送示例仓库。'
-              : '将传送 Git 提交历史，使用两台节点各自的默认账号。'}
-          </p>
-          <label class="check">
-            <input type="checkbox" bind:checked={manual} />指定开发机和审核机
-          </label>
-        {:else if place === 'hybrid'}
-          <label>
-            分工<select bind:value={remoteRole}>
-              <option value="review">本机开发，远端审核</option><option value="develop">
-                远端开发，本机审核
-              </option>
-            </select>
-          </label>
-          <small>由本机队列调度，请保持本机运行。</small>
-        {/if}
-        {#if remoteDev}<label>
-            开发机<select required bind:value={developer}>
-              <option value="">选择机器</option>{#each nodes as n (n)}<option value={n}>
-                  {n}
-                </option>{/each}
-            </select>
-          </label>{/if}
-        {#if remoteReview}<label>
-            审核机<select required bind:value={reviewer}>
-              <option value="">选择机器</option>{#each nodes as n (n)}<option value={n}>
-                  {n}
-                </option>{/each}
-            </select>
-          </label>{/if}
-        {#if !offline}
-          {#if localDev}<label>
-              开发账号<select bind:value={dev}>
-                <option value={0}>按实时额度自动选择</option>{#each accounts as a (a.id)}<option
-                    value={a.id}
-                  >
-                    #{a.id} · {a.alias}
-                  </option>{/each}
-              </select>
-            </label>{/if}
-          {#if localReview}<label>
-              审核账号<select bind:value={review}>
-                <option value={0}>自动选择，优先其他账号</option>{#each accounts as a (a.id)}<option
-                    value={a.id}
-                  >
-                    #{a.id} · {a.alias}
-                  </option>{/each}
-              </select>
-            </label>{/if}
-          {#if localDev && localReview}<label class="check">
-              <input type="checkbox" bind:checked={distinct} />必须用不同账号审核，资源不足时等待
-            </label>{/if}
-        {/if}
-        {#if multiple && ['parallel', 'custom'].includes(mode)}
-          <label>
-            并发上限<select bind:value={limit}>
-              {#each place === 'fleet' ? [1, 2] : [1, 2, 3, 4] as n (n)}<option value={n}>
-                  {n} 项
-                </option>{/each}
-            </select>
-          </label>
-        {/if}
-      {/if}
-    {:else if pending}<p role="status">正在核对当前工作流…</p>{/if}
-    <div class="controls-row dialog-actions">
-      {#if creating && (plan || page > 0)}
-        <Button
-          type="button"
-          variant="outline"
-          disabled={pending}
-          onclick={() => {
-            if (plan) plan = undefined;
-            else page--;
-            problem = '';
-            void focusPage();
-          }}
-        >
-          上一步
-        </Button>
-      {/if}
-      {#if plan || creating}<Button type="submit" disabled={pending}>
-          {pending
-            ? '处理中…'
-            : plan
-              ? '确认' + labels[action]
-              : page === 2
-                ? '预览操作'
-                : '下一步'}<ArrowRight size={16} />
-        </Button>{/if}
-    </div>
+        {#if plan || (creating && !data.readOnly)}<Button
+            type="submit"
+            disabled={pending || data.readOnly}
+          >
+            {pending
+              ? '处理中…'
+              : plan
+                ? '确认' + labels[action]
+                : page === 2
+                  ? '预览操作'
+                  : '下一步'}<ArrowRight size={16} />
+          </Button>{/if}
+      </div>
+    </fieldset>
   </form>
 </dialog>
 
 <style>
   .filters {
     margin-block-end: 16px;
+  }
+  .actions {
+    flex-wrap: wrap;
   }
   .filters button {
     padding: 8px 14px;
@@ -764,6 +1094,36 @@
     color: var(--brand);
     padding-block: 6px;
   }
+  .refresh-meta,
+  .progress {
+    overflow-wrap: anywhere;
+    margin-block: 8px;
+  }
+  .evidence-row {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 6px 12px;
+    padding-block: 10px;
+    border-block-start: 1px solid var(--hairline);
+  }
+  .evidence-row b {
+    overflow-wrap: anywhere;
+  }
+  .evidence-row p,
+  .evidence-row small {
+    grid-column: 1 / -1;
+    margin: 0;
+    overflow-wrap: anywhere;
+  }
+  .attempt-evidence {
+    padding-inline-start: 12px;
+    border-inline-start: 2px solid var(--hairline);
+    overflow-wrap: anywhere;
+  }
+  .attempt-evidence p {
+    display: grid;
+    gap: 4px;
+  }
   .detail .done {
     color: var(--ok);
   }
@@ -788,7 +1148,12 @@
   fieldset {
     min-inline-size: 0;
   }
-  :is(button, summary, input, select):focus-visible {
+  .dialog-fields {
+    border: 0;
+    margin: 0;
+    padding: 0;
+  }
+  :is(button, summary, input, select, textarea):focus-visible {
     outline: 2px solid var(--brand);
     outline-offset: 2px;
   }

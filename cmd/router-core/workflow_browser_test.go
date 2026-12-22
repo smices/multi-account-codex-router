@@ -12,7 +12,7 @@ import (
 	"time"
 )
 
-// Invoked by scripts/verify release. Always serve the asset embedded in Go,
+// Invoked by scripts/verify release. Serve both the embedded baseline and the locally installed asset,
 // with an ephemeral vault and test-only index, never a developer's workbench.
 func TestWorkbenchBrowser(t *testing.T) {
 	if os.Getenv("ROUTER_TEST_BROWSER") != "1" {
@@ -71,7 +71,7 @@ func TestWorkbenchBrowser(t *testing.T) {
 		ctx, stop := context.WithTimeout(context.Background(), 90*time.Second)
 		defer stop()
 		cmd := exec.CommandContext(ctx, node, driver, ts.URL, scenario)
-		cmd.Env = append(os.Environ(), "ROUTER_TEST_CODE="+w.issue())
+		cmd.Env = append(os.Environ(), "ROUTER_TEST_CODE="+w.issueFor(scenario == "viewer"))
 		out, e := cmd.CombinedOutput()
 		if e != nil {
 			t.Fatalf("browser acceptance: %v · %s", e, shortString(string(out), 750))
@@ -79,6 +79,12 @@ func TestWorkbenchBrowser(t *testing.T) {
 		t.Log(shortString(string(out), 300))
 	}
 	visit("preview")
+	visit("viewer")
+	visit("fleet")
+	visit("lifecycle")
+	if rows, e := (workflowStore{}).list(); e != nil || len(rows) != 0 {
+		t.Fatal("workflow delete did not retire the fixture")
+	}
 	total := 0
 	for _, db := range f.dbs {
 		var n int

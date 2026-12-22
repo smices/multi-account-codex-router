@@ -53,6 +53,10 @@
 
 真实节点验收单独运行。先确认服务空闲和程序摘要一致，在示例仓库运行 `codex.sh workflow rehearse local --execute` 与 `codex.sh workflow rehearse fleet --execute`，按返回的编号核对 `workflow status ID`。检查开发与审核分机、两条分支汇合、阶段回执和最终验收。演练不验证真实模型质量、供应商额度或断电重启。
 
+## 持续集成
+
+`.github/workflows/verify.yml` 在 macOS 上使用锁文件安装前端构建依赖，执行 `scripts/verify release`、并发竞态检查和终端退出重复测试。工作流仅申请仓库读取权限。浏览器测试分别打开内置版和本地资源包，使用合成数据验证只读权限、暂停与恢复、取消与删除、远端状态刷新和证据展示。真实节点、模型调用和部署不属于这组回归。
+
 ## 回归检查
 
 | 场景 | 预期 |

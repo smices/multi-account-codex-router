@@ -232,6 +232,20 @@ async function verifyPreview() {
   await open.getByLabel('第 1 项').check();
   await btn('添加任务', open).click();
   await open.getByLabel('第 2 项').check();
+  const criteria = open.getByLabel(/结构化验收标准/).first();
+  for (const value of [
+    '长'.repeat(241),
+    Array.from({ length: 11 }, (_, i) => String(i)).join('\n'),
+    '重复\n重复',
+  ]) {
+    await criteria.fill(value);
+    assert.equal(await criteria.getAttribute('aria-invalid'), 'true');
+  }
+  await criteria.fill(
+    Array.from({ length: 10 }, (_, i) => String(i) + '验'.repeat(239)).join('\n'),
+  );
+  assert.equal(await criteria.getAttribute('aria-invalid'), 'false');
+  await criteria.fill('完成快速验证\n记录审核结论');
   await shot('wizard');
   for (const width of [320, 720, 1440]) {
     await page.setViewportSize({ width, height: 740 });
@@ -247,12 +261,20 @@ async function verifyPreview() {
     [[], [1], [2]],
   );
   assert.equal(plan.payload.workflow.offline, true);
+  assert.equal(plan.payload.workflow.steps[0].criteria.length, 2);
   await response('confirm', () => btn('确认提交工作流', open).click());
   await btn('执行下一阶段').waitFor();
   await btn('执行下一阶段').click();
   await btn('确认执行下一阶段', open).click();
   await page.getByText('等待审核', { exact: true }).first().waitFor();
   await shot('queue');
+  await response('preview', () => btn('请求暂停').click());
+  await response('confirm', () => btn('确认暂停工作流', open).click());
+  await btn('恢复工作流').waitFor();
+  await shot('paused');
+  await response('preview', () => btn('恢复工作流').click());
+  await response('confirm', () => btn('确认恢复工作流', open).click());
+  await btn('请求暂停').waitFor();
   await navigate('恢复中心');
   await btn('查看步骤').waitFor();
   await shot('recovery');
@@ -271,10 +293,48 @@ try {
   await page.goto(url);
   await page.locator('#pair').fill(process.env.ROUTER_TEST_CODE);
   await btn('连接工作台').click();
-  await navigate('本地 Codex');
-  await page.locator('[data-session-id]').first().waitFor();
-  if (process.argv[3] === 'delete') await verifyBatches();
-  else await verifyPreview();
+  if (process.argv[3] === 'fleet') {
+    const { verifyFleet } = await import('./accept-fleet.mjs');
+    await verifyFleet({ page, btn, open, shot, ready, url, assert });
+  } else if (process.argv[3] === 'lifecycle') {
+    await navigate('工作流');
+    await response('preview', () => btn('取消工作流').click());
+    await response('confirm', () => btn('确认取消工作流', open).click());
+    const remove = page.getByRole('button', { name: /^删除工作流/ });
+    await remove.waitFor();
+    await response('preview', () => remove.click());
+    await response('confirm', () => btn('确认删除工作流', open).click());
+    await page.waitForFunction(() => !document.querySelector('.wf-list'));
+    assert.deepEqual(errors, []);
+    console.log('Verified cancel and scoped deletion of synthetic workflow.');
+  } else if (process.argv[3] === 'viewer') {
+    await page.getByRole('heading', { name: '工作流看板' }).waitFor();
+    await page.getByText('等待审核', { exact: true }).first().waitFor();
+    for (const title of [
+      '请求暂停',
+      '新建工作流',
+      '取消工作流',
+      '执行下一阶段',
+      'Web 控制台',
+      '恢复工作流',
+      '删除工作流',
+    ]) {
+      assert.equal(await btn(title).count(), 0);
+    }
+    await shot('viewer');
+    await page.setViewportSize({ width: 320, height: 740 });
+    await ready('viewer narrow');
+    await shot('viewer-mobile');
+    await btn('断开连接').click();
+    await page.locator('#pair').waitFor();
+    assert.deepEqual(errors, []);
+    console.log('Verified read-only workflow viewer and logout.');
+  } else {
+    await navigate('本地 Codex');
+    await page.locator('[data-session-id]').first().waitFor();
+    if (process.argv[3] === 'delete') await verifyBatches();
+    else await verifyPreview();
+  }
 } catch (e) {
   await shot('failure');
   const message = String(e.message)

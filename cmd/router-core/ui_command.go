@@ -10,7 +10,7 @@ func uiLabel(id string) string {
 	switch {
 	case id == uiBuiltin:
 		return "内置版"
-	case uiIDPattern.MatchString(id):
+	case sha256Pattern.MatchString(id):
 		return id[:12]
 	default:
 		return "无"
@@ -29,7 +29,7 @@ func uiControl(op string) (webReply, bool, error) {
 	}
 	reply, err := webClient(path, op)
 	if err != nil {
-		return webReply{}, false, errors.New("工作台控制通道不可达，请检查 workbench status 后重试 ui reload")
+		return webReply{}, false, errors.New("工作台控制通道不可达，请先运行 workbench status 和 ui status 核对，再重试原操作")
 	}
 	if !uiIDValid(reply.UI) {
 		return webReply{}, true, errors.New("当前工作台不支持界面热加载，请在任务空闲时用新版程序重新启动工作台")
@@ -82,20 +82,24 @@ func applyUI() error {
 	if _, e = loadUI(s.Current); e != nil {
 		return e
 	}
-	fmt.Println("本机登记 ", uiLabel(s.Current))
 	reply, live, err := uiControl("ui-reload")
 	if err != nil {
 		return err
 	}
-	if !live {
-		fmt.Println("工作台未运行，下次启动自动加载。")
-		return nil
-	}
-	if reply.UI != s.Current {
+	if live && reply.UI != s.Current {
 		return errors.New("界面版本在加载期间发生变化，请运行 ui status 核对")
 	}
-	fmt.Println("已热加载，现有页面和终端保持连接。刷新浏览器查看新版，如需配对请重新运行 workbench。")
+	announceUI(s.Current, live)
 	return nil
+}
+
+func announceUI(id string, live bool) {
+	fmt.Println("本机登记 ", uiLabel(id))
+	if !live {
+		fmt.Println("工作台未运行，下次启动自动加载。")
+		return
+	}
+	fmt.Println("已热加载，现有页面和终端保持连接。刷新浏览器查看新版，如需配对请重新运行 workbench。")
 }
 
 func updateUI(root string) error {
@@ -103,10 +107,11 @@ func updateUI(root string) error {
 	if err != nil {
 		return err
 	}
-	if err = installUIBundle(data); err != nil {
+	a, err := parseUIBundle(data)
+	if err != nil {
 		return err
 	}
-	return applyUI()
+	return selectUI(a.id, data, true)
 }
 
 func uiCommand(args []string) error {
@@ -120,15 +125,9 @@ func uiCommand(args []string) error {
 		case "reload":
 			return applyUI()
 		case "rollback":
-			if err := rollbackUI(); err != nil {
-				return err
-			}
-			return applyUI()
+			return selectUI("previous", nil, true)
 		case "builtin":
-			if err := chooseUI(uiBuiltin, nil); err != nil {
-				return err
-			}
-			return applyUI()
+			return selectUI(uiBuiltin, nil, true)
 		}
 	}
 	return commandError(2, "用法：ui [status|reload|rollback|builtin]。安装本机前端构建请使用 update ui。")

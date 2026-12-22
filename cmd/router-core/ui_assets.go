@@ -47,7 +47,6 @@ type uiSelection struct {
 }
 
 var (
-	uiIDPattern      = regexp.MustCompile(`^[a-f0-9]{64}$`)
 	uiScripts        = regexp.MustCompile(`(?is)<script\b[^>]*>(.*?)</script>`)
 	uiExternalScript = regexp.MustCompile(`(?i)<script\b[^>]*\ssrc\s*=`)
 )
@@ -113,28 +112,6 @@ func parseUIBundle(data []byte) (*uiAsset, error) {
 	return uiPage(body, clusterChecksum(data))
 }
 
-func readUIFile(path string, max int64, private bool) ([]byte, error) {
-	bad := errors.New("工作台文件不存在、类型或权限异常")
-	st, err := os.Lstat(path)
-	if err != nil || !st.Mode().IsRegular() || st.Size() > max || st.Mode().Perm()&0022 != 0 || st.Sys().(*syscall.Stat_t).Uid != uint32(os.Getuid()) || private && st.Mode().Perm()&0077 != 0 {
-		return nil, bad
-	}
-	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
-	if err != nil {
-		return nil, bad
-	}
-	defer f.Close()
-	now, err := f.Stat()
-	if err != nil || !os.SameFile(st, now) {
-		return nil, bad
-	}
-	b, err := io.ReadAll(io.LimitReader(f, max+1))
-	if err != nil || int64(len(b)) != st.Size() || int64(len(b)) > max {
-		return nil, bad
-	}
-	return b, nil
-}
-
 func readCheckoutUI(root string) ([]byte, error) {
 	dir := root
 	for _, name := range []string{"", "workbench-ui", "build"} {
@@ -144,7 +121,7 @@ func readCheckoutUI(root string) ([]byte, error) {
 			return nil, errors.New("仅从当前程序所在的可信工作副本加载，请先在 workbench-ui 运行 npm run build 并检查目录权限")
 		}
 	}
-	b, err := readUIFile(filepath.Join(dir, "workbench.ui"), uiBundleLimit, false)
+	b, err := readOwnedFile(filepath.Join(dir, "workbench.ui"), uiBundleLimit, false)
 	if err != nil {
 		return nil, errors.New("未找到安全的本机构建包，请在 workbench-ui 运行 npm run build 并检查文件权限")
 	}
@@ -166,7 +143,7 @@ func uiDirectory(create bool) error {
 	return nil
 }
 
-func uiIDValid(id string) bool { return id == uiBuiltin || uiIDPattern.MatchString(id) }
+func uiIDValid(id string) bool { return id == uiBuiltin || sha256Pattern.MatchString(id) }
 
 func readUISelection() (uiSelection, error) {
 	file := uiStorePath("current.json")
@@ -176,7 +153,7 @@ func readUISelection() (uiSelection, error) {
 	if err := uiDirectory(false); err != nil {
 		return uiSelection{}, err
 	}
-	data, err := readUIFile(file, 1024, true)
+	data, err := readOwnedFile(file, 1024, true)
 	var s uiSelection
 	if err != nil || json.Unmarshal(data, &s) != nil || !uiIDValid(s.Current) || (s.Previous != "" && !uiIDValid(s.Previous)) || s.Current == s.Previous {
 		return uiSelection{}, errors.New("工作台本机登记损坏，请重新执行 update ui 或 ui builtin")
@@ -188,13 +165,13 @@ func loadUI(id string) (*uiAsset, error) {
 	if id == uiBuiltin {
 		return uiPage(resources.Workbench, uiBuiltin)
 	}
-	if !uiIDPattern.MatchString(id) {
+	if !sha256Pattern.MatchString(id) {
 		return nil, errors.New("工作台版本标识无效")
 	}
 	if err := uiDirectory(false); err != nil {
 		return nil, err
 	}
-	data, err := readUIFile(uiStorePath(id+".ui"), uiBundleLimit, true)
+	data, err := readOwnedFile(uiStorePath(id+".ui"), uiBundleLimit, true)
 	if err != nil {
 		return nil, err
 	}
@@ -240,6 +217,12 @@ func installUIBundle(data []byte) error {
 func rollbackUI() error { return chooseUI("previous", nil) }
 
 func chooseUI(id string, data []byte) error {
+	return selectUI(id, data, false)
+}
+
+// The client serializes pin changes. When a workbench is running, only
+// that process can promote a staged selection to the startup pointer.
+func selectUI(id string, data []byte, notify bool) error {
 	if err := uiDirectory(true); err != nil {
 		return err
 	}
@@ -248,6 +231,17 @@ func chooseUI(id string, data []byte) error {
 		return err
 	}
 	defer release()
+	var running webReply
+	var live bool
+	if notify {
+		running, live, err = uiControl("ui-status")
+		if err != nil {
+			return err
+		}
+		if live && !running.CanActivate {
+			return errors.New("当前工作台不支持原子切换，请在空闲时用新版程序重新启动。已保留原登记。")
+		}
+	}
 	old, e := readUISelection()
 	if id == "previous" {
 		if e != nil {
@@ -266,7 +260,18 @@ func chooseUI(id string, data []byte) error {
 	if err != nil {
 		return err
 	}
+	if live && running.UI != previous.id {
+		if a, e := loadUI(running.UI); e == nil {
+			previous = a
+		}
+	}
+	if !uiIDValid(id) {
+		return errors.New("工作台版本标识无效")
+	}
 	if data != nil {
+		if clusterChecksum(data) != id {
+			return errors.New("资源摘要与待安装版本不一致")
+		}
 		if err = atomicWrite(uiStorePath(id+".ui"), data, 0600); err != nil {
 			return err
 		}
@@ -274,23 +279,39 @@ func chooseUI(id string, data []byte) error {
 			return err
 		}
 	}
-	if old.Current == id {
-		return nil
-	}
 	next := uiSelection{Current: id, Previous: previous.id}
 	if next.Previous == id {
 		next.Previous = ""
+		if old.Current == id && old.Previous != "" {
+			if _, err := loadUI(old.Previous); err == nil {
+				next.Previous = old.Previous
+			}
+		}
 	}
 	encoded, err := json.Marshal(next)
 	if err != nil {
 		return err
 	}
-	if err = atomicWrite(uiStorePath("current.json"), encoded, 0600); err != nil {
+	if live {
+		if err = activateRunningUI(next, encoded); err != nil {
+			// Never discard a payload still referenced by a serving or
+			// bootable version, including a commit with a lost response.
+			if data != nil && id != running.UI && id != old.Current && id != old.Previous {
+				if current, e := readUISelection(); e == nil && current.Current != id && current.Previous != id {
+					_ = os.Remove(uiStorePath(id + ".ui"))
+				}
+			}
+			return err
+		}
+	} else if err = atomicWrite(uiStorePath("current.json"), encoded, 0600); err != nil {
 		return err
+	}
+	if notify {
+		announceUI(next.Current, live)
 	}
 	// Retire only formerly pinned versions, after the new pointers are durable.
 	for _, retired := range []string{old.Current, old.Previous} {
-		if uiIDPattern.MatchString(retired) && retired != next.Current && retired != next.Previous {
+		if sha256Pattern.MatchString(retired) && retired != next.Current && retired != next.Previous {
 			path := uiStorePath(retired + ".ui")
 			if owned(path, 0) == nil {
 				_ = os.Remove(path)

@@ -1,6 +1,6 @@
 # Multi-Account Codex Router
 
-在一台机器上管理多个 Codex / ChatGPT 登录账号，同时把 skills、agents、plugins、规则和个人配置统一为一份共享配置。
+在一台机器上管理多个 Codex / ChatGPT 登录账号，可共用 Skills、Agents、Plugins 和规则，也可保留账号自己的配置。
 
 认证、session 和额度仍各自隔离，因此可以在账号额度不足时切换到另一个账号，而不会出现不同账号拥有不同能力配置的问题。
 
@@ -66,7 +66,10 @@ Account management
 | `codex.sh account remove 2` | 移除账号 2 的路由登记和对应默认链接，保留本地认证与会话 |
 | `codex.sh account default 3` | 设置账号 3 为默认账号 |
 | `codex.sh account rename 2 quota-account-b` | 设置账号 2 的本地名称 |
-| `codex.sh account sync-shared` | 同步共享配置 |
+| `codex.sh account sync-shared --preview` | 查看共享配置冲突和确认摘要 |
+| `codex.sh account isolate-models` | 预览旧版共享模型缓存链接 |
+| `codex.sh workbench --read-only` | 用只读码查看任务和工作流 |
+| `codex.sh workflow storage` | 统计本机工作流与任务工作区占用 |
 | `codex.sh config apply` | 补齐缺失的预设文件和链接，保留本机版本 |
 | `codex.sh config status` | 只读检查 preset 文件、受管字段和账号共享链接 |
 | `codex.sh update` | 快进更新程序并预览共享配置差异 |
@@ -177,7 +180,7 @@ codex.sh deck upgrade --apply
 ### 共享 Skills
 
 - `codex.sh skills list [关键词]` 浏览和筛选本机共享目录中的顶层条目。隐藏目录和系统 Skills 不参与管理。
-- `skills check` 检查各登记账号的共享链接。`skills link` 仅补齐缺失链接，遇到现有独立目录或其他链接会保留。`account sync-shared` 同步全部共享配置，影响范围更广。
+- `skills check` 检查各登记账号的共享链接。`skills link` 仅补齐缺失链接，遇到现有独立目录或其他链接会保留。`account sync-shared` 对其他共享项也只补缺失链接。
 - `skills disable NAME` 将条目移到相邻停用目录，`skills enable NAME` 恢复。符号链接只移动链接本身。所有已链接的本机账号都会受影响，其他来源的同名 Skill 可能仍可用。
 - `skills install NAME` 仅链接本仓库自带的 Skill。安装前检查其来源和内容，不覆盖同名项。
 - `skills repair NAME DIR` 将失效链接改到含有 SKILL.md 的同名目录。`skills repair-all DIR` 预览父目录内的同名匹配项，明确加 `--apply` 后才修改。旧链接逐项备份，未匹配项保留。若原盘只是暂时未挂载，建议先恢复挂载。
@@ -294,7 +297,7 @@ codex.sh metrics
 
 ## 共享配置与隔离边界
 
-以下内容位于 `~/.codex-router/shared`，每个账号通过软链接使用同一份：
+以下是可通过链接复用的配置。已有的独立文件可以保留。
 
 - `skills`、`agents`、`plugins`、`rules`
 - `AGENTS.md` 与按需读取的 `RTK.md`
@@ -306,7 +309,9 @@ codex.sh metrics
 - `sessions` 会话记录
 - ChatGPT 套餐、模型权限、工作区权限和额度
 
-同步时遇到同名的本地配置会先创建 `.shared-backup*`，不会静默覆盖。
+日常启动和 `account sync-shared` 保留已有个人文件。先运行 `account sync-shared --preview` 核对差异。确实要把列出的冲突项改为共享时，执行 `account sync-shared --apply DIGEST`，使用刚才预览的摘要。适用的冲突文件会先保存为 `.shared-backup*`。个人 `AGENTS.md` 和指向其他位置的链接保留。首次从个人目录建立共享副本时，只复制普通文件和目录，含有个人链接的原目录继续独立使用。仓库级指令仍由各项目管理。
+
+模型缓存按账号读取。旧安装先运行 `account isolate-models` 核对。确认后追加 `--execute`，只解除指向原共享模型缓存的账号链接，不删除共享文件或复制其他账号的权限数据。
 
 ## 仓库内共享 Skills
 

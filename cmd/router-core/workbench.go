@@ -26,22 +26,23 @@ import (
 const webControl = ".workbench.sock"
 
 type workbench struct {
-	host            string
-	uiMu            sync.RWMutex
-	uiID, uiWarning string
-	html            []byte
-	policy          string
-	mu              sync.Mutex
-	code, token     string
-	until, expires  time.Time
-	attempts        int
-	vault           os.FileInfo
-	plan            *webPlan
-	receipts        []webReceipt
-	projects        map[string]string
-	terminals       []*webTerminal
-	sockets         int
-	stopping        bool
+	host                   string
+	uiMu                   sync.RWMutex
+	uiID, uiWarning        string
+	html                   []byte
+	policy                 string
+	mu                     sync.Mutex
+	code, token            string
+	codeReadOnly, readOnly bool
+	until, expires         time.Time
+	attempts               int
+	vault                  os.FileInfo
+	plan                   *webPlan
+	receipts               []webReceipt
+	projects               map[string]string
+	terminals              []*webTerminal
+	sockets                int
+	stopping               bool
 }
 
 func newWorkbench(host string) (*workbench, error) {
@@ -73,13 +74,15 @@ func (w *workbench) reloadUI() error {
 	return nil
 }
 
-func (w *workbench) issue() string {
+func (w *workbench) issue() string { return w.issueFor(false) }
+func (w *workbench) issueFor(readOnly bool) string {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	n, err := rand.Int(rand.Reader, big.NewInt(1000000))
 	if err != nil {
 		panic(err)
 	}
+	w.codeReadOnly = readOnly
 	w.code = fmt.Sprintf("%06d", n.Int64())
 	w.until = time.Now().Add(2 * time.Minute)
 	w.attempts = 5
@@ -96,6 +99,7 @@ func (w *workbench) pair(code string) string {
 		return ""
 	}
 	w.code = ""
+	w.readOnly = w.codeReadOnly
 	w.forgetPlan()
 	w.projects = nil
 	w.token = randomHex(32)
@@ -103,6 +107,12 @@ func (w *workbench) pair(code string) string {
 	w.vault, _ = os.Lstat(privatePath(".vault.sock"))
 	return w.token
 }
+func (w *workbench) canControl(token string) bool {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return !w.readOnly && token != "" && token == w.token
+}
+
 func (w *workbench) authorized(token string) bool {
 	return w.checkPair(token, true)
 }
@@ -205,7 +215,12 @@ func (w *workbench) ServeHTTP(out http.ResponseWriter, r *http.Request) {
 		out.WriteHeader(204)
 		return
 	}
+	viewer := !w.canControl(token)
 	if r.URL.Path != "/api/v1/state" {
+		if viewer {
+			out.WriteHeader(http.StatusForbidden)
+			return
+		}
 		w.control(out, r, token)
 		return
 	}
@@ -219,7 +234,9 @@ func (w *workbench) ServeHTTP(out http.ResponseWriter, r *http.Request) {
 	receipts := append([]webReceipt{}, w.receipts...)
 	w.mu.Unlock()
 	state, err := workbenchState()
-	if err == nil {
+	if err == nil && viewer {
+		w.viewerState(state)
+	} else if err == nil {
 		state["receipts"] = receipts
 		state["terminals"] = w.terminalList()
 		w.addControls(state)
@@ -295,7 +312,10 @@ func workbenchTaskGroup(phase string, actions []string) string {
 	}
 }
 
-type webReply struct{ URL, Code, UI, Warning, Error string }
+type webReply struct {
+	URL, Code, UI, Warning, Error string
+	CanActivate, ReadOnly         bool
+}
 
 func serveWebControl(ctx context.Context, l net.Listener, w *workbench, stop context.CancelFunc) {
 	for ctx.Err() == nil {
@@ -307,7 +327,13 @@ func serveWebControl(ctx context.Context, l net.Listener, w *workbench, stop con
 		var op string
 		if json.NewDecoder(io.LimitReader(c, 128)).Decode(&op) == nil {
 			reply := webReply{URL: "http://" + w.host}
-			if op == "ui-reload" || op == "ui-status" {
+			if op == "ui-reload" || op == "ui-status" || strings.HasPrefix(op, "ui-activate:") {
+				reply.CanActivate = true
+				if request, ok := strings.CutPrefix(op, "ui-activate:"); ok {
+					if err := w.activateUI(request); err != nil {
+						reply.Error = err.Error()
+					}
+				}
 				if op == "ui-reload" {
 					if err := w.reloadUI(); err != nil {
 						reply.Error = err.Error()
@@ -317,8 +343,9 @@ func serveWebControl(ctx context.Context, l net.Listener, w *workbench, stop con
 				reply.UI, reply.Warning = w.uiID, w.uiWarning
 				w.uiMu.RUnlock()
 			}
-			if op == "open" {
-				reply.Code = w.issue()
+			if op == "open" || op == "open-viewer" {
+				reply.ReadOnly = op == "open-viewer"
+				reply.Code = w.issueFor(reply.ReadOnly)
 			}
 			_ = json.NewEncoder(c).Encode(reply)
 			if op == "stop" {
@@ -354,6 +381,9 @@ func showWeb(reply webReply, open bool) {
 	if reply.Code == "" {
 		return
 	}
+	if reply.ReadOnly {
+		fmt.Println("只读配对 · 仅可查看本机任务和工作流快照")
+	}
 	fmt.Println("一次性配对码（2 分钟内有效）", reply.Code)
 	if open && runtime.GOOS == "darwin" {
 		if exec.Command("/usr/bin/open", reply.URL).Run() != nil {
@@ -366,17 +396,17 @@ func workbenchCommand(args []string) error {
 		return webPlanWorker()
 	}
 	op, open := "open", true
-	if len(args) == 1 {
-		switch args[0] {
-		case "status", "stop":
-			op = args[0]
-		case "--no-open":
+	for _, arg := range args {
+		switch {
+		case len(args) == 1 && (arg == "status" || arg == "stop"):
+			op = arg
+		case arg == "--no-open" && open:
 			open = false
+		case arg == "--read-only" && op == "open":
+			op = "open-viewer"
 		default:
-			return commandError(2, "用法：workbench [--no-open|status|stop]")
+			return commandError(2, "用法：workbench [--read-only] [--no-open] 或 workbench status|stop")
 		}
-	} else if len(args) != 0 {
-		return commandError(2, "用法：workbench [--no-open|status|stop]")
 	}
 	path := privatePath(webControl)
 	if owned(privatePath(""), os.ModeDir) == nil {
@@ -385,11 +415,14 @@ func workbenchCommand(args []string) error {
 				fmt.Println("已请求停止工作台")
 				return nil
 			}
+			if op == "open-viewer" && (!reply.ReadOnly || reply.Code == "") {
+				return errors.New("当前工作台不支持只读配对，请在空闲时用新版程序重新启动工作台")
+			}
 			showWeb(reply, open)
 			return nil
 		}
 	}
-	if op != "open" {
+	if op != "open" && op != "open-viewer" {
 		return errors.New("本机工作台未运行或不可达")
 	}
 	if e := privateRoot(); e != nil {
@@ -434,7 +467,7 @@ func workbenchCommand(args []string) error {
 	srv := &http.Server{Handler: w, ReadTimeout: 5 * time.Second, WriteTimeout: 2 * time.Minute, IdleTimeout: 45 * time.Second, MaxHeaderBytes: 8192}
 	go serveWebControl(ctx, control, w, stop)
 	go func() { <-ctx.Done(); _ = srv.Close() }()
-	showWeb(webReply{URL: "http://" + w.host, Code: w.issue()}, open)
+	showWeb(webReply{URL: "http://" + w.host, Code: w.issueFor(op == "open-viewer"), ReadOnly: op == "open-viewer"}, open)
 	fmt.Println("保持此终端运行 · Ctrl+C 停止 · 重新配对请再次运行 workbench")
 	if e = srv.Serve(listener); e != nil && !errors.Is(e, http.ErrServerClosed) {
 		return e

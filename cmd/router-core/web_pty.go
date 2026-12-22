@@ -245,25 +245,35 @@ func (p *webPTY) resize(cols, rows int) error {
 func (p *webPTY) stopGroup() {
 	p.terminateOnce.Do(func() {
 		pid := p.cmd.Process.Pid
-		if syscall.Kill(-pid, syscall.SIGTERM) != nil {
+		err := syscall.Kill(-pid, syscall.SIGTERM)
+		// A group can already have no signal recipients during terminal
+		// hangup while orphaned children are still being reaped. Wait for
+		// the group to settle even if the initial signal returned ESRCH.
+		// Never escalate a group we could not signal in the first place.
+		if waitWebPTYGroupExit(pid) || err != nil {
 			return
 		}
-		for attempt := 0; attempt < 2; attempt++ {
-			deadline := time.Now().Add(webPTYTerminateWait)
-			for webPTYProcessGroupExists(pid) {
-				if time.Now().After(deadline) {
-					break
-				}
-				time.Sleep(10 * time.Millisecond)
-			}
-			if !webPTYProcessGroupExists(pid) {
-				return
-			}
-			if attempt == 0 {
-				_ = syscall.Kill(-pid, syscall.SIGKILL)
-			}
+		if webPTYProcessGroupExists(pid) {
+			_ = syscall.Kill(-pid, syscall.SIGKILL)
+			waitWebPTYGroupExit(pid)
 		}
 	})
+}
+
+func waitWebPTYGroupExit(pid int) bool {
+	deadline := time.Now().Add(webPTYTerminateWait)
+	absent := false
+	for {
+		exists := webPTYProcessGroupExists(pid)
+		if !exists && absent {
+			return true
+		}
+		if !time.Now().Before(deadline) {
+			return !exists
+		}
+		absent = !exists
+		time.Sleep(10 * time.Millisecond)
+	}
 }
 
 func (p *webPTY) terminate() {
