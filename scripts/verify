@@ -1,7 +1,7 @@
 #!/bin/bash
 set -euo pipefail
 cd "$(dirname "$0")/.."
-for script in codex.sh install.sh update.sh scripts/verify; do bash -n "$script"; done
+for script in codex.sh install.sh update.sh scripts/agent-setup scripts/verify; do bash -n "$script"; done
 git diff --check
 git diff --cached --check
 [[ $# -le 1 ]] || { printf 'Usage: scripts/verify [quick|full|release]\n' >&2; exit 2; }
@@ -11,7 +11,22 @@ case "$level" in
   *) exit 2 ;;
 esac
 command -v go >/dev/null 2>&1 || { printf 'Go 1.24 or newer is required for verification.\n' >&2; exit 1; }
-CGO_ENABLED=0 GOTOOLCHAIN=local go test ./...
+if [[ "${ROUTER_NODE_SANDBOX:-}" == 1 ]]; then
+  [[ "$level" != release ]] || { echo 'Release checks require the controller' >&2; exit 1; }
+  export GOMODCACHE="$PWD/.git/router-verify-mod"
+  [[ -d .git && ! -L .git && ! -L "$GOMODCACHE" && -f "$GOMODCACHE/.router-ready" ]] ||
+    { echo 'Run scripts/agent-setup in a fresh node checkout first' >&2; exit 1; }
+  trap 'rm -rf -- "$GOMODCACHE"' EXIT
+  export GOTOOLCHAIN=local GOPROXY=off CGO_ENABLED=0
+  go mod verify
+  # Compile the complete test binary. Only the controller can start listeners,
+  # create system-wide temporary directories and run nested sandbox tests.
+  portable='^Test(ClusterPlan|NodeBuild|NodeCodex|NodeFailure|NodeUsage|WebProgress|FlowProgress(Events|Parses)|FlowFailureCapture|WebFailure|WorkflowSummary|WorkflowCriteriaEvidence|RouterHelp|ClassifyHelp|WebModel|PythonAndUV)'
+  echo 'Node checks only. Controller release verification is required.'
+  go test -mod=readonly -count=1 -run "$portable" ./...
+else
+  CGO_ENABLED=0 GOTOOLCHAIN=local go test ./...
+fi
 if [[ "$level" != quick ]]; then
   CGO_ENABLED=0 GOTOOLCHAIN=local go vet ./...
   unformatted="$(gofmt -l resources.go cmd/router-core)"
