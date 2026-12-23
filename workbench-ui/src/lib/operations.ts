@@ -170,6 +170,7 @@ export type Workflow = {
   storageBytes?: number;
   imported?: boolean;
   compatible: boolean;
+  upgradePendingFinal?: boolean;
   final?: {
     phase: string;
     reason?: string;

@@ -414,6 +414,10 @@ func workflowView(w *workflow) M {
 	}
 	m["reason"] = webFleetSafeText(w.Reason, 200)
 	m["compatible"] = w.Release == workflowLocalRelease()
+	if w.waitingForJointUpgrade() && w.Release != workflowLocalRelease() {
+		m["upgradePendingFinal"] = true
+		m["reason"] = "程序已更新，请先升级工作流，再恢复组合验证和本机终审"
+	}
 	return m
 }
 func (w *workbench) workflowState(state M) {

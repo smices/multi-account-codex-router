@@ -21,6 +21,26 @@ func workflowControlDigest(w *workflow) string {
 	return clusterChecksum(b)
 }
 
+// At this boundary the pair holds an approved bundle while the controller
+// is waiting for its first review of that exact candidate. Reuse the pair's
+// step only, never carry a controller approval across a release change.
+func (w *workflow) jointUpgradeCandidate() bool {
+	if !w.Spec.Joint || w.Spec.Executor != "fleet" || len(w.Jobs) != 1 || w.Verified <= 0 || w.Imported || w.Pending != "" {
+		return false
+	}
+	j := w.Jobs[0]
+	return j.Phase == "passed" && j.SHA == w.SHA && j.Parent == w.Base &&
+		j.Developer == w.Spec.Developer && j.Reviewer == w.Spec.Reviewer &&
+		gitRevision.MatchString(w.SHA) && sha256Pattern.MatchString(w.Checksum)
+}
+
+func (w *workflow) waitingForJointUpgrade() bool {
+	f := w.Final
+	return w.Phase == "final_pending" && f != nil && f.Phase == w.Phase &&
+		f.Started == 0 && f.Ended == 0 && !f.Returning && f.SHA == w.SHA &&
+		f.Checksum == w.Checksum && w.jointUpgradeCandidate()
+}
+
 func workflowTransition(w *workflow, action string) error {
 	if w.Pending != "" {
 		return errors.New("已有操作等待本轮结束，请稍后刷新")
@@ -36,7 +56,7 @@ func workflowTransition(w *workflow, action string) error {
 	case "delete":
 		ok = w.Phase == "final_blocked" || w.Phase == "passed" || w.Phase == "cancelled" || w.Phase == "blocked"
 	case "upgrade":
-		ok = w.Release != clusterRelease() && (w.Phase == "queued" || w.Phase == "waiting" || w.Phase == "blocked" || w.Phase == "paused")
+		ok = w.Release != clusterRelease() && (w.Phase == "queued" || w.Phase == "waiting" || w.Phase == "blocked" || w.Phase == "paused" || w.waitingForJointUpgrade())
 	}
 	if !ok {
 		return errors.New("当前状态不能执行此操作，请刷新状态并核对程序版本")
@@ -151,7 +171,12 @@ func (s workflowStore) change(id, action, identity, version string) (*workflow, 
 	if w.identity() != identity || workflowControlDigest(w) != version {
 		return nil, errors.New("工作流已变化，请刷新后重新预览")
 	}
-	if err = workflowTransition(w, action); err != nil {
+	if action == "upgrade" && s.pair != nil && w.Phase == "passed" && w.Release != clusterRelease() && w.Final == nil && w.jointUpgradeCandidate() {
+		// Only a matching controller receipt may reopen a completed pair.
+		if _, err = workflowBundle(s.folder(id), "result", w.Checksum); err != nil {
+			return nil, err
+		}
+	} else if err = workflowTransition(w, action); err != nil {
 		return nil, err
 	}
 	if busy {
@@ -207,6 +232,9 @@ func workflowChangePlan(w *workflow, action string) (string, func() (string, err
 	}[action]
 	if action == "cancel" && w.Phase == "unconfirmed" {
 		desc = "先按原编号核对常驻节点。尚未收到时撤销派单并释放本机暂存包。已经接收时只同步进度，请核对后再确认取消。无法连接时保留原记录。"
+	}
+	if action == "upgrade" && w.waitingForJointUpgrade() {
+		desc += " 保留双机已审核的提交，恢复后重新运行组合验证，再由本机终审。"
 	}
 	if action == "resume" && w.Legacy {
 		desc += " 将在临时副本检出旧候选并重新运行快速与完整验证，检查依赖环境；验证失败时继续暂停。"
@@ -273,7 +301,7 @@ func (s workflowStore) changeRemote(w *workflow, action, version string) (*workf
 			current.finalStatus("cancelled", "已停止本机终审")
 			return current, s.save(current)
 		}
-		if action == "delete" {
+		if action == "delete" || action == "upgrade" && current.waitingForJointUpgrade() {
 			// The pair still holds the approved candidate, without controller-local evidence.
 			remote := *current
 			remote.Phase, remote.Reason, remote.Final = "passed", "", nil

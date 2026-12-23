@@ -154,6 +154,56 @@ esac
 			t.Fatal("bypassed final")
 		}
 	}
+	// A controller update while waiting for resources must not strand the
+	// only reviewed candidate or silently bypass local review.
+	first.Release = strings.Repeat("a", 64)
+	wfCheck(t, remote.save(first))
+	pending.Release, pending.Updated = first.Release, first.Updated
+	pending.finalStatus("final_pending", "等待内存压力下降")
+	wfCheck(t, local.save(pending))
+	if workflowView(pending)["upgradePendingFinal"] != true {
+		t.Fatal("missing upgrade action")
+	}
+	for _, change := range []func(*jointFinal){
+		func(f *jointFinal) { f.Started = 1 },
+		func(f *jointFinal) { f.Returning = true },
+		func(f *jointFinal) { f.Checksum = "changed" },
+	} {
+		bad, final := *pending, *pending.Final
+		change(&final)
+		bad.Final = &final
+		if workflowTransition(&bad, "upgrade") == nil {
+			t.Fatal("allowed upgrade with an unconfirmed review, return or candidate")
+		}
+	}
+	// Reject a damaged result even though the source and step are valid.
+	result := filepath.Join(remote.folder(w.ID), "result.bundle")
+	body, e := os.ReadFile(result)
+	wfCheck(t, e)
+	wfCheck(t, os.WriteFile(result, []byte("invalid"), 0600))
+	_, upgrade, e := workflowControlPlan("workflow-upgrade", w.ID, 0)
+	wfCheck(t, e)
+	if _, e = upgrade(); e == nil {
+		t.Fatal("upgrade ignored invalid joint result")
+	}
+	wfCheck(t, os.WriteFile(result, body, 0600))
+	controlTest(t, w.ID, "upgrade")
+	paused, e := local.read(w.ID)
+	wfCheck(t, e)
+	if paused.Phase != "paused" || paused.Release != clusterRelease() || paused.Jobs[0].SHA != first.SHA || paused.Final != nil || paused.Verified != 0 {
+		t.Fatal("upgrade lost reviewed step, retained verification or restarted automatically")
+	}
+	controlTest(t, w.ID, "resume")
+	rechecked := advance()
+	if rechecked.SHA != first.SHA || len(rechecked.Jobs[0].Attempts) != len(first.Jobs[0].Attempts) {
+		t.Fatal("upgrade changed the candidate or repeated a model call")
+	}
+	wfCheck(t, workflowRefresh(w.ID))
+	pending, e = local.read(w.ID)
+	wfCheck(t, e)
+	if pending.Phase != "final_pending" || pending.Final == nil || pending.jointApproved() {
+		t.Fatal("resumed candidate bypassed controller")
+	}
 	pending.finalStatus("final_running", "interrupted")
 	wfCheck(t, local.save(pending))
 	wfCheck(t, local.runJointFinal(w.ID))

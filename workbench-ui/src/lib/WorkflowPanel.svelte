@@ -125,7 +125,8 @@
     !data.readOnly &&
       !!active &&
       !active.compatible &&
-      !['running', 'final_pending', 'final_running', 'final_blocked', 'unconfirmed', 'passed', 'cancelled'].includes(active.phase),
+      (active.upgradePendingFinal ||
+        ['queued', 'waiting', 'paused', 'blocked'].includes(active.phase)),
   );
   const summary = (w: Workflow) =>
     w.jobs.filter((j) => j.phase === 'passed').length + ' / ' + w.jobs.length;
