@@ -11,7 +11,7 @@ import (
 // Only display known labels. Remote records may contain arbitrary text.
 func workflowSummaryLabel(value string) string {
 	switch value {
-	case "queued", "running", "waiting", "candidate", "passed", "blocked", "skipped",
+	case "final_pending", "final_running", "final_blocked", "queued", "running", "waiting", "candidate", "passed", "blocked", "skipped",
 		"paused", "cancelled", "unconfirmed", "failed", "interrupted":
 		return value
 	case "develop":
@@ -50,6 +50,26 @@ func workflowSummary(w *workflow) string {
 		kind = "离线演练（未调用 Codex）"
 	}
 	fmt.Fprintf(&out, "%s %s · %s · %s\n", kind, w.ID, w.Spec.Executor, workflowSummaryLabel(w.Phase))
+	if w.Spec.Joint {
+		for _, repo := range w.Spec.Plan.Repos {
+			fmt.Fprintf(&out, "  %s · %.12s · %s\n", webFleetSafeText(repo.Name, 100), repo.Base, webFleetSafeText(repo.Verify, 100))
+		}
+		if w.Final != nil {
+			fmt.Fprintf(&out, "本机终审 · 第 %d 轮 · %s · %s\n", w.Final.Round, workflowSummaryLabel(w.Phase), webFleetSafeText(w.Final.Reason, 140))
+			for _, r := range w.Spec.Plan.Repos {
+				if n := w.Final.Files[r.Name]; n > 0 {
+					fmt.Fprintf(&out, "  %s · %d 个文件", webFleetSafeText(r.Name, 100), n)
+					if tip := w.Final.Branches[r.Name]; gitRevision.MatchString(tip) {
+						fmt.Fprintf(&out, " · 候选 %.12s", tip)
+					}
+					fmt.Fprintln(&out)
+				}
+			}
+			for _, msg := range w.Final.Feedback {
+				fmt.Fprintln(&out, "  ", webFleetSafeText(msg, 180))
+			}
+		}
+	}
 	for i, j := range w.Jobs {
 		dev := workflowSummaryRole(cmp.Or(j.Developer, w.Spec.Developer), cmp.Or(j.Dev, w.Spec.Dev), w.Spec)
 		if w.Spec.Mode == "audit" {

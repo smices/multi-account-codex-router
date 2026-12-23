@@ -354,6 +354,13 @@ try {
     assert.equal(await view.locator('.entries li').count(), count);
     assert.deepEqual(errors, []);
     console.log('Verified real WebSocket output, independent review and replay.');
+  } else if (process.argv[3] === 'joint') {
+    if (!process.env.ROUTER_JOINT_FIXTURE)
+      throw Error('Set ROUTER_JOINT_FIXTURE to the aggregate project fixture path');
+    await navigate('工作流');
+    const { verifyJoint } = await import('./accept-joint.mjs');
+    await verifyJoint({ page, btn, open, response, assert });
+    assert.deepEqual(errors, []);
   } else if (process.argv[3] === 'viewer') {
     await page.getByRole('heading', { name: '工作流看板' }).waitFor();
     await page.getByText('等待审核', { exact: true }).first().waitFor();
@@ -383,7 +390,7 @@ try {
     else await verifyPreview();
   }
 } catch (e) {
-  await shot('failure');
+  if (process.argv[3] !== 'joint') await shot('failure');
   const message = String(e.message)
     .replaceAll(process.env.ROUTER_TEST_CODE, '[test]')
     .replaceAll(process.env.HOME, '[test]')

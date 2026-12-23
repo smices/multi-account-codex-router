@@ -589,6 +589,18 @@ func localCommand(a []string) error {
 	case "machines":
 		return machineSelector()
 	case "serve", "once":
+		// The service runs from its private copy without the controller launcher.
+		// Match the optional controller Git used by workflow and workbench.
+		root := dataPath("cluster", "git-runtime")
+		if st, e := os.Lstat(root); e == nil && st.Mode()&os.ModeSymlink != 0 {
+			bin := filepath.Join(root, "bin")
+			helpers := filepath.Join(root, "libexec", "git-core")
+			if file, err := os.Stat(filepath.Join(bin, "git")); err == nil && file.Mode().IsRegular() && file.Mode()&0111 != 0 && existsEntry(helpers) {
+				if e = os.Setenv("PATH", bin+":"+helpers+":"+os.Getenv("PATH")); e != nil {
+					return e
+				}
+			}
+		}
 		return serveLocal(a[0] == "once")
 	case "refresh":
 		if len(a) != 1 {

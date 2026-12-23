@@ -89,7 +89,10 @@ func (w *workbench) projectFromDirectory(path string) (M, error) {
 	}
 	root, err := gitAt(dir, "rev-parse", "--show-toplevel")
 	if err != nil || root == "" || !filepath.IsAbs(root) || strings.ContainsAny(root, "\r\n") {
-		return nil, errors.New("请选择已有的 Git 仓库或仓库内的子目录")
+		if p, e := jointInventory(dir); e == nil && p.Aggregate && len(p.Repos) > 0 {
+			return M{"id": w.rememberProject(dir), "name": cleanUI(filepath.Base(dir)), "aggregate": true}, nil
+		}
+		return nil, errors.New("请选择 Git 仓库或含有独立 Git 仓库的聚合目录")
 	}
 	return M{"id": w.rememberProject(root), "name": cleanUI(filepath.Base(root))}, nil
 }
@@ -118,7 +121,7 @@ func (w *workbench) addControls(state M) {
 	defer w.mu.Unlock()
 	projects := []M{}
 	for id, root := range w.projects {
-		projects = append(projects, M{"id": id, "name": cleanUI(filepath.Base(root))})
+		projects = append(projects, M{"id": id, "name": cleanUI(filepath.Base(root)), "aggregate": !existsEntry(filepath.Join(root, ".git"))})
 	}
 	sort.Slice(projects, func(i, j int) bool { return str(projects[i]["id"]) < str(projects[j]["id"]) })
 	state["projects"] = projects
@@ -221,10 +224,13 @@ func (w *workbench) prepare(token string, r webRequest) (*webPlan, string, error
 			p.until = time.Now().Add(2 * time.Minute)
 			return p, summary, nil
 		}
-		if top, err := gitAt(root, "rev-parse", "--show-toplevel"); err != nil || top != root {
+		if top, err := gitAt(root, "rev-parse", "--show-toplevel"); (err != nil || top != root) && !(strings.HasPrefix(r.Action, "workflow-") && (r.Action != "workflow-submit" || r.Workflow.Joint) && !existsEntry(filepath.Join(root, ".git"))) {
 			return nil, "", errors.New("项目目录已变化或不可访问，请重新选择")
 		}
 		start, _ := repoTop()
+		if start == "" && strings.HasPrefix(r.Action, "workflow-") {
+			start, _ = workflowRoot(true)
+		}
 		if r.Task != "" {
 			prefix, key, ok := strings.Cut(r.Task, "-")
 			want := digest(root)[:6]
@@ -410,6 +416,22 @@ func (w *workbench) control(out http.ResponseWriter, r *http.Request, token stri
 			return
 		}
 		answer, e = webDirectories(req.Target)
+	case "/api/v1/joint-discover":
+		var req struct {
+			Project string `json:"project"`
+		}
+		if webRead(r, out, &req) != nil {
+			out.WriteHeader(400)
+			return
+		}
+		w.mu.Lock()
+		root := w.projects[req.Project]
+		w.mu.Unlock()
+		if root == "" || !isUnlocked() {
+			out.WriteHeader(403)
+			return
+		}
+		answer, e = jointInventory(root)
 	case "/api/v1/project":
 		var req struct {
 			Path string `json:"path"`

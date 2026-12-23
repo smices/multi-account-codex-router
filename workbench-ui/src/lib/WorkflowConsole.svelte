@@ -58,6 +58,7 @@
     review: '审核',
     audit: '审计',
     integrate: '联合验收',
+    final: '本机终审',
   };
   const kindLabels: Record<string, string> = {
     status: '状态',

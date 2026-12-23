@@ -1,0 +1,155 @@
+package main
+
+import (
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+)
+
+func workflowRoot(joint bool) (string, error) {
+	if !joint {
+		return repoTop()
+	}
+	dir, e := os.Getwd()
+	if e != nil {
+		return "", e
+	}
+	dir, e = filepath.EvalSymlinks(dir)
+	if e != nil {
+		return "", e
+	}
+	if top, err := nodeGitText(dir, "rev-parse", "--show-toplevel"); err == nil && top != "" {
+		return top, nil
+	}
+	return dir, nil
+}
+
+func (w *workflow) validateJointSource() error {
+	if w.Spec.Plan == nil {
+		return errors.New("联合开发缺少仓库清单")
+	}
+	plan, err := discoverJoint(w.Root, w.Spec.Selected)
+	if err != nil {
+		return err
+	}
+	if mustJSON(plan) != mustJSON(w.Spec.Plan) {
+		return errors.New("仓库、链接目标、基准或验证方式已变化，请重新预览联合开发")
+	}
+	return nil
+}
+
+// The browser and CLI may choose names. Only the controller resolves the
+// repositories, verification entry points and revisions in the approval.
+func submitJoint(spec workflowSpec, submission workflowSubmission) (string, func() (string, error), error) {
+	if spec.Plan != nil {
+		return "", nil, errors.New("联合开发清单只能由本机生成")
+	}
+	if spec.Executor == "" {
+		spec.Executor = "fleet"
+	}
+	if spec.Mode == "" {
+		spec.Mode = "parallel"
+	}
+	if spec.Limit == 0 {
+		spec.Limit = 1
+	}
+	if spec.Developer == "" && spec.Reviewer == "" {
+		names, e := registeredNames()
+		if e != nil || len(names) != 2 {
+			return "", nil, errors.New("联合开发需要两台已登记的执行节点")
+		}
+		spec.Developer, spec.Reviewer = names[0], names[1]
+	}
+	root, e := workflowRoot(true)
+	if e != nil {
+		return "", nil, e
+	}
+	plan, e := discoverJoint(root, spec.Selected)
+	if e != nil {
+		return "", nil, e
+	}
+	spec.Plan = plan
+	if e = spec.normalize(); e != nil {
+		return "", nil, e
+	}
+	binding, e := workflowBinding(spec)
+	if e != nil {
+		return "", nil, e
+	}
+	pin := digest(mustJSON(plan))
+	id, e := submission.bind(root, pin, binding, spec)
+	if e != nil {
+		return "", nil, e
+	}
+	var text strings.Builder
+	kind := "单仓库"
+	if plan.Aggregate {
+		kind = "聚合项目"
+	}
+	fmt.Fprintf(&text, "联合开发 · %s · %s\n%s 开发 → %s 独立审核 → 本机完整验证和 Codex 终审\n", kind, id, spec.Developer, spec.Reviewer)
+	for _, r := range plan.Repos {
+		role := "可修改"
+		if r.ReadOnly {
+			role = "只读依赖"
+			if r.Verify == "" {
+				r.Verify = "由使用方验证"
+			}
+		}
+		fmt.Fprintf(&text, "%s · %s · %.12s · %s\n", r.Name, role, r.Base, r.Verify)
+		if len(r.Omitted) > 0 {
+			fmt.Fprintf(&text, "  不传送本机技能链接 %s\n", strings.Join(r.Omitted, "、"))
+		}
+		for _, m := range r.Modules {
+			fmt.Fprintf(&text, "  只读子模块 %s · %.12s\n", m.Name, m.Base)
+		}
+	}
+	fmt.Fprintln(&text, webFleetSafeText(spec.Steps[0].Goal, 1000))
+	for _, c := range spec.Steps[0].Criteria {
+		fmt.Fprintln(&text, "·", webFleetSafeText(c, 500))
+	}
+	text.WriteString("确认后向两台节点发送上列仓库的已提交快照和任务要求。准备依赖、执行项目脚本并调用模型，模型可能收到项目内容。审核和终审各最多自动退回两次。终审通过后仍须单独接收候选分支，不自动合并或推送。")
+	return text.String(), func() (string, error) {
+		if !isUnlocked() {
+			return "", errLocked
+		}
+		if b, e := workflowBinding(spec); e != nil || b != binding {
+			return "", errors.New("调度节点已变化，请重新预览")
+		}
+		if dir, err := workflowRoot(true); err != nil || dir != root {
+			return "", errors.New("项目目录已变化，请重新预览")
+		}
+		w := &workflow{Root: root, Spec: spec}
+		if err := w.validateJointSource(); err != nil {
+			return "", err
+		}
+		base, body, err := jointSource(root, plan)
+		if err != nil {
+			return "", err
+		}
+		if err = w.validateJointSource(); err != nil {
+			return "", err
+		}
+		release, prior, err := submission.reserve(id, root, base, binding, spec)
+		if err != nil || prior != "" {
+			return prior, err
+		}
+		defer release()
+		w = newWorkflow(id, root, binding, base, spec, body)
+		if err = (workflowStore{}).dispatch(w, body); err != nil {
+			return "", err
+		}
+		return "联合开发 " + id + " 已交给双机。请保持本机调度器可在解锁后执行终审。", nil
+	}, nil
+}
+
+func jointInstructions(p *jointPlan) string {
+	var names []string
+	for _, r := range p.Repos {
+		if !r.ReadOnly {
+			names = append(names, r.Name)
+		}
+	}
+	return "这是同一份跨仓库快照。只可修改以下目录中的业务代码和测试：" + strings.Join(names, "、") + "。其他仓库与验证入口只读。核对跨仓库接口和调用方兼容性。不要再次派单。\n"
+}

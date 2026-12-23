@@ -111,7 +111,7 @@ export type Task = {
   advice: string;
   actions: string[] | null;
 };
-export type Project = { id: string; name: string };
+export type Project = { id: string; name: string; aggregate?: boolean };
 export type Receipt = {
   id: string;
   action: string;
@@ -170,11 +170,39 @@ export type Workflow = {
   storageBytes?: number;
   imported?: boolean;
   compatible: boolean;
+  final?: {
+    phase: string;
+    reason?: string;
+    sha?: string;
+    round?: number;
+    tokens?: number;
+    branches?: Record<string, string>;
+    files?: Record<string, number>;
+    started?: number;
+    ended?: number;
+    checks?: WorkflowCheck[];
+    feedback?: string[];
+  };
   spec: {
     executor: string;
     mode: string;
     limit: number;
-    offline: boolean;
+    offline?: boolean;
+    joint?: boolean;
+    developer?: string;
+    reviewer?: string;
+    plan?: {
+      aggregate: boolean;
+      repos: {
+        name: string;
+        base: string;
+        verify: string;
+        readOnly: boolean;
+        problem?: string;
+        omitted?: string[];
+    modules?: { name: string; base: string }[];
+      }[];
+    };
     steps: { goal: string; needs?: number[]; criteria?: string[] }[];
   };
   jobs: WorkflowJob[];

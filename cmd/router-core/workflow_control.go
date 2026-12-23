@@ -32,9 +32,9 @@ func workflowTransition(w *workflow, action string) error {
 	case "resume":
 		ok = w.Phase == "paused" && w.Release == clusterRelease()
 	case "cancel":
-		ok = w.active() || w.Phase == "paused" || w.Phase == "blocked" || w.Phase == "unconfirmed" && w.Spec.Executor == "fleet"
+		ok = w.Final != nil && (w.Phase == "final_pending" || w.Phase == "final_blocked") || w.active() || w.Phase == "paused" || w.Phase == "blocked" || w.Phase == "unconfirmed" && w.Spec.Executor == "fleet"
 	case "delete":
-		ok = w.Phase == "passed" || w.Phase == "cancelled" || w.Phase == "blocked"
+		ok = w.Phase == "final_blocked" || w.Phase == "passed" || w.Phase == "cancelled" || w.Phase == "blocked"
 	case "upgrade":
 		ok = w.Release != clusterRelease() && (w.Phase == "queued" || w.Phase == "waiting" || w.Phase == "blocked" || w.Phase == "paused")
 	}
@@ -268,6 +268,18 @@ func (s workflowStore) changeRemote(w *workflow, action, version string) (*workf
 	if e != nil || workflowControlDigest(current) != version {
 		return nil, errors.New("工作流已变化，请刷新后重新预览")
 	}
+	if current.Final != nil {
+		if action == "cancel" {
+			current.finalStatus("cancelled", "已停止本机终审")
+			return current, s.save(current)
+		}
+		if action == "delete" {
+			// The pair still holds the approved candidate, without controller-local evidence.
+			remote := *current
+			remote.Phase, remote.Reason, remote.Final = "passed", "", nil
+			version = workflowControlDigest(&remote)
+		}
+	}
 	withdraw := w.Phase == "unconfirmed" && action == "cancel"
 	reply, b, e := fleetRemote("workflow-control", M{"id": w.ID, "identity": w.identity(), "version": version, "action": action, "withdraw": withdraw, "release": clusterRelease(), "from": w.Release}, nil)
 	if e != nil {
@@ -296,9 +308,10 @@ func (s workflowStore) changeRemote(w *workflow, action, version string) (*workf
 	if e != nil || remote.identity() != expected.identity() || remote.ConsoleKey != current.ConsoleKey {
 		return nil, errors.New("节点操作回执不匹配")
 	}
-	remote.consoleSecret = current.consoleSecret
-	remote.Root, remote.Binding, remote.Imported = current.Root, current.Binding, current.Imported
-	return remote, s.acknowledge(remote)
+	if err := current.attachRemote(remote); err != nil {
+		return nil, err
+	}
+	return current, s.acknowledge(current)
 }
 
 func (s workflowStore) controlRPC(id string, req M) (M, []byte, error) {

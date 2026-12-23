@@ -191,7 +191,7 @@ func (w *workbench) ServeHTTP(out http.ResponseWriter, r *http.Request) {
 		return
 	}
 	switch r.URL.Path {
-	case "/api/v1/state", "/api/v1/logout", "/api/v1/preview", "/api/v1/workflow-refresh", "/api/v1/confirm", "/api/v1/fleet", "/api/v1/hapi", "/api/v1/pick", "/api/v1/project", "/api/v1/codex", "/api/v1/codex-console", "/api/v1/codex-git", "/api/v1/codex-models", "/api/v1/directories":
+	case "/api/v1/state", "/api/v1/logout", "/api/v1/preview", "/api/v1/workflow-refresh", "/api/v1/confirm", "/api/v1/fleet", "/api/v1/hapi", "/api/v1/pick", "/api/v1/project", "/api/v1/joint-discover", "/api/v1/codex", "/api/v1/codex-console", "/api/v1/codex-git", "/api/v1/codex-models", "/api/v1/directories":
 	default:
 		out.WriteHeader(404)
 		return

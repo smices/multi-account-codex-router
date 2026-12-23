@@ -19,6 +19,9 @@ type workflowStep struct {
 	Criteria []string `json:"criteria,omitempty"`
 }
 type workflowSpec struct {
+	Joint            bool           `json:"joint,omitempty"`
+	Selected         []string       `json:"selected,omitempty"`
+	Plan             *jointPlan     `json:"plan,omitempty"`
 	Rotate           bool           `json:"rotate,omitempty"`
 	Inspection       bool           `json:"inspection,omitempty"`
 	InspectionOrigin string         `json:"inspectionOrigin,omitempty"`
@@ -35,6 +38,14 @@ type workflowSpec struct {
 }
 
 func (s *workflowSpec) normalize() error {
+	if !s.Joint && (s.Plan != nil || len(s.Selected) > 0) {
+		return errors.New("只有联合开发可选择仓库")
+	}
+	if s.Joint {
+		if s.Executor != "fleet" || len(s.Steps) != 1 || s.Mode != "parallel" || s.Limit != 1 || s.Inspection || s.Rotate || s.Offline || s.Developer == "" || s.Reviewer == "" || s.Plan == nil || len(s.Plan.Repos) == 0 {
+			return errors.New("联合开发需要双机固定分工、单项目标和已确认的仓库清单")
+		}
+	}
 	if s.Rotate && (s.Executor != "fleet" || s.Developer == "" || s.Reviewer == "" || len(s.Steps) < 2) {
 		return errors.New("轮换角色需要两台指定节点和至少两步任务")
 	}
@@ -162,29 +173,33 @@ type workflowEvent struct {
 	CodexEndedMs   int64             `json:"codexEndedMs,omitempty"`
 }
 type workflowJob struct {
-	Findings  []workflowFinding `json:"findings,omitempty"`
-	Checks    []workflowCheck   `json:"checks,omitempty"`
-	Phase     string            `json:"phase"`
-	Parent    string            `json:"parent,omitempty"`
-	Source    string            `json:"source,omitempty"`
-	SHA       string            `json:"sha,omitempty"`
-	Checksum  string            `json:"checksum,omitempty"`
-	Deps      string            `json:"deps,omitempty"`
-	Dev       int               `json:"dev,omitempty"`
-	Review    int               `json:"review,omitempty"`
-	Developer string            `json:"developer,omitempty"`
-	Reviewer  string            `json:"reviewer,omitempty"`
-	Tokens    int               `json:"tokens,omitempty"`
-	Attempts  []workflowEvent   `json:"attempts,omitempty"`
-	Reason    string            `json:"reason,omitempty"`
-	Failures  int               `json:"failures,omitempty"`
-	Receipt   string            `json:"receipt,omitempty"`
-	Revise    bool              `json:"revise,omitempty"`
-	Feedback  []string          `json:"feedback,omitempty"`
+	ReviewReturns int               `json:"reviewReturns,omitempty"`
+	FinalReturns  int               `json:"finalReturns,omitempty"`
+	Findings      []workflowFinding `json:"findings,omitempty"`
+	Checks        []workflowCheck   `json:"checks,omitempty"`
+	Phase         string            `json:"phase"`
+	Parent        string            `json:"parent,omitempty"`
+	Source        string            `json:"source,omitempty"`
+	SHA           string            `json:"sha,omitempty"`
+	Checksum      string            `json:"checksum,omitempty"`
+	Deps          string            `json:"deps,omitempty"`
+	Dev           int               `json:"dev,omitempty"`
+	Review        int               `json:"review,omitempty"`
+	Developer     string            `json:"developer,omitempty"`
+	Reviewer      string            `json:"reviewer,omitempty"`
+	Tokens        int               `json:"tokens,omitempty"`
+	Attempts      []workflowEvent   `json:"attempts,omitempty"`
+	Reason        string            `json:"reason,omitempty"`
+	Failures      int               `json:"failures,omitempty"`
+	Receipt       string            `json:"receipt,omitempty"`
+	Revise        bool              `json:"revise,omitempty"`
+	Feedback      []string          `json:"feedback,omitempty"`
 }
 type workflow struct {
-	ConsoleKey    string `json:"consoleKey,omitempty"`
-	ConsoleLost   bool   `json:"consoleLost,omitempty"`
+	JointSeq      int64       `json:"jointSeq,omitempty"`
+	Final         *jointFinal `json:"final,omitempty"`
+	ConsoleKey    string      `json:"consoleKey,omitempty"`
+	ConsoleLost   bool        `json:"consoleLost,omitempty"`
 	consoleSecret string
 	Withdrawn     bool          `json:"withdrawn,omitempty"`
 	Legacy        bool          `json:"legacy,omitempty"`

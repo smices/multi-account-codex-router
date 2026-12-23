@@ -29,6 +29,9 @@ func checkWorkflowProject(root, head string) error {
 // A monitor takes its baseline from the selected remote branch. The
 // controller's checkout may be at a different commit or on another branch.
 func (w *workflow) checkProjectSource() error {
+	if w.Spec.Joint {
+		return w.validateJointSource()
+	}
 	if !w.Spec.Inspection {
 		return checkWorkflowProject(w.Root, w.Base)
 	}
@@ -52,6 +55,9 @@ func workflowSubmitPlanAs(spec workflowSpec, submission workflowSubmission) (str
 	}
 	if !isUnlocked() {
 		return "", nil, errLocked
+	}
+	if spec.Joint {
+		return submitJoint(spec, submission)
 	}
 	root, e := repoTop()
 	if e != nil {
@@ -175,7 +181,7 @@ func workflowControlPlan(action, id string, step int) (string, func() (string, e
 	if e != nil {
 		return "", nil, errors.New("工作流不存在，请刷新")
 	}
-	if top, e := repoTop(); e != nil || w.Root != top {
+	if top, e := workflowRoot(w.Spec.Joint); e != nil || w.Root != top {
 		return "", nil, errors.New("请在原项目处理此工作流")
 	}
 	if op := strings.TrimPrefix(action, "workflow-"); workflowActions[op] != "" {
@@ -194,6 +200,10 @@ func workflowControlPlan(action, id string, step int) (string, func() (string, e
 		}
 		summary += "使用原编号、基准和任务内容补送。常驻队列已有相同记录时只取回执。"
 	case "workflow-retry":
+		if w.Spec.Joint && w.Final != nil && w.Phase == "final_blocked" && w.Release == clusterRelease() {
+			summary += "按已确认的候选版本重试本机终审或继续退回整改。"
+			break
+		}
 		if w.Phase != "blocked" || w.Release != clusterRelease() {
 			return "", nil, errors.New("仅能重试同版本的阻塞任务，请核对版本与当前状态")
 		}
@@ -204,6 +214,9 @@ func workflowControlPlan(action, id string, step int) (string, func() (string, e
 			}
 		}
 	case "workflow-receive":
+		if w.Spec.Joint && w.Imported {
+			return "", nil, errors.New("整组候选已经接收，请查看各仓库分支")
+		}
 		if w.Spec.Offline {
 			return "", nil, errors.New("演练不可接收")
 		}
@@ -284,7 +297,12 @@ func workflowControlPlan(action, id string, step int) (string, func() (string, e
 				return "本轮已处理，请查看工作流内的步骤状态。", nil
 			}
 		case "workflow-retry":
-			if cur.Spec.Executor == "fleet" {
+			if cur.Spec.Joint && cur.Phase == "final_blocked" {
+				if e := cur.validateJointSource(); e != nil {
+					return "", e
+				}
+				cur.finalStatus("final_pending", "等待重新执行本机终审")
+			} else if cur.Spec.Executor == "fleet" {
 				err = cur.syncRemote(true)
 			} else {
 				err = cur.retry()
@@ -319,7 +337,7 @@ func workflowRefresh(id string) error {
 	if e != nil {
 		return e
 	}
-	if snapshot.Spec.Executor != "fleet" || snapshot.Withdrawn {
+	if snapshot.Spec.Executor != "fleet" || snapshot.Withdrawn || snapshot.Final != nil {
 		return nil
 	}
 	unlock, e := s.lock(id)
@@ -331,7 +349,7 @@ func workflowRefresh(id string) error {
 	if e != nil {
 		return e
 	}
-	if w.Spec.Executor != "fleet" {
+	if w.Spec.Executor != "fleet" || w.Final != nil {
 		return nil
 	}
 	if e = w.syncRemote(false); e != nil {
@@ -353,6 +371,13 @@ func workflowView(w *workflow) M {
 	delete(m, "binding")
 	delete(m, "digest")
 	delete(m, "checksum")
+	if f := obj(m["final"]); f != nil {
+		delete(f, "checksum")
+		f["reason"] = webFleetSafeText(str(f["reason"]), 180)
+		for i, val := range list(f["feedback"]) {
+			list(f["feedback"])[i] = webFleetSafeText(str(val), 240)
+		}
+	}
 	m["project"] = cleanUI(filepath.Base(w.Root))
 	for _, v := range list(obj(m["spec"])["steps"]) {
 		step := obj(v)
@@ -454,6 +479,17 @@ func workflowCommand(a []string) error {
 	if !isUnlocked() {
 		return errLocked
 	}
+	if len(a) == 1 && a[0] == "discover" {
+		root, e := workflowRoot(true)
+		if e != nil {
+			return e
+		}
+		plan, e := jointInventory(root)
+		if e != nil {
+			return e
+		}
+		return json.NewEncoder(os.Stdout).Encode(plan)
+	}
 	if a[0] == "schedule" {
 		return monitorCommand(a[1:])
 	}
@@ -484,6 +520,8 @@ func workflowCommand(a []string) error {
 	var run func() (string, error)
 	var err error
 	switch {
+	case a[0] == "joint" && len(a) == 2:
+		summary, run, err = workflowSubmitPlanAs(workflowSpec{Joint: true, Steps: []workflowStep{{Goal: a[1]}}}, workflowSubmission{path: ".router-joint", execute: exec})
 	case a[0] == "submit" && (len(a) == 2 || len(a) == 4 && a[2] == "--id"):
 		sub := workflowSubmission{path: a[1], execute: exec}
 		if len(a) == 4 {

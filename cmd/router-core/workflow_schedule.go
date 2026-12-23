@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"sync/atomic"
 	"syscall"
 	"time"
 )
@@ -84,6 +85,8 @@ func (s workflowStore) runLocked(w *workflow) error {
 	return s.advance(w, c)
 }
 
+var jointPollCursor atomic.Uint64
+
 // Each service runs at most one bounded wave at a time. A waiting workflow
 // must not hold a slot needed by a different, runnable project.
 func (s workflowStore) tick() (string, error) {
@@ -95,7 +98,12 @@ func (s workflowStore) tick() (string, error) {
 		return "", e
 	}
 	waiting := ""
+	var jointIDs []string
 	for _, w := range all {
+		if s.pair == nil && w.Spec.Joint && w.Release == clusterRelease() && (w.active() || w.Phase == "final_pending" || w.Phase == "final_running") {
+			jointIDs = append(jointIDs, w.ID)
+			continue
+		}
 		if !w.active() || s.pair == nil && w.Spec.Executor == "fleet" {
 			continue
 		}
@@ -107,6 +115,14 @@ func (s workflowStore) tick() (string, error) {
 			continue
 		} else if e != nil {
 			return "", e
+		}
+		return "已处理一项", nil
+	}
+	if len(jointIDs) > 0 {
+		// A disconnected controller receipt must not starve other projects.
+		index := (jointPollCursor.Add(1) - 1) % uint64(len(jointIDs))
+		if err := s.runJointFinal(jointIDs[index]); err != nil && !errors.Is(err, syscall.EWOULDBLOCK) {
+			return "", err
 		}
 		return "已处理一项", nil
 	}
@@ -205,7 +221,12 @@ func workflowNodeControl(req M, body []byte) (M, []byte, error) {
 		if num(req["updated"]) != int(w.Updated) {
 			return nil, nil, errors.New("工作流已发生变化，请重新预览")
 		}
-		if e = w.retry(); e != nil {
+		if req["rejected"] != nil {
+			e = w.returnCandidate(req)
+		} else {
+			e = w.retry()
+		}
+		if e != nil {
 			return nil, nil, e
 		}
 		if e = s.save(w); e != nil {
@@ -243,10 +264,7 @@ func (w *workflow) syncRemote(retry bool) error {
 	if e != nil || remote.identity() != w.identity() || remote.ConsoleKey != w.ConsoleKey {
 		return errors.New("远端批次与本地不一致")
 	}
-	remote.Root, remote.Binding, remote.Imported = w.Root, w.Binding, w.Imported
-	remote.consoleSecret = w.consoleSecret
-	*w = *remote
-	return nil
+	return w.attachRemote(remote)
 }
 
 func (s workflowStore) dispatch(w *workflow, body []byte) error {
@@ -303,10 +321,7 @@ func (w *workflow) send(body []byte) error {
 	if err != nil || remote.identity() != w.identity() || remote.ConsoleKey != w.ConsoleKey {
 		return errors.New("常驻工作流版本与提交不符")
 	}
-	remote.Root, remote.Binding, remote.Imported = w.Root, w.Binding, w.Imported
-	remote.consoleSecret = w.consoleSecret
-	*w = *remote
-	return nil
+	return w.attachRemote(remote)
 }
 
 func (s workflowStore) acknowledge(w *workflow) error {

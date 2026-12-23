@@ -90,7 +90,7 @@ func (w *workflow) recheckLegacy(dir string) error {
 		}
 		deps := ""
 		if checkErr == nil {
-			deps, checkErr = nodeEnvironmentFingerprint(repo, w.Spec.Offline, method)
+			deps, checkErr = jointFingerprint(repo, w.Spec.Offline, method, w.Spec.Plan)
 		}
 		if checkErr == nil {
 			checkErr = nodeRequireClean(repo)
@@ -112,7 +112,7 @@ func (w *workflow) recheckLegacy(dir string) error {
 				checkErr = errors.New("验证期间候选文件发生变化")
 				break
 			}
-			verifiedDeps, fingerprintErr := nodeEnvironmentFingerprint(repo, w.Spec.Offline, method)
+			verifiedDeps, fingerprintErr := jointFingerprint(repo, w.Spec.Offline, method, w.Spec.Plan)
 			if fingerprintErr != nil || verifiedDeps != deps {
 				checkErr = errors.New("验证期间依赖环境发生变化")
 				break
@@ -191,12 +191,17 @@ func (w *workflow) combine(dir string, needs []int, final bool, emitters ...cons
 	if e != nil {
 		return "", nil, e
 	}
+	if w.Spec.Joint {
+		if e = jointGuard(repo, w.Base, tip, w.Spec.Plan); e != nil {
+			return "", nil, e
+		}
+	}
 	if final {
 		method, prepareErr := nodePrepare(repo, w.Spec.Offline)
 		if prepareErr != nil {
 			return "", nil, prepareErr
 		}
-		deps, fingerprintErr := nodeEnvironmentFingerprint(repo, w.Spec.Offline, method)
+		deps, fingerprintErr := jointFingerprint(repo, w.Spec.Offline, method, w.Spec.Plan)
 		if fingerprintErr != nil {
 			return "", nil, fingerprintErr
 		}
@@ -211,7 +216,7 @@ func (w *workflow) combine(dir string, needs []int, final bool, emitters ...cons
 		if e = nodeVerify(repo, "full", emitters...); e != nil {
 			return "", nil, errors.New("联合完整验证失败，请核对各项组合后再重验")
 		}
-		verifiedDeps, verifyFingerprintErr := nodeEnvironmentFingerprint(repo, w.Spec.Offline, method)
+		verifiedDeps, verifyFingerprintErr := jointFingerprint(repo, w.Spec.Offline, method, w.Spec.Plan)
 		if verifyFingerprintErr != nil || verifiedDeps != deps {
 			return "", nil, errors.New("联合验证期间依赖环境发生变化")
 		}
@@ -269,6 +274,9 @@ func (w *workflow) integrate(dir string, emitters ...consoleEmit) error {
 	return nil
 }
 func (w *workflow) artifact(n int) (string, string, string, error) {
+	if w.Spec.Joint && (n != 0 || w.Root != "" && !w.jointApproved()) {
+		return "", "", "", errors.New("联合开发只可接收本机终审通过的整组候选")
+	}
 	if n > 0 && n <= len(w.Jobs) && w.Jobs[n-1].Phase == "passed" && w.Spec.Mode != "audit" {
 		j := w.Jobs[n-1]
 		return stepFile(n), j.SHA, j.Checksum, nil
@@ -307,6 +315,25 @@ func (w *workflow) receive(dir string, n int) error {
 	}
 	if !gitRevision.MatchString(sha) {
 		return errors.New("候选版本无效")
+	}
+	if w.Spec.Joint {
+		if !w.jointApproved() {
+			return errors.New("本机尚未终审通过")
+		}
+		b, err := w.resultBundle(dir, n)
+		if err != nil {
+			return err
+		}
+		plan, err := discoverJoint(w.Root, w.Spec.Selected)
+		if err != nil || mustJSON(plan) != mustJSON(w.Spec.Plan) {
+			return errors.New("工作区已变化，请重新预览")
+		}
+		refs, err := jointReceive(w.Root, w.ID, w.Base, sha, b, plan)
+		if err != nil {
+			return err
+		}
+		w.Final.Branches, w.Imported = refs, true
+		return nil
 	}
 	if w.Spec.Inspection {
 		if err := w.checkProjectSource(); err != nil {

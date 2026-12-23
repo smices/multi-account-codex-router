@@ -259,6 +259,8 @@ var routerTopics = []helpTopic{
 		Group:   "多机协作",
 		Summary: "在本机、混合节点或常驻双机队列中编排依赖与联合验收。",
 		Forms: []helpForm{
+			{"discover", "只读检测聚合目录、只读依赖、各仓库基准和验证方式。", "workflow discover"},
+			{"joint GOAL [--execute]", "自动识别单仓或聚合项目，预览双机开发审核和本机终审。先预览再确认执行。", "workflow joint '修复查询并验证接口兼容性'"},
 			{"submit PLAN.json [--id ID] [--execute]", "预览工作流。确认后按计划运行项目脚本、模型及跨机传输。", "workflow submit plan.json"},
 			{"rehearse [local|fleet] [--execute]", "用示例仓库演练分叉与汇合，不调用模型。", "workflow rehearse local"},
 			{"status [ID]", "列出本地记录，指定编号时核对常驻节点并输出 JSON。", "workflow status"},

@@ -49,6 +49,9 @@ func (c workflowSubmission) bind(root, head, binding string, spec workflowSpec) 
 		return "", e
 	}
 	defer unlock()
+	if c.execute && spec.Joint && !existsEntry(pin) {
+		return "", errors.New("联合开发必须先预览并确认，再按原计划执行")
+	}
 	if c.execute && existsEntry(pin) {
 		b, err := readOwnedFile(pin, 64, true)
 		if err != nil || string(b) != signature {

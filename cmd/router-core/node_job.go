@@ -491,6 +491,19 @@ func nodeJobAs(req M, blob []byte, workspace, account string) (info M, payload [
 	if !regexp.MustCompile(`^[0-9a-f]{40}$`).MatchString(base) {
 		return nil, nil, errors.New("无效基准")
 	}
+	var joint *jointPlan
+	if req["jointPlan"] != nil {
+		joint = &jointPlan{}
+		if unpackRow(req["jointPlan"], joint) != nil || len(joint.Repos) == 0 {
+			return nil, nil, errors.New("联合开发清单无效")
+		}
+		if sha != base {
+			if err = jointGuard(repo, base, sha, joint); err != nil {
+				return nil, nil, err
+			}
+		}
+		req["goal"] = jointInstructions(joint) + str(req["goal"])
+	}
 	offline := req["offline"] == true
 	if op == "develop" {
 		revision := req["revision"] == true
@@ -507,7 +520,7 @@ func nodeJobAs(req M, blob []byte, workspace, account string) (info M, payload [
 		if e != nil {
 			return nil, nil, e
 		}
-		deps, e := nodeEnvironmentFingerprint(repo, offline, method)
+		deps, e := jointFingerprint(repo, offline, method, joint)
 		if e != nil {
 			return nil, nil, e
 		}
@@ -549,6 +562,15 @@ func nodeJobAs(req M, blob []byte, workspace, account string) (info M, payload [
 			return nil, nil, errors.New("依赖或验证入口已修改，需人工审核")
 		}
 		allowNoChange := req["allowNoChange"] == true && !revision
+		if joint != nil {
+			tree, treeErr := nodeGitText(repo, "write-tree")
+			if treeErr != nil {
+				return nil, nil, treeErr
+			}
+			if e = jointGuard(repo, base, tree, joint); e != nil {
+				return nil, nil, e
+			}
+		}
 		cachedChanges := true
 		if allowNoChange {
 			cachedChanges, e = nodeConsoleHasCachedChanges(repo)
@@ -604,7 +626,7 @@ func nodeJobAs(req M, blob []byte, workspace, account string) (info M, payload [
 	if err != nil {
 		return nil, nil, err
 	}
-	deps, err := nodeEnvironmentFingerprint(repo, offline, method)
+	deps, err := jointFingerprint(repo, offline, method, joint)
 	if err != nil {
 		return nil, nil, err
 	}

@@ -26,6 +26,7 @@
   } = $props();
 
   const modes: Record<string, [string, string]> = {
+    joint: ['联合开发', '自动识别当前项目和关联 Git 仓库；双机分工开发与审查后，由本机独立复核。'],
     single: ['开发与验收', '开发、快速验证、独立审查和完整验收。'],
     audit: ['只读审计', '在本机审核原提交并运行完整验证，不创建候选分支。'],
     parallel: ['并行开发', '各任务从同一提交开始，独立审核后一起验证。'],
@@ -46,11 +47,15 @@
     blocked: '阻塞',
     failed: '失败',
     interrupted: '中断',
+    final_pending: '等待最终复核',
+    final_running: '最终复核中',
+    final_blocked: '最终复核未通过',
   };
   const stage: Record<string, string> = {
     develop: '开发与快验',
     review: '审核与完整验证',
     audit: '只读审计',
+    final: '本机终审',
   };
   const checkStatus: Record<WorkflowCheck['status'], string> = {
     passed: '通过',
@@ -71,7 +76,7 @@
   const group = (w: Workflow) =>
     w.phase === 'passed'
       ? 'passed'
-      : ['blocked', 'waiting', 'unconfirmed', 'paused', 'cancelled'].includes(w.phase)
+      : ['blocked', 'final_blocked', 'waiting', 'unconfirmed', 'paused', 'cancelled'].includes(w.phase)
         ? 'attention'
         : 'active';
   const time = (t: number) =>
@@ -96,7 +101,9 @@
   const active = $derived(consoleWorkflow ?? rows.find((w) => w.id === current) ?? rows[0]);
   const nodes = $derived(data.workflowNodes ?? []);
   const accounts = $derived(data.accounts.filter((a) => a.auth && !a.paused));
-  const live = $derived(active && ['running', 'waiting', 'queued'].includes(active.phase));
+  const live = $derived(
+    active && ['running', 'waiting', 'queued', 'final_pending', 'final_running'].includes(active.phase),
+  );
   const autoRefresh = $derived(live || active?.phase === 'unconfirmed');
   const canPause = $derived(
     !data.readOnly &&
@@ -108,22 +115,22 @@
   const canCancel = $derived(
     !data.readOnly &&
       !!active &&
-      ['running', 'waiting', 'queued', 'paused', 'blocked', 'unconfirmed'].includes(active.phase) &&
+      ['running', 'waiting', 'queued', 'paused', 'blocked', 'unconfirmed', 'final_pending', 'final_blocked'].includes(active.phase) &&
       !active.pending,
   );
   const canDelete = $derived(
-    !data.readOnly && !!active && ['blocked', 'cancelled', 'passed'].includes(active.phase),
+    !data.readOnly && !!active && ['blocked', 'final_blocked', 'cancelled', 'passed'].includes(active.phase),
   );
   const canUpgrade = $derived(
     !data.readOnly &&
       !!active &&
       !active.compatible &&
-      !['running', 'unconfirmed', 'passed', 'cancelled'].includes(active.phase),
+      !['running', 'final_pending', 'final_running', 'final_blocked', 'unconfirmed', 'passed', 'cancelled'].includes(active.phase),
   );
   const summary = (w: Workflow) =>
     w.jobs.filter((j) => j.phase === 'passed').length + ' / ' + w.jobs.length;
   const isTerminal = (w: Workflow) =>
-    ['passed', 'blocked', 'failed', 'cancelled', 'interrupted'].includes(w.phase);
+    ['passed', 'blocked', 'final_blocked', 'failed', 'cancelled', 'interrupted'].includes(w.phase);
   function showConsole(workflow: Workflow, step?: number) {
     current = workflow.id;
     consoleWorkflowId = workflow.id;
@@ -156,6 +163,23 @@
     reviewer = $state(''),
     manual = $state(false),
     remoteRole = $state('review');
+  type JointRepo = {
+    omitted?: string[];
+    modules?: { name: string; base: string }[];
+    name: string;
+    base: string;
+    verify: string;
+    readOnly: boolean;
+    problem?: string;
+  };
+  let jointProjectId = $state(''),
+    jointAggregate = $state(false),
+    jointRepos = $state<JointRepo[]>([]),
+    jointLoading = $state(false),
+    jointRequest = $state(0),
+    jointError = $state(''),
+    jointScope = $state<'all' | 'selected'>('all'),
+    selectedRepos = $state<string[]>([]);
   type Goal = { goal: string; needs: number[]; key: number; criteriaText: string };
   let steps = $state<Goal[]>([]);
   let action = $state('workflow-submit'),
@@ -189,6 +213,17 @@
   let detail = $state<HTMLElement>();
   function template(value: string) {
     mode = value;
+    if (mode === 'joint') {
+      place = 'fleet';
+      manual = true;
+      offline = false;
+      limit = 1;
+      if (steps.length < 1) add();
+      steps = steps.slice(0, 1);
+      developer = nodes[0] ?? '';
+      reviewer = nodes.find((node) => node !== developer) ?? '';
+      return;
+    }
     if (mode === 'audit') place = 'local';
     limit = ['custom', 'parallel'].includes(mode) ? 2 : 1;
     if (!['single', 'audit'].includes(value) && steps.length < 2) add();
@@ -215,6 +250,12 @@
     add();
     template('single');
     modal.showModal();
+    jointError = '';
+    jointScope = 'all';
+    selectedRepos = [];
+    if (project && jointProjectId === project) {
+      if (jointAggregate) template('joint');
+    } else if (project) void discoverProject(project);
   }
   async function focusPage() {
     await tick();
@@ -232,11 +273,56 @@
       );
       directory = '';
       project = extra.id;
+      void discoverProject(extra.id);
     } catch (e) {
       problem = describe(e);
     } finally {
       pending = false;
     }
+  }
+  async function discoverProject(id: string) {
+    if (!id || jointProjectId === id) return;
+    const request = ++jointRequest;
+    jointLoading = true;
+    jointError = '';
+    jointProjectId = '';
+    jointAggregate = false;
+    jointRepos = [];
+    jointScope = 'all';
+    selectedRepos = [];
+    try {
+      const discovery = await post<{ aggregate: boolean; repos: JointRepo[] }>('joint-discover', {
+        project: id,
+      });
+      if (project !== id || request !== jointRequest) return;
+      jointProjectId = id;
+      jointAggregate = discovery.aggregate;
+      jointRepos = discovery.repos ?? [];
+      if (discovery.aggregate) template('joint');
+      else if (mode === 'joint') template('single');
+    } catch (e) {
+      if (project === id && request === jointRequest) jointError = describe(e);
+    } finally {
+      if (request === jointRequest) {
+        jointLoading = false;
+      }
+    }
+  }
+  function chooseProject(id: string) {
+    project = id;
+    jointProjectId = '';
+    jointError = '';
+    jointRepos = [];
+    jointAggregate = false;
+    jointScope = 'all';
+    selectedRepos = [];
+    if (projects.find((candidate) => candidate.id === id)?.aggregate) template('joint');
+    void discoverProject(id);
+  }
+  function chooseScope(value: 'all' | 'selected') {
+    jointScope = value;
+    if (value === 'selected' && selectedRepos.length === 0)
+      selectedRepos = jointRepos.map((repo) => repo.name);
   }
   async function preview(payload: object) {
     if (data.readOnly) return;
@@ -303,12 +389,56 @@
       }
     }
     if (page < 2) {
+      if (page === 0 && project && jointProjectId !== project) {
+        if (jointLoading) return;
+        await discoverProject(project);
+        if (jointProjectId !== project && (mode === 'joint' || projects.find((p) => p.id === project)?.aggregate)) {
+          if (jointError) problem = jointError;
+          return;
+        }
+      }
+      if (mode === 'joint' && (jointLoading || jointError || !jointRepos.length)) {
+        problem = jointLoading
+          ? '正在识别项目中的 Git 仓库，请稍后再试。'
+          : jointError || '未检测到可联合开发的 Git 仓库。';
+        return;
+      }
       page++;
       await focusPage();
       return;
     }
     if (remoteDev && remoteReview && developer === reviewer) {
       problem = '请为开发和审核选择不同的节点。';
+      return;
+    }
+    if (mode === 'joint' && (!developer || !reviewer || developer === reviewer)) {
+      problem = '联合开发需要选择两台不同的开发和审查节点。';
+      return;
+    }
+    if (mode === 'joint' && jointScope === 'selected' && !selectedRepos.length) {
+      problem = '请至少选择一个仓库，或切换为全部自动识别仓库。';
+      return;
+    }
+    if (mode === 'joint') {
+      await preview({
+        action,
+        project,
+        workflow: {
+          joint: true,
+          executor: 'fleet',
+          mode: 'parallel',
+          limit: 1,
+          steps: [
+            {
+              goal: steps[0]?.goal.trim().replace(/[\r\n\t]+/g, ' ') ?? '',
+              criteria: criteriaLines(steps[0]?.criteriaText ?? ''),
+            },
+          ],
+          developer,
+          reviewer,
+          selected: jointScope === 'selected' ? selectedRepos : undefined,
+        },
+      });
       return;
     }
     await preview({
@@ -398,6 +528,9 @@
   function reviewFindings(job: Workflow['jobs'][number]) {
     if (job.findings?.length) return job.findings;
     return (job.feedback ?? []).map((detail) => ({ severity: 'review', detail }));
+  }
+  function verification(repo: JointRepo) {
+    return repo.verify || (repo.readOnly ? '无独立验证，由使用方项目检查' : '未配置');
   }
   function criterionCheck(job: Workflow['jobs'][number], criterion: string) {
     return job.checks?.find(
@@ -574,6 +707,55 @@
             12,
           )} · {time(active.verified)}
         </p>{/if}
+      {#if active.spec.joint && active.spec.plan?.repos?.length}
+        <section class="joint-repos" aria-label="联合开发仓库范围">
+          <h3>识别到的仓库</h3>
+          <p>
+            {active.spec.plan.aggregate ? '聚合项目' : '单 Git 项目'} · 开发 {active.spec.developer || '待分配'} · 审查 {active.spec.reviewer || '待分配'}
+          </p>
+          {#each active.spec.plan.repos as repo (repo.name)}
+            <div class="joint-repo">
+              <b>{repo.name}</b>
+              {#if active.final?.files && !repo.readOnly}
+                <small>{active.final.files[repo.name] ?? 0} 个文件有改动 · 完整验证通过</small>
+              {/if}
+              <span>{repo.readOnly ? '只读' : '可写'}</span>
+              <small>基准 {repo.base || '未上报'}</small>
+              <small>验证 {verification(repo)}</small>
+              {#if repo.omitted?.length}<small>排除本机技能链接 {repo.omitted.join("、")}</small>{/if}
+              {#each repo.modules ?? [] as mod (mod.name)}
+                <small>只读子模块 {mod.name} · {mod.base.slice(0, 12)}</small>
+              {/each}
+              {#if repo.problem}<p class="attention">{repo.problem}</p>{/if}
+            </div>
+          {/each}
+        </section>
+      {/if}
+      {#if active.spec.joint && active.final}
+        <section class="joint-final" aria-label="本机独立终审">
+          <h3>本机独立终审 · {status['final_' + active.final.phase] || status[active.final.phase] || active.final.phase}</h3>
+          {#if active.final.reason}<p class="attention">{active.final.reason}</p>{/if}
+          <p>
+            {#if active.final.sha}提交 {active.final.sha.slice(0, 12)} · {/if}
+            {#if active.final.round !== undefined}第 {active.final.round} 轮 · {/if}
+            {active.final.tokens?.toLocaleString() ?? '未上报'} Token
+          </p>
+          {#if active.final.started && active.final.ended && active.final.ended >= active.final.started}
+            <small>本轮终审用时 {active.final.ended - active.final.started} 秒</small>
+          {/if}
+          {#each active.final.checks ?? [] as check (check.criterion)}
+            <p>{checkStatus[check.status]} · {check.criterion} · {check.evidence}</p>
+          {/each}
+          {#if active.final.branches && Object.keys(active.final.branches).length}
+            <div class="joint-branches">
+              {#each Object.entries(active.final.branches) as [name, sha] (name)}
+                <small>{name} · router/workflow-{active.id} · {sha.slice(0, 12)}</small>
+              {/each}
+            </div>
+          {/if}
+          {#each active.final.feedback ?? [] as feedback, index (index)}<p>{feedback}</p>{/each}
+        </section>
+      {/if}
       <div class="controls-row actions">
         <Button variant="outline" size="sm" onclick={() => showConsole(active)}>
           <ScrollText size={15} />{isTerminal(active) ? '执行回放' : '实时控制台'}
@@ -597,11 +779,17 @@
             按原编号补送
           </Button>
         {/if}
-        {#if !data.readOnly && active.phase === 'blocked' && active.compatible}<Button
+        {#if !data.readOnly && active.phase === 'blocked' && active.compatible && !active.spec.joint}<Button
             size="sm"
             onclick={() => operate(active, 'workflow-retry')}
           >
             重试未通过的步骤
+          </Button>{/if}
+        {#if !data.readOnly && active.phase === 'final_blocked' && active.compatible}<Button
+            size="sm"
+            onclick={() => operate(active, 'workflow-retry')}
+          >
+            重试最终复核
           </Button>{/if}
         {#if !data.readOnly && active.phase === 'passed' && !active.spec.offline && active.spec.mode !== 'audit'}
           {#if active.imported}<span>已接收为 router/workflow-{active.id}</span>
@@ -787,7 +975,7 @@
                 {/each}
               </details>
             {/if}
-            {#if !data.readOnly && active.phase === 'blocked' && job.phase === 'passed' && !active.spec.offline}
+            {#if !data.readOnly && active.phase === 'blocked' && job.phase === 'passed' && !active.spec.offline && !active.spec.joint}
               <Button
                 variant="outline"
                 size="sm"
@@ -848,7 +1036,7 @@
         <small>第 {page + 1} 步，共 3 步 · {modes[mode][0]}</small>
         {#if page === 0}
           <label>
-            项目<select required bind:value={project}>
+            项目<select required value={project} onchange={(event) => chooseProject(event.currentTarget.value)}>
               <option value="" disabled>选择 Git 项目</option>
               {#each projects as p (p.id)}<option value={p.id}>
                   {p.name} · {p.id.slice(0, 6)}
@@ -885,12 +1073,71 @@
                 </option>{/each}
             </select>
           </label>
+          {#if jointAggregate}<p class="notice">已识别为聚合项目，默认使用联合开发。</p>{/if}
+          {#if jointLoading}<p role="status">正在识别项目中的 Git 仓库…</p>{/if}
           <p>{modes[mode][1]}</p>
-          <label class="check">
+          {#if mode !== 'joint'}<label class="check">
             <input type="checkbox" bind:checked={offline} />离线演练，仅用示例仓库，不调用模型
-          </label>
+          </label>{/if}
         {:else if page === 1}
           {#if offline}<p>将使用合成目标和示例提交，当前项目内容不会传送给节点。</p>{/if}
+          {#if mode === 'joint'}
+            <p>先选择范围并填写目标。本机将重新核对仓库，确认后才发送代码快照。</p>
+            {#if jointLoading}<p role="status">正在读取仓库基准和验证命令…</p>
+            {:else if jointError}<p role="alert" class="error">{jointError}</p>
+              <Button type="button" variant="outline" onclick={() => discoverProject(project)}>
+                重新识别仓库
+              </Button>
+            {:else if !jointRepos.length}<p class="attention">尚未检测到仓库。请返回项目选择后重新识别。</p>{/if}
+            {#if jointRepos.length}
+              <fieldset class="joint-scope">
+                <legend>仓库范围</legend>
+                <label class="check">
+                  <input
+                    type="radio"
+                    name="joint-scope"
+                    checked={jointScope === 'all'}
+                    onchange={() => chooseScope('all')}
+                  />全部自动识别仓库
+                </label>
+                <label class="check">
+                  <input
+                    type="radio"
+                    name="joint-scope"
+                    checked={jointScope === 'selected'}
+                    onchange={() => chooseScope('selected')}
+                  />只使用勾选的仓库
+                </label>
+                {#if jointScope === 'selected'}
+                  {#each jointRepos as repo (repo.name)}
+                    <label class="check joint-scope-item">
+                      <input type="checkbox" value={repo.name} bind:group={selectedRepos} />
+                      <span>
+                        <b>{repo.name}</b> · {repo.readOnly ? '只读' : '可写'} · 基准 {repo.base || '未上报'}
+                        <small>验证 {verification(repo)}{repo.problem ? ' · ' + repo.problem : ''}</small>
+                      </span>
+                    </label>
+                  {/each}
+                {:else}
+                  <div class="joint-repos">
+                    {#each jointRepos as repo (repo.name)}
+                      <div class="joint-repo">
+                        <b>{repo.name}</b>
+                        <span>{repo.readOnly ? '只读' : '可写'}</span>
+                        <small>基准 {repo.base || '未上报'}</small>
+                        <small>验证 {verification(repo)}</small>
+              {#if repo.omitted?.length}<small>排除本机技能链接 {repo.omitted.join("、")}</small>{/if}
+              {#each repo.modules ?? [] as mod (mod.name)}
+                <small>只读子模块 {mod.name} · {mod.base.slice(0, 12)}</small>
+              {/each}
+                        {#if repo.problem}<p class="attention">{repo.problem}</p>{/if}
+                      </div>
+                    {/each}
+                  </div>
+                {/if}
+              </fieldset>
+            {/if}
+          {/if}
           {#each multiple ? steps : steps.slice(0, 1) as step, i (step.key)}
             <fieldset>
               {#if offline}<legend>演练任务 {i + 1}</legend>
@@ -947,6 +1194,20 @@
               </Button>
             </div>{/if}
         {:else}
+          {#if mode === 'joint'}
+            <p>开发与审查交给两台常驻节点；所有仓库完成后由本机 MacBook 控制器独立最终复核。</p>
+            {#if nodes.length < 2}<p class="error">需要至少两台已登记的常驻节点才能联合开发。</p>{/if}
+            <label>
+              开发节点<select required bind:value={developer}>
+                <option value="">选择开发节点</option>{#each nodes as node (node)}<option value={node}>{node}</option>{/each}
+              </select>
+            </label>
+            <label>
+              审查节点<select required bind:value={reviewer}>
+                <option value="">选择审查节点</option>{#each nodes as node (node)}<option value={node}>{node}</option>{/each}
+              </select>
+            </label>
+          {:else}
           {#if mode !== 'audit'}
             <label>
               执行位置<select
@@ -1031,6 +1292,7 @@
               </select>
             </label>
           {/if}
+          {/if}
         {/if}
       {:else if pending}<p role="status">正在核对当前工作流…</p>{/if}
       <div class="controls-row dialog-actions">
@@ -1051,7 +1313,7 @@
         {/if}
         {#if plan || (creating && !data.readOnly)}<Button
             type="submit"
-            disabled={pending || data.readOnly}
+            disabled={pending || data.readOnly || (creating && mode === 'joint' && page === 2 && (nodes.length < 2 || jointLoading || !!jointError || !jointRepos.length))}
           >
             {pending
               ? '处理中…'
@@ -1185,6 +1447,51 @@
   .detail .attention {
     color: var(--warn);
   }
+  .joint-repos,
+  .joint-final {
+    display: grid;
+    gap: 8px;
+    margin-block: 16px;
+    padding: 14px;
+    border: 1px solid var(--hairline);
+    border-radius: var(--radius);
+  }
+  .joint-repos h3,
+  .joint-final h3 {
+    margin: 0;
+    font-size: 14px;
+  }
+  .joint-repo {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 4px 12px;
+    padding-block: 8px;
+    border-block-start: 1px solid var(--hairline);
+  }
+  .joint-repo small,
+  .joint-repo p {
+    grid-column: 1 / -1;
+    overflow-wrap: anywhere;
+  }
+  .joint-branches {
+    display: grid;
+    gap: 5px;
+  }
+  .joint-scope {
+    display: grid;
+    gap: 6px;
+    padding: 12px;
+    border: 1px solid var(--hairline);
+    border-radius: var(--radius);
+  }
+  .joint-scope-item {
+    align-items: flex-start !important;
+  }
+  .joint-scope-item span {
+    display: grid;
+    gap: 4px;
+    overflow-wrap: anywhere;
+  }
   .operation {
     overscroll-behavior: contain;
   }
@@ -1195,7 +1502,8 @@
     gap: 8px;
     min-block-size: 32px;
   }
-  input[type='checkbox'] {
+  input[type='checkbox'],
+  input[type='radio'] {
     accent-color: var(--brand);
     width: 16px;
     height: 16px;

@@ -237,6 +237,34 @@ func (w *workflow) consolePage(after int64) (consolePage, error) {
 	if e != nil || len(raw) > 1<<20 || json.Unmarshal(raw, &p) != nil || len(p.Records) > 256 || p.More && len(p.Records) == 0 {
 		return p, errConsole
 	}
+	if w.Spec.Joint {
+		local, err := readConsolePage(dir, after, false, false)
+		if err != nil {
+			return p, err
+		}
+		p.Done = !w.active() && w.Phase != "final_pending" && w.Phase != "final_running"
+		p.Lost = p.Lost || local.Lost
+		p.More = p.More || local.More
+		// The two writers hand off a high-water mark on approval and return.
+		// Read only a sorted prefix so pagination cannot skip intervening events.
+		a, b := p.Records, local.Records
+		p.Records = nil
+		bytes := 0
+		for len(a)+len(b) > 0 {
+			q := &a
+			if len(a) == 0 || len(b) > 0 && b[0].Seq < a[0].Seq {
+				q = &b
+			}
+			r := (*q)[0]
+			bytes += len(r.Payload)
+			if bytes > consolePageLimit || len(p.Records) == 256 {
+				p.More = true
+				break
+			}
+			p.Records = append(p.Records, r)
+			*q = (*q)[1:]
+		}
+	}
 	return p, nil
 }
 

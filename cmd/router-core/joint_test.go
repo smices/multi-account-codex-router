@@ -1,0 +1,274 @@
+package main
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func jointTestProject(t *testing.T) (string, workflowStore) {
+	t.Helper()
+	newWebLocalTestProject(t)
+	physical, e := filepath.EvalSymlinks(homeDir())
+	wfCheck(t, e)
+	t.Setenv("HOME", physical)
+	webLocalUnlockTest(t)
+	pair := wfFakeNodes(t)
+	dir := jointBrowserFixture(t)
+	t.Chdir(dir)
+	return dir, workflowStore{pair: pair}
+}
+func jointBrowserFixture(t *testing.T) string {
+	t.Helper()
+	dir := t.TempDir()
+	wfCheck(t, os.MkdirAll(filepath.Join(dir, "vendor"), 0700))
+	for _, n := range []string{"api", "client", "vendor/types"} {
+		d := t.TempDir()
+		wfCheck(t, os.Symlink(d, filepath.Join(dir, n)))
+		wfCheck(t, os.MkdirAll(filepath.Join(d, "scripts"), 0700))
+		verify := "#!/bin/sh\nset -eu\ntest -f version\n"
+		if n == "client" {
+			verify += "cmp version ../api/version\ntest -f ../vendor/types/version\n"
+		}
+		wfCheck(t, os.WriteFile(filepath.Join(d, "scripts", "verify"), []byte(verify), 0700))
+		wfCheck(t, os.WriteFile(filepath.Join(d, "version"), []byte("1\n"), 0600))
+		if n == "vendor/types" {
+			wfCheck(t, os.MkdirAll(filepath.Join(d, ".agents"), 0700))
+			wfCheck(t, os.Symlink(filepath.Join(t.TempDir(), "synthetic-only"), filepath.Join(d, ".agents", "skills")))
+		}
+		for _, args := range [][]string{{"init", "-q"}, {"add", "."}, {"commit", "-qm", "baseline"}} {
+			_, e := nodeGit(d, args...)
+			wfCheck(t, e)
+		}
+	}
+	return dir
+}
+
+func TestWorkflowJointApprovalAndBinding(t *testing.T) {
+	dir, _ := jointTestProject(t)
+	ui := &workbench{}
+	project, err := ui.projectFromDirectory(dir)
+	wfCheck(t, err)
+	if project["aggregate"] != true || str(project["id"]) == "" {
+		t.Fatal("aggregate not selectable")
+	}
+	spec := workflowSpec{Joint: true, Steps: []workflowStep{{Goal: "synchronize both clients"}}}
+	file := filepath.Join(t.TempDir(), "plan")
+	if _, _, err = workflowSubmitPlanAs(spec, workflowSubmission{path: file, execute: true}); err == nil {
+		t.Fatal("direct execute accepted")
+	}
+	text, run, err := workflowSubmitPlanAs(spec, workflowSubmission{path: file})
+	wfCheck(t, err)
+	if !strings.Contains(text, "vendor/types") || strings.Contains(text, dir) || !strings.Contains(text, "终审") || !strings.Contains(text, "只读") {
+		t.Fatal("incomplete preview or private path")
+	}
+	rows, err := (workflowStore{}).list()
+	wfCheck(t, err)
+	if len(rows) != 0 {
+		t.Fatal("preview dispatched a job")
+	}
+	spec.Steps[0].Goal = "another goal"
+	if _, _, err = workflowSubmitPlanAs(spec, workflowSubmission{path: file, execute: true}); err == nil {
+		t.Fatal("changed goal accepted")
+	}
+	wfCheck(t, os.WriteFile(filepath.Join(dir, "api", "version"), []byte("drift"), 0600))
+	if _, err = run(); err == nil {
+		t.Fatal("checkout changed after approval")
+	}
+	spec.Plan = &jointPlan{}
+	if _, _, err = workflowSubmitPlan(spec); err == nil {
+		t.Fatal("untrusted manifest accepted")
+	}
+}
+func TestWorkflowJointThreeRoles(t *testing.T) {
+	dir, remote := jointTestProject(t)
+	// Never delegate to a real model or inspect real account data.
+	bin := strings.Split(os.Getenv("PATH"), ":")[0]
+	wfCheck(t, os.WriteFile(filepath.Join(bin, "codex"), []byte(`#!/bin/sh
+set -eu
+case " $* " in
+ *" exec "*) ;;
+ *) exit 0 ;;
+esac
+prompt=$(cat)
+case " $* " in
+ *" read-only "*)
+   while [ "$1" != -o ]; do shift; done
+   case "$prompt" in
+     *独立终审员*) marker=final;;
+     *) marker=review;;
+   esac
+   if [ ! -f "$HOME/$marker" ]; then
+     touch "$HOME/$marker"
+     echo '{"pass":false,"findings":[{"severity":"high","detail":"verify both clients"}]}' > "$2"
+   else
+     echo '{"pass":true,"findings":[]}' > "$2"
+   fi
+   ;;
+ *)
+   echo 2 >api/version
+   echo 2 >client/version
+   echo x >>api/changes
+   ;;
+esac
+`), 0700))
+	prev := localWaitResource
+	localWaitResource = func() string { return "" }
+	t.Cleanup(func() { localWaitResource = prev })
+	w := wfSubmit(t, workflowSpec{Joint: true, Steps: []workflowStep{{Goal: "synchronize api and client"}}})
+	local := workflowStore{}
+	// Synthetic capacities avoid any live quota query. All workflow transport,
+	// verification, bundle transfer, receipts and subprocesses are real.
+	advance := func() *workflow {
+		for i := 0; i < 5; i++ {
+			r, e := remote.read(w.ID)
+			wfCheck(t, e)
+			if r.Phase == "passed" {
+				return r
+			}
+			if !r.active() {
+				t.Fatalf("remote phase %s: %s", r.Phase, r.Reason)
+			}
+			nodes := []M{}
+			for _, n := range []string{"a", "b"} {
+				nodes = append(nodes, M{"name": n, "online": true, "workspace": true, "account": "ready", "quota": 10})
+			}
+			wfCheck(t, remote.advance(r, workflowCapacity{nodes: nodes, occupied: map[string]bool{}}))
+		}
+		t.Fatal("remote did not finish")
+		return nil
+	}
+	first := advance()
+	if first.Jobs[0].ReviewReturns != 1 || first.Jobs[0].Developer != "a" || first.Jobs[0].Reviewer != "b" {
+		t.Fatal("review rejection was not returned to the original developer")
+	}
+	wfCheck(t, workflowRefresh(w.ID))
+	pending, e := local.read(w.ID)
+	wfCheck(t, e)
+	if pending.Phase != "final_pending" {
+		t.Fatal("not waiting for controller review")
+	}
+	for _, n := range []int{0, 1} {
+		if _, _, e = workflowControlPlan("workflow-receive", w.ID, n); e == nil {
+			t.Fatal("bypassed final")
+		}
+	}
+	pending.finalStatus("final_running", "interrupted")
+	wfCheck(t, local.save(pending))
+	wfCheck(t, local.runJointFinal(w.ID))
+	interrupted, e := local.read(w.ID)
+	wfCheck(t, e)
+	if interrupted.Phase != "final_blocked" {
+		t.Fatal("unconfirmed final model call was repeated")
+	}
+	_, retry, e := workflowControlPlan("workflow-retry", w.ID, 0)
+	wfCheck(t, e)
+	_, e = retry()
+	wfCheck(t, e)
+	wfCheck(t, os.MkdirAll(accountHome(1), 0700))
+	wfCheck(t, os.MkdirAll(defaultCodexHome(), 0700))
+	wfCheck(t, os.WriteFile(filepath.Join(accountHome(1), "auth.json"), []byte("{}"), 0600))
+	wfCheck(t, os.Symlink(filepath.Join(accountHome(1), "auth.json"), filepath.Join(defaultCodexHome(), "auth.json")))
+	wfCheck(t, writeMap(accountConfigPath(), M{"accounts": []any{M{"id": 1, "name": "test", "home": accountHome(1)}}}))
+	wfCheck(t, local.runJointFinal(w.ID))
+	r, e := local.read(w.ID)
+	wfCheck(t, e)
+	if r.Phase != "queued" || !r.Jobs[0].Revise || r.Jobs[0].FinalReturns != 1 {
+		t.Fatalf("expected rework: %s %s", r.Phase, r.Reason)
+	}
+	second := advance()
+	if second.SHA == first.SHA {
+		t.Fatal("unchanged candidate")
+	}
+	_, e = local.tick()
+	wfCheck(t, e)
+	wfCheck(t, workflowRefresh(w.ID))
+	w, e = local.read(w.ID)
+	wfCheck(t, e)
+	if !w.jointApproved() || w.Final.Round != 2 {
+		t.Fatalf("not approved: %s %s", w.Phase, w.Reason)
+	}
+	page, e := w.consolePage(0)
+	wfCheck(t, e)
+	frames, e := openConsolePage(w.ID, w.consoleSecret, page, 0)
+	wfCheck(t, e)
+	if frames["truncated"] == true || !strings.Contains(mustJSON(frames), `"stage":"final"`) {
+		t.Fatal("lost controller timeline")
+	}
+	_, receive, e := workflowControlPlan("workflow-receive", w.ID, 0)
+	wfCheck(t, e)
+	_, e = receive()
+	wfCheck(t, e)
+	w, e = local.read(w.ID)
+	wfCheck(t, e)
+	if !w.Imported || len(w.Final.Branches) != 2 || w.Final.Files["api"] != 2 || w.Final.Files["client"] != 1 {
+		t.Fatal("per-repository results missing")
+	}
+	for _, n := range []string{"api", "client", "vendor/types"} {
+		root := filepath.Join(dir, n)
+		value, e := nodeGitText(root, "show", "router/workflow-"+w.ID+":version")
+		if n == "vendor/types" {
+			if e == nil {
+				t.Fatal("wrote vendor")
+			}
+		} else if e != nil || value != "2" {
+			t.Fatal("wrong branch")
+		}
+		orig, e := nodeGitText(root, "show", "HEAD:version")
+		wfCheck(t, e)
+		if orig != "1" {
+			t.Fatal("modified original branch")
+		}
+	}
+	_, drop, e := workflowControlPlan("workflow-delete", w.ID, 0)
+	wfCheck(t, e)
+	_, e = drop()
+	wfCheck(t, e)
+}
+
+func TestWorkflowJointFinalEvidenceGates(t *testing.T) {
+	base, sha, sum, env := strings.Repeat("1", 40), strings.Repeat("2", 40), strings.Repeat("3", 64), "env-v1:"+strings.Repeat("4", 64)
+	remote := workflow{Phase: "passed", Base: base, SHA: sha, Checksum: sum, Verified: 1,
+		Spec: workflowSpec{Joint: true, Developer: "a", Reviewer: "b", Steps: []workflowStep{{Goal: "update protocol", Criteria: []string{"equal"}}}},
+		Jobs: []workflowJob{{Phase: "passed", Parent: base, SHA: sha, Deps: env, Developer: "a", Reviewer: "b"}}}
+	w := workflow{Root: "controller"}
+	spoof := remote
+	spoof.Final = &jointFinal{Phase: "passed", SHA: sha, Checksum: sum, Ended: 1}
+	if w.attachRemote(&spoof) == nil {
+		t.Fatal("trusted remote terminal decision")
+	}
+	wfCheck(t, w.attachRemote(&remote))
+	if w.Phase != "final_pending" || w.jointApproved() {
+		t.Fatal("premature approval")
+	}
+	info := M{"full": true, "deps": env, "passed": true, "sha": base}
+	if w.acceptFinalReport(info) == nil {
+		t.Fatal("foreign revision accepted")
+	}
+	info["sha"], info["deps"] = sha, "env-v1:"+strings.Repeat("5", 64)
+	if w.acceptFinalReport(info) == nil {
+		t.Fatal("drift accepted")
+	}
+	info["deps"] = env
+	wfCheck(t, w.acceptFinalReport(info))
+	if w.jointApproved() || !w.Final.Returning {
+		t.Fatal("missing criterion accepted")
+	}
+	w.Jobs[0].FinalReturns = jointReturnLimit
+	if w.acceptFinalReport(info) == nil {
+		t.Fatal("unbounded remediation")
+	}
+	w.Jobs[0].FinalReturns = 0
+	w.Final.Returning = false
+	w.Final.Ended = 2
+	info["checks"] = []workflowCheck{{Criterion: "equal", Status: "passed", Evidence: "version matched", SHA: sha}}
+	wfCheck(t, w.acceptFinalReport(info))
+	if !w.jointApproved() {
+		t.Fatal("verified report not accepted")
+	}
+	w.Checksum = digest("changed")
+	if w.jointApproved() {
+		t.Fatal("approval survived change")
+	}
+}

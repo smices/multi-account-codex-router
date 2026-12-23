@@ -185,6 +185,9 @@ func (w *workflow) stage(dir string, i int, c workflowCapacity) (*workflowUnit, 
 		sha = j.SHA
 	}
 	u.req = M{"job": j.Receipt, "base": j.Parent, "sha": sha, "release": w.Release, "goal": w.Spec.Steps[i].Goal, "criteria": append([]string(nil), w.Spec.Steps[i].Criteria...), "chain": true, "offline": w.Spec.Offline, "reviewer": "codex", "receipt": true}
+	if w.Spec.Joint {
+		u.req["jointPlan"] = w.Spec.Plan
+	}
 	if w.Spec.Inspection {
 		u.req["allowNoChange"] = true
 	}
@@ -352,6 +355,12 @@ func (w *workflow) finish(dir string, u *workflowUnit) {
 		j.Receipt = ""
 		return
 	}
+	if w.Spec.Joint && u.op == "review" && j.Revise && u.err == nil && j.ReviewReturns < jointReturnLimit {
+		j.ReviewReturns++
+		j.Phase, j.Reason, j.Receipt = "queued", "审核退回开发整改", ""
+		event.Status, event.Reason = "failed", webActionError(e)
+		return
+	}
 	j.Failures++
 	j.Reason = webActionError(e)
 	event.Reason = j.Reason
@@ -458,6 +467,9 @@ func (s workflowStore) advance(w *workflow, c workflowCapacity) error {
 	if w.ConsoleKey != "" {
 		var err error
 		journal, err = newConsoleJournal(dir, w.ID, w.ConsoleKey)
+		if journal != nil && w.Spec.Joint {
+			journal.seq = max(journal.seq, w.JointSeq)
+		}
 		if err != nil {
 			w.ConsoleLost = true
 		}
@@ -530,6 +542,9 @@ func (s workflowStore) advance(w *workflow, c workflowCapacity) error {
 		if journal.failed {
 			w.ConsoleLost = true
 		}
+	}
+	if journal != nil && w.Spec.Joint {
+		w.JointSeq = journal.seq
 	}
 	if w.Phase == "queued" && (len(units) == 0 || w.Next > time.Now().Unix()) {
 		w.Phase = "waiting"
