@@ -28,21 +28,12 @@ var nodeProtectedPaths = []string{
 }
 
 func nodeGit(repo string, args ...string) ([]byte, error) {
-	full := []string{"-c", "core.hooksPath=/dev/null", "-c", "gc.auto=0", "-c", "maintenance.auto=false", "-c", "commit.gpgsign=false", "-c", "user.name=Router Worker", "-c", "user.email=worker@localhost"}
-	full = append(full, args...)
-	cmd := exec.Command("git", full...)
-	cmd.Dir = repo
-	var stdout, stderr bytes.Buffer
-	cmd.Stdout, cmd.Stderr = &stdout, &stderr
-	cmd.Env = nodeSafeEnv()
-	if err := cmd.Run(); err != nil {
-		return nil, errors.New("Git 操作失败，请检查候选包和节点环境")
-	}
-	return bytes.TrimSpace(stdout.Bytes()), nil
+	out, err := nodeGitRaw(repo, args...)
+	return bytes.TrimSpace(out), err
 }
 
 func nodeGitRaw(repo string, args ...string) ([]byte, error) {
-	full := []string{"-c", "core.hooksPath=/dev/null", "-c", "gc.auto=0", "-c", "maintenance.auto=false", "-c", "commit.gpgsign=false", "-c", "user.name=Router Worker", "-c", "user.email=worker@localhost"}
+	full := []string{"-c", "core.hooksPath=/dev/null", "-c", "gc.auto=0", "-c", "maintenance.auto=false", "-c", "commit.gpgsign=false", "-c", "user.name=JBotCoder", "-c", "user.email=worker@localhost"}
 	full = append(full, args...)
 	cmd := exec.Command("git", full...)
 	cmd.Dir, cmd.Env = repo, nodeSafeEnv()

@@ -58,6 +58,8 @@ func wfGraph() workflowSpec {
 }
 func TestWorkflowLocalGraphAndRecovery(t *testing.T) {
 	root := wfStart(t)
+	t.Setenv("GIT_AUTHOR_NAME", "Caller Author")
+	t.Setenv("GIT_COMMITTER_NAME", "Caller Committer")
 	before, e := gitAt(root, "rev-parse", "HEAD")
 	wfCheck(t, e)
 	s := workflowStore{}
@@ -95,6 +97,24 @@ func TestWorkflowLocalGraphAndRecovery(t *testing.T) {
 		}
 		_, e = nodeGit(repo, "merge-base", "--is-ancestor", j.SHA, w.SHA)
 		wfCheck(t, e)
+	}
+	// Check the actual candidate and join commits, excluding the caller's base.
+	log, e := nodeGitText(repo, "log", "--format=%an%x09%cn%x09%P", w.Base+".."+w.SHA)
+	wfCheck(t, e)
+	candidates, merges := 0, 0
+	for _, line := range strings.Split(log, "\n") {
+		fields := strings.Split(line, "\t")
+		if len(fields) != 3 || fields[0] != "JBotCoder" || fields[1] != "JBotCoder" {
+			t.Fatal("expected JBotCoder as both author and committer")
+		}
+		if len(strings.Fields(fields[2])) > 1 {
+			merges++
+		} else {
+			candidates++
+		}
+	}
+	if candidates != len(w.Jobs) || merges == 0 {
+		t.Fatalf("incomplete commit coverage: %d candidates and %d merges", candidates, merges)
 	}
 	steps, e := filepath.Glob(filepath.Join(repo, "step-*"))
 	wfCheck(t, e)
