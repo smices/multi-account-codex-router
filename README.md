@@ -218,6 +218,8 @@ codex.sh deck upgrade --apply
 
 运行 `codex.sh cluster wizard`。调度运行在控制端前台，必须保持该终端和 SSH 网络可用。HAPI 继续提供远程会话和目录浏览。批次走专用 SSH 连接，不通过 HAPI Relay 传送任务。两套登录状态相互独立。
 
+如果控制端和节点的 Git 版本不同，可将控制端 Router 私有目录中的 `cluster/git-runtime` 符号链接指向可信的独立 Git 安装目录。该目录需包含 `bin/git`、`libexec/git-core` 和 `share/git-core/templates`。通过 `codex.sh` 启动的 `cluster`、`fleet`、`workflow` 和 `workbench` 会使用这份 Git。用 `codex.sh cluster status` 核对实际版本。移除该链接即可恢复终端默认值。直接启动 Codex 和 `-a` 选账号的环境保持不变。
+
 1. **多机健康检查** 对照控制端的 Router 文件摘要和 Git、Node.js、npm 和 Codex 版本。RTK、OpenCode、HAPI、uv 按需同步。登录标志仅做预检，不能保证额度或服务可用。
 2. **新增执行节点** 适用于已有 Git、Node.js、npm、Codex、HAPI 工作目录和 SSH 登录的 Apple Silicon Mac。核对主机指纹后登记专用公钥。仅信任自己控制的节点和控制端。强制入口禁止普通交互式 Shell 和转发，但允许安装调度代码、运行项目脚本和启动模型，必须像保护远程执行权限一样保护私钥。
 3. **同步依赖向导** 选择一台或全部节点，核对版本后确认。使用独立的调度安装目录。可同步 Router 和同平台已签名的 RTK、OpenCode、HAPI、uv 单文件程序。不会覆盖原有系统程序、全局配置、账号或凭据。Git、Codex 版本不匹配时停止。Node.js 和 npm 不参与 Router 版本对齐，具体项目可能仍需要它们，防止无意改变系统运行环境。不同节点独立更新，若局部失败可修复后重跑。

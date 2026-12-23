@@ -165,3 +165,46 @@ func TestWizardTaskLabelIsLiteral(t *testing.T) {
 		t.Fatal("duplicate option accepted")
 	}
 }
+
+func TestCompatibilityLauncherClusterGitScope(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("PATH", "/usr/bin:/bin")
+	t.Setenv("GIT_EXEC_PATH", "original-exec")
+	t.Setenv("GIT_TEMPLATE_DIR", "original-templates")
+	launcher := filepath.Join(home, "codex.sh")
+	script, err := os.ReadFile("../../codex.sh")
+	wfCheck(t, err)
+	wfCheck(t, os.WriteFile(launcher, script, 0700))
+	core := "#!/bin/sh\nprintf '%s\\n' \"$(command -v git)\" \"$GIT_EXEC_PATH\" \"$GIT_TEMPLATE_DIR\" \"$@\"\n"
+	wfCheck(t, os.WriteFile(filepath.Join(home, ".router-core"), []byte(core), 0700))
+	check := func(usePrivate bool, args ...string) {
+		t.Helper()
+		out, err := exec.Command(launcher, args...).Output()
+		wfCheck(t, err)
+		want := []string{"/usr/bin/git", "original-exec", "original-templates"}
+		if usePrivate {
+			rt := dataPath("cluster", "git-runtime")
+			want = []string{filepath.Join(rt, "bin/git"), filepath.Join(rt, "libexec/git-core"), filepath.Join(rt, "share/git-core/templates")}
+		}
+		if string(out) != strings.Join(append(want, args...), "\n")+"\n" {
+			t.Fatal("unexpected Git runtime or argument handling", args)
+		}
+	}
+	check(false, "cluster", "status")
+	release := filepath.Join(home, "Dedicated Git")
+	for _, entry := range []string{"bin", "libexec/git-core", "share/git-core/templates"} {
+		wfCheck(t, os.MkdirAll(filepath.Join(release, entry), 0700))
+	}
+	wfCheck(t, os.MkdirAll(clusterRoot(), 0700))
+	wfCheck(t, os.Symlink(release, dataPath("cluster", "git-runtime")))
+	check(false, "workbench", "status")
+	wfCheck(t, os.WriteFile(filepath.Join(release, "bin", "git"), []byte("#!/bin/sh\nexit 0\n"), 0700))
+	for _, op := range []string{"cluster", "workbench", "fleet", "workflow"} {
+		check(true, op, "status")
+	}
+	check(false)
+	check(false, "-a", "3")
+	check(false, "--", "cluster", "status")
+	check(false, "exec", "keep my settings")
+}

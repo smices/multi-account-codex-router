@@ -28,4 +28,20 @@ if [[ ! -x "$SCRIPT_DIR/.router-core" ]]; then
   printf '%s\n' 'Codex Router 尚未构建，请在源码目录运行 ./install.sh --program-only' >&2
   exit 1
 fi
+# Optional controller-only Git distribution. Native Codex and account
+# selection must inherit the caller's original environment.
+case "${1:-}" in
+  cluster|fleet|workflow|workbench)
+    git_runtime="${HOME:-}/.codex-router/cluster/git-runtime"
+    if [[ -n "${HOME:-}" && -L "$git_runtime" ]]; then
+      if [[ -x "$git_runtime/bin/git" && -d "$git_runtime/libexec/git-core" && -d "$git_runtime/share/git-core/templates" ]]; then
+        export GIT_EXEC_PATH="$git_runtime/libexec/git-core"
+        export GIT_TEMPLATE_DIR="$git_runtime/share/git-core/templates"
+        export PATH="$git_runtime/bin:$GIT_EXEC_PATH:$PATH"
+      else
+        printf '%s\n' 'Router 专用 Git 已不可用，改用终端环境。请核对节点版本。' >&2
+      fi
+    fi
+    ;;
+esac
 exec "$SCRIPT_DIR/.router-core" "$@"
