@@ -92,11 +92,18 @@ func clusterTransport(command []string, name, op string, fields M, body []byte) 
 	if len(command) == 0 || len(body) > nodePacketLimit {
 		return nil, nil, errors.New("无效 SSH 命令或数据包过大")
 	}
+	console := consoleSink(fields)
+	if op != "develop" && op != "review" {
+		console = nil
+	}
 	headerMap := M{}
 	for k, v := range fields {
-		if k != "op" && k != "size" && k != "sum" && k != "error" {
+		if k != "op" && k != "size" && k != "sum" && k != "error" && k != "_console" && k != "console_stream" {
 			headerMap[k] = v
 		}
+	}
+	if console != nil {
+		headerMap["console_stream"] = true
 	}
 	headerMap["op"], headerMap["size"], headerMap["sum"] = op, len(body), clusterChecksum(body)
 	header, err := json.Marshal(headerMap)
@@ -108,25 +115,45 @@ func clusterTransport(command []string, name, op string, fields M, body []byte) 
 	request = append(request, '\n')
 	request = append(request, body...)
 	timeout := 300 * time.Second
+	responseLimit := nodePacketLimit + 32768
 	if op == "develop" || op == "review" {
 		timeout = 80 * time.Minute
 	} else if op == "fleet-probe" {
 		timeout = 30 * time.Second
+	} else if op == "fleet-workflow-console" {
+		timeout = 12 * time.Second
+		responseLimit = 2 << 20
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, command[0], command[1:]...)
 	cmd.Stdin, cmd.Stderr = bytes.NewReader(request), io.Discard
 	var output cappedBuffer
-	output.limit = nodePacketLimit + 32768
-	cmd.Stdout = &output
+	output.limit = responseLimit
+	var streamed *consoleResponseWriter
+	if console != nil {
+		streamed = newConsoleResponseWriter(console, responseLimit)
+		cmd.Stdout = streamed
+	} else {
+		cmd.Stdout = &output
+	}
 	if err = cmd.Run(); err != nil {
 		if ctx.Err() != nil {
 			return nil, nil, fmt.Errorf("%s 连接超时", name)
 		}
+		if streamed != nil && streamed.err != nil {
+			return nil, nil, streamed.err
+		}
 		return nil, nil, fmt.Errorf("%s SSH 未连接或节点入口异常", name)
 	}
-	line, rest, ok := bytes.Cut(output.Bytes(), []byte{'\n'})
+	response := output.Bytes()
+	if streamed != nil {
+		response, err = streamed.bytes()
+		if err != nil {
+			return nil, nil, err
+		}
+	}
+	line, rest, ok := bytes.Cut(response, []byte{'\n'})
 	if !ok || len(line) == 0 || len(line) >= 32768 {
 		return nil, nil, errors.New("响应头无效")
 	}
@@ -140,6 +167,12 @@ func clusterTransport(command []string, name, op string, fields M, body []byte) 
 	}
 	delete(info, "size")
 	delete(info, "sum")
+	if streamed != nil {
+		delete(info, "_console")
+		delete(info, "console_stream")
+		delete(info, "frame")
+		delete(info, "event")
+	}
 	if message := str(info["error"]); message != "" {
 		var metrics M
 		if op == "develop" || op == "review" {

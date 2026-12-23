@@ -213,6 +213,27 @@ async function verifyPreview() {
     if (width === 320) await shot('mobile');
   }
   await navigate('工作流');
+  await btn('新建巡检').click();
+  await open.getByLabel('检查和修复要求').fill('检查合成项目的空输入行为');
+  assert.equal(await open.getByLabel('间隔（分钟）').inputValue(), '30');
+  assert.equal(await open.getByLabel('验收通过后自动推送', { exact: false }).isChecked(), false);
+  await shot('monitor-setup');
+  await page.setViewportSize({ width: 320, height: 740 });
+  await ready('narrow monitor wizard');
+  assert(await open.evaluate((el) => el.scrollWidth <= el.clientWidth + 1), 'monitor dialog overflow');
+  await shot('monitor-mobile');
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const schedulePlan = await response('preview', () => btn('预览巡检规则', open).click());
+  assert.equal(schedulePlan.payload.monitor.push, false);
+  assert.equal(schedulePlan.payload.monitor.minutes, 30);
+  await response('confirm', () => btn('确认执行', open).click());
+  await btn('暂停巡检').waitFor();
+  await response('preview', () => btn('暂停巡检').click());
+  await response('confirm', () => btn('确认执行', open).click());
+  await btn('恢复巡检').waitFor();
+  await response('preview', () => btn('删除规则').click());
+  await response('confirm', () => btn('确认执行', open).click());
+  await btn('恢复巡检').waitFor({state:'hidden'});
   const create = btn('新建工作流');
   await create.focus();
   await page.keyboard.press('Enter');
@@ -262,7 +283,12 @@ async function verifyPreview() {
   );
   assert.equal(plan.payload.workflow.offline, true);
   assert.equal(plan.payload.workflow.steps[0].criteria.length, 2);
+  const existingWorkflowIds = await page
+    .locator('.wf-list button')
+    .evaluateAll((buttons) => buttons.map((button) => button.getAttribute('data-workflow-id')).filter(Boolean));
   await response('confirm', () => btn('确认提交工作流', open).click());
+  const { verifyWorkflowConsole } = await import('./accept-workflow-console.mjs');
+  await verifyWorkflowConsole({ page, btn, shot, ready, url, assert, existingWorkflowIds });
   await btn('执行下一阶段').waitFor();
   await btn('执行下一阶段').click();
   await btn('确认执行下一阶段', open).click();
@@ -307,6 +333,27 @@ try {
     await page.waitForFunction(() => !document.querySelector('.wf-list'));
     assert.deepEqual(errors, []);
     console.log('Verified cancel and scoped deletion of synthetic workflow.');
+  } else if (process.argv[3] === 'live-console') {
+    await navigate('工作流');
+    await btn('实时控制台').click();
+    const view = page.locator('.workflow-console');
+    await view.getByText('已连接', { exact: true }).waitFor();
+    await view.getByText('开始开发', { exact: true }).first().waitFor();
+    await response('preview', () => btn('执行下一阶段').click());
+    await response('confirm', () => btn('确认执行下一阶段', open).click());
+    await view.getByText('联合验收通过', { exact: true }).waitFor({ timeout: 15000 });
+    await view.getByText('输出已结束', { exact: true }).waitFor();
+    await btn('执行回放').waitFor();
+    await view.locator('.summary').getByText('已通过', { exact: true }).waitFor();
+    await shot('workflow-live-complete');
+    const count = await view.locator('.entries li').count();
+    assert(count > 10);
+    await btn('关闭执行控制台', view).click();
+    await btn('执行回放').click();
+    await view.getByText('联合验收通过', { exact: true }).waitFor();
+    assert.equal(await view.locator('.entries li').count(), count);
+    assert.deepEqual(errors, []);
+    console.log('Verified real WebSocket output, independent review and replay.');
   } else if (process.argv[3] === 'viewer') {
     await page.getByRole('heading', { name: '工作流看板' }).waitFor();
     await page.getByText('等待审核', { exact: true }).first().waitFor();

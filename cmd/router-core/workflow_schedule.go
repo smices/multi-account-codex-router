@@ -68,7 +68,7 @@ func (s workflowStore) runLocked(w *workflow) error {
 			w.Phase, w.Reason = "blocked", "节点登记变化，请核对机器后重新建立工作流"
 			return s.save(w)
 		}
-		if !w.Spec.Offline {
+		if !w.Spec.Offline && !w.Spec.Inspection {
 			if head, e := nodeGitText(w.Root, "rev-parse", "HEAD"); e != nil || head != w.Base {
 				w.Phase, w.Reason = "blocked", "项目基准变化，请恢复原基准或重新创建工作流"
 				return s.save(w)
@@ -151,6 +151,10 @@ func workflowNodeControl(req M, body []byte) (M, []byte, error) {
 			}
 		}
 		w := newWorkflow(id, "", "", str(req["base"]), spec, body)
+		w.ConsoleKey = str(req["consoleKey"])
+		if w.ConsoleKey != "" && !sha256Pattern.MatchString(w.ConsoleKey) {
+			return nil, nil, errConsole
+		}
 		if e = s.create(w, body); e != nil {
 			return nil, nil, e
 		}
@@ -176,6 +180,17 @@ func workflowNodeControl(req M, body []byte) (M, []byte, error) {
 		return nil, nil, errors.New("调度记录不匹配")
 	}
 	switch op {
+	case "fleet-workflow-console":
+		after, ok := webProgressInteger(req["after"])
+		if !ok || after > 1<<53-1 || len(body) != 0 {
+			return nil, nil, errConsole
+		}
+		page, err := readConsolePage(s.folder(id), int64(after), !w.active(), w.ConsoleLost)
+		if err != nil {
+			return nil, nil, errConsole
+		}
+		raw, err := json.Marshal(page)
+		return M{}, raw, err
 	case "fleet-workflow-result":
 		if w.Spec.Offline {
 			return nil, nil, errors.New("演练不可接收")
@@ -225,15 +240,21 @@ func (w *workflow) syncRemote(retry bool) error {
 		return errors.New("工作流回执解析失败")
 	}
 	remote, e := decodeWorkflow(w.ID, m)
-	if e != nil || remote.identity() != w.identity() {
+	if e != nil || remote.identity() != w.identity() || remote.ConsoleKey != w.ConsoleKey {
 		return errors.New("远端批次与本地不一致")
 	}
 	remote.Root, remote.Binding, remote.Imported = w.Root, w.Binding, w.Imported
+	remote.consoleSecret = w.consoleSecret
 	*w = *remote
 	return nil
 }
 
 func (s workflowStore) dispatch(w *workflow, body []byte) error {
+	if s.pair == nil && w.ConsoleKey == "" {
+		if e := w.initConsole(); e != nil {
+			return e
+		}
+	}
 	if w.Spec.Executor != "fleet" {
 		return s.create(w, body)
 	}
@@ -267,7 +288,7 @@ func (w *workflow) send(body []byte) error {
 			request.Steps[i].Needs = nil
 		}
 	}
-	resp, raw, e := fleetRemote("workflow-submit", M{"spec": request, "id": w.ID, "base": w.Base, "release": w.Release}, body)
+	resp, raw, e := fleetRemote("workflow-submit", M{"spec": request, "id": w.ID, "base": w.Base, "release": w.Release, "consoleKey": w.ConsoleKey}, body)
 	if e != nil || resp["accepted"] != w.identity() {
 		return errors.New("未取得常驻队列回执，请刷新该工作流，避免重复提交")
 	}
@@ -279,10 +300,11 @@ func (w *workflow) send(body []byte) error {
 		return errors.New("常驻队列回执损坏，请刷新核对")
 	}
 	remote, err := decodeWorkflow(w.ID, m)
-	if err != nil || remote.identity() != w.identity() {
+	if err != nil || remote.identity() != w.identity() || remote.ConsoleKey != w.ConsoleKey {
 		return errors.New("常驻工作流版本与提交不符")
 	}
 	remote.Root, remote.Binding, remote.Imported = w.Root, w.Binding, w.Imported
+	remote.consoleSecret = w.consoleSecret
 	*w = *remote
 	return nil
 }

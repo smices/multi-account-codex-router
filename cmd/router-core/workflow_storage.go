@@ -13,6 +13,9 @@ import (
 
 var workflowFile = regexp.MustCompile(`^(source|outbox|result|step-(0[1-9]|1[0-2])(-input)?)\.bundle$`)
 
+func workflowDataFile(name string) bool {
+	return workflowFile.MatchString(name) || name == consoleFile || name == consoleFile+"-journal" || name == consoleFile+"-wal" || name == consoleFile+"-shm"
+}
 func (s workflowStore) usage(id string) int64 {
 	if !fleetID.MatchString(id) {
 		return 0
@@ -20,7 +23,7 @@ func (s workflowStore) usage(id string) int64 {
 	var bytes int64
 	entries, _ := os.ReadDir(s.folder(id))
 	for _, entry := range entries {
-		if !workflowFile.MatchString(entry.Name()) {
+		if !workflowDataFile(entry.Name()) {
 			continue
 		}
 		if st, e := entry.Info(); e == nil && st.Mode().IsRegular() {
@@ -38,7 +41,7 @@ func (s workflowStore) matchesTombstone(id, identity string) bool {
 	return e == nil && string(b) == identity
 }
 
-// Delete only Router-owned bundle names; never traverse a workspace or follow
+// Delete only Router-owned bundle and encrypted console names; never traverse a workspace or follow
 // links. Keep a digest tombstone so retries can't resurrect a deleted request.
 func (s workflowStore) deleteWorkflow(w *workflow) error {
 	dir := s.folder(w.ID)
@@ -52,7 +55,7 @@ func (s workflowStore) deleteWorkflow(w *workflow) error {
 	var names []string
 	for _, entry := range files {
 		name := entry.Name()
-		if !workflowFile.MatchString(name) && name != "control.json" {
+		if !workflowDataFile(name) && name != "control.json" {
 			continue
 		}
 		path := filepath.Join(dir, name)

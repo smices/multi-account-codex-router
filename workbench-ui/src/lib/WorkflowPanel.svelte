@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount, tick } from 'svelte';
-  import { ArrowRight, Check, GitBranch, Layers, Plus, RefreshCw, X } from '@lucide/svelte';
+  import { ArrowRight, Check, GitBranch, Layers, Plus, RefreshCw, ScrollText, X } from '@lucide/svelte';
   import { Button } from '$lib/components/ui/button';
   import { Input } from '$lib/components/ui/input';
   import {
@@ -10,15 +10,19 @@
     type WorkflowCheck,
     type Project,
   } from './operations';
+  import MonitorPanel from './MonitorPanel.svelte';
+  import WorkflowConsole from './WorkflowConsole.svelte';
 
   let {
     data,
     post,
     reload,
+    token,
   }: {
     data: State;
     post: <T>(path: string, payload: object) => Promise<T>;
     reload: () => Promise<void>;
+    token?: string;
   } = $props();
 
   const modes: Record<string, [string, string]> = {
@@ -85,7 +89,11 @@
   let tab = $state('all'),
     current = $state('');
   const rows = $derived(all.filter((w) => tab === 'all' || group(w) === tab));
-  const active = $derived(rows.find((w) => w.id === current) ?? rows[0]);
+  let consoleWorkflowId = $state('');
+  let consoleStep = $state<number>();
+  const consoleWorkflow = $derived(all.find((w) => w.id === consoleWorkflowId));
+  // Keep actions on the watched job even when a new job arrives or a status filter changes.
+  const active = $derived(consoleWorkflow ?? rows.find((w) => w.id === current) ?? rows[0]);
   const nodes = $derived(data.workflowNodes ?? []);
   const accounts = $derived(data.accounts.filter((a) => a.auth && !a.paused));
   const live = $derived(active && ['running', 'waiting', 'queued'].includes(active.phase));
@@ -114,6 +122,18 @@
   );
   const summary = (w: Workflow) =>
     w.jobs.filter((j) => j.phase === 'passed').length + ' / ' + w.jobs.length;
+  const isTerminal = (w: Workflow) =>
+    ['passed', 'blocked', 'failed', 'cancelled', 'interrupted'].includes(w.phase);
+  function showConsole(workflow: Workflow, step?: number) {
+    current = workflow.id;
+    consoleWorkflowId = workflow.id;
+    consoleStep = step;
+    void tick().then(() => detail?.querySelector('.workflow-console')?.scrollIntoView({ block: 'start' }));
+  }
+  function closeConsole() {
+    consoleWorkflowId = '';
+    consoleStep = undefined;
+  }
   const role = (host?: string, id?: number) => host || (id ? '本机 #' + id : '待分配');
   let modal: HTMLDialogElement;
   let page = $state(0),
@@ -148,6 +168,7 @@
     Record<string, { lastSuccess?: number; nextRetry?: number; failures: number; error?: string }>
   >({});
   export function focusWorkflow(id: string) {
+    closeConsole();
     tab = 'all';
     current = id;
   }
@@ -420,11 +441,15 @@
   }
 </script>
 
+{#if !data.readOnly}
+  <MonitorPanel {data} {post} {reload} focus={focusWorkflow} />
+{/if}
 <div class="controls-row filters" aria-label="筛选工作流">
   {#each tabs as t (t[0])}
     <button
       aria-pressed={tab === t[0]}
       onclick={() => {
+        closeConsole();
         tab = t[0];
         current = '';
       }}
@@ -450,9 +475,11 @@
       {#each rows as row (row.id)}
         <button
           class={{ chosen: row.id === active.id }}
+          data-workflow-id={row.id}
           aria-current={row.id === active.id ? 'true' : undefined}
           onclick={() => {
             current = row.id;
+            closeConsole();
             if (window.matchMedia('(max-width: 900px)').matches)
               detail?.scrollIntoView({ block: 'start' });
           }}
@@ -548,6 +575,9 @@
           )} · {time(active.verified)}
         </p>{/if}
       <div class="controls-row actions">
+        <Button variant="outline" size="sm" onclick={() => showConsole(active)}>
+          <ScrollText size={15} />{isTerminal(active) ? '执行回放' : '实时控制台'}
+        </Button>
         {#if active.spec.executor === 'fleet' && !active.withdrawn && !data.readOnly}
           <Button
             variant="outline"
@@ -612,6 +642,23 @@
           </Button>
         {/if}
       </div>
+      {#if consoleWorkflow}
+        {#key consoleWorkflow.id}
+          <WorkflowConsole
+            {token}
+            workflow={consoleWorkflow}
+            step={consoleStep}
+            readOnly={!!data.readOnly}
+            close={closeConsole}
+            onEnded={() => {
+              const watching = consoleWorkflow;
+              if (!watching || isTerminal(watching)) return;
+              if (watching.spec.executor === 'fleet') void refreshRemote(watching.id);
+              else void reload();
+            }}
+          />
+        {/key}
+      {/if}
       <ol>
         {#each active.jobs as job, i (active.id + '-' + i)}
           <li>
@@ -624,6 +671,14 @@
                   ? '等待前序'
                   : status[job.phase] || job.phase}
               </b>
+              <Button
+                variant="outline"
+                size="sm"
+                aria-label={`打开第 ${i + 1} 项${isTerminal(active) ? '执行回放' : '实时控制台'}`}
+                onclick={() => showConsole(active, i + 1)}
+              >
+                {isTerminal(active) ? '查看执行回放' : '查看实时输出'}
+              </Button>
             </div>
             {#if active.spec.steps[i].needs?.length}<small>
                 依赖第 {active.spec.steps[i].needs?.join('、')} 项 ·

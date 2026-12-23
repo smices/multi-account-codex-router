@@ -28,6 +28,11 @@ func TestWorkbenchBrowser(t *testing.T) {
 		wfCheck(t, e)
 	}
 	root := wfStart(t)
+	bare := filepath.Join(t.TempDir(), "monitor.git")
+	for _, args := range [][]string{{"init", "-q", "--bare", bare}, {"remote", "add", "origin", bare}, {"push", "origin", "HEAD:refs/heads/main"}} {
+		_, err := nodeGit(root, args...)
+		wfCheck(t, err)
+	}
 	if bundle != nil {
 		wfCheck(t, installUIBundle(bundle))
 	}
@@ -85,6 +90,22 @@ func TestWorkbenchBrowser(t *testing.T) {
 	if rows, e := (workflowStore{}).list(); e != nil || len(rows) != 0 {
 		t.Fatal("workflow delete did not retire the fixture")
 	}
+	// Also exercise the real Go WebSocket and the rendered UI together.
+	// The separate mocked stream covers deterministic gaps and pagination.
+	live := wfSubmit(t, workflowSpec{Mode: "parallel", Executor: "local", Offline: true, Limit: 2, Steps: []workflowStep{{Goal: "one"}, {Goal: "two"}}})
+	store := workflowStore{}
+	pre, err := store.tick()
+	wfCheck(t, err)
+	if pre != "已处理一项" {
+		t.Fatal("could not start synthetic development")
+	}
+	visit("live-console")
+	live, err = store.read(live.ID)
+	wfCheck(t, err)
+	if live.Phase != "passed" || live.Verified == 0 {
+		t.Fatal("missing joint acceptance")
+	}
+	wfCheck(t, store.deleteWorkflow(live))
 	total := 0
 	for _, db := range f.dbs {
 		var n int

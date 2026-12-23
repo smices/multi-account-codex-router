@@ -99,6 +99,7 @@ func waitWebSessionOutput(t *testing.T, results <-chan webWatchReadResult, timeo
 }
 
 func TestWebTerminalWatchIsReadOnlyAndRevocationClosesIt(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
 	w := &workbench{}
 	server := httptest.NewServer(w)
 	defer server.Close()
@@ -317,6 +318,7 @@ func TestWebSessionWatchRejectsUnavailableAndUnpairedTargets(t *testing.T) {
 }
 
 func TestWebTerminalWatchUsesAfterCursor(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
 	w := &workbench{}
 	server := httptest.NewServer(w)
 	defer server.Close()

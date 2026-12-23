@@ -10,6 +10,7 @@ import (
 type nodeUsageWriter struct {
 	mu       sync.Mutex
 	activity bool
+	emit     consoleEmit
 	pending  []byte
 	skip     bool
 	counts   M
@@ -33,6 +34,8 @@ func (w *nodeUsageWriter) Write(p []byte) (int, error) {
 		if ok {
 			if !w.skip {
 				w.parseLine()
+			} else {
+				consoleSend(w.emit, M{"kind": "output", "text": "Oversized Codex event omitted", "truncated": true})
 			}
 			w.pending = w.pending[:0]
 			w.skip = false
@@ -78,6 +81,7 @@ func addNodeUsage(job, report, fields M) M {
 }
 
 func (w *nodeUsageWriter) parseLine() {
+	consoleJSONLine(w.emit, w.pending)
 	if w.activity {
 		flowProgressApplyEvent(w.pending, w.counts)
 	}

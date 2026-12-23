@@ -227,7 +227,7 @@ func workflowChangePlan(w *workflow, action string) (string, func() (string, err
 		}
 		if action == "upgrade" || action == "resume" {
 			if !w.Spec.Offline {
-				if e := checkWorkflowProject(w.Root, w.Base); e != nil {
+				if e := w.checkProjectSource(); e != nil {
 					return "", e
 				}
 			}
@@ -293,9 +293,10 @@ func (s workflowStore) changeRemote(w *workflow, action, version string) (*workf
 	if action == "upgrade" {
 		expected.Release = clusterRelease()
 	}
-	if e != nil || remote.identity() != expected.identity() {
+	if e != nil || remote.identity() != expected.identity() || remote.ConsoleKey != current.ConsoleKey {
 		return nil, errors.New("节点操作回执不匹配")
 	}
+	remote.consoleSecret = current.consoleSecret
 	remote.Root, remote.Binding, remote.Imported = current.Root, current.Binding, current.Imported
 	return remote, s.acknowledge(remote)
 }

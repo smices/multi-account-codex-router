@@ -25,10 +25,31 @@ func checkWorkflowProject(root, head string) error {
 	}
 	return nil
 }
+
+// A monitor takes its baseline from the selected remote branch. The
+// controller's checkout may be at a different commit or on another branch.
+func (w *workflow) checkProjectSource() error {
+	if !w.Spec.Inspection {
+		return checkWorkflowProject(w.Root, w.Base)
+	}
+	top, e := repoTop()
+	if e != nil || top != w.Root {
+		return errors.New("项目目录已变化，请重新选择")
+	}
+	origin, e := monitorOrigin(w.Root)
+	if e != nil || digest(origin) != w.Spec.InspectionOrigin {
+		return errors.New("巡检仓库地址已变化，请核对原项目")
+	}
+	return nil
+}
+
 func workflowSubmitPlan(spec workflowSpec) (string, func() (string, error), error) {
 	return workflowSubmitPlanAs(spec, workflowSubmission{})
 }
 func workflowSubmitPlanAs(spec workflowSpec, submission workflowSubmission) (string, func() (string, error), error) {
+	if spec.Inspection {
+		return "", nil, errors.New("请从定时巡检创建检查任务")
+	}
 	if !isUnlocked() {
 		return "", nil, errLocked
 	}
@@ -89,6 +110,9 @@ func workflowSubmitPlanAs(spec workflowSpec, submission workflowSubmission) (str
 	fmt.Fprintf(&summary, "审核 %s", roles(spec.Reviewer, spec.Review))
 	if spec.Distinct {
 		summary.WriteString("（必须使用不同账号）")
+	}
+	if spec.Rotate {
+		summary.WriteString("（从第二项起交替开发和审核）")
 	}
 	if spec.Mode == "serial" {
 		summary.WriteString("\n依次执行，每项使用相同基准。")
@@ -195,7 +219,7 @@ func workflowControlPlan(action, id string, step int) (string, func() (string, e
 		if !gitRevision.MatchString(sha) {
 			return "", nil, errors.New("候选编号无效")
 		}
-		if err = checkWorkflowProject(w.Root, w.Base); err != nil {
+		if err = w.checkProjectSource(); err != nil {
 			return "", nil, err
 		}
 		summary += fmt.Sprintf("接收 %s %s 为本地候选分支，不切换、不合并、不推送。", name, sha[:12])
@@ -240,7 +264,7 @@ func workflowControlPlan(action, id string, step int) (string, func() (string, e
 		switch action {
 		case "workflow-resend":
 			if !cur.Spec.Offline {
-				if err = checkWorkflowProject(cur.Root, cur.Base); err != nil {
+				if err = cur.checkProjectSource(); err != nil {
 					return "", err
 				}
 			}
@@ -324,6 +348,7 @@ func workflowView(w *workflow) M {
 		return M{}
 	}
 	delete(m, "root")
+	delete(m, "consoleKey")
 	delete(m, "release")
 	delete(m, "binding")
 	delete(m, "digest")
@@ -428,6 +453,9 @@ func workflowCommand(a []string) error {
 	}
 	if !isUnlocked() {
 		return errLocked
+	}
+	if a[0] == "schedule" {
+		return monitorCommand(a[1:])
 	}
 	if a[0] == "storage" && len(a) == 1 {
 		return storageReport()

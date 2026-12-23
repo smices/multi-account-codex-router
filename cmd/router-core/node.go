@@ -17,6 +17,7 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 )
@@ -125,6 +126,37 @@ func nodeCommand(args []string) error {
 		return nodeFrameResponse(os.Stdout, M{"error": "传输校验失败"}, nil)
 	}
 	op := str(req["op"])
+	streamConsole := req["console_stream"] == true && (op == "develop" || op == "review")
+	delete(req, "console_stream")
+	delete(req, "_console")
+	var consoleMu sync.Mutex
+	if streamConsole {
+		consoleBytes := 0
+		consoleTruncated := false
+		req["_console"] = consoleEmit(func(event M) {
+			consoleMu.Lock()
+			defer consoleMu.Unlock()
+			frame, frameErr := consoleEventFrame(event)
+			if frameErr != nil || frame == nil {
+				return
+			}
+			if consoleBytes+len(frame) > consoleFrameTotalLimit {
+				if !consoleTruncated {
+					consoleTruncated = true
+					truncated, _ := consoleEventFrame(M{"kind": "output", "text": "Console output truncated", "truncated": true})
+					if len(truncated) > 0 && consoleBytes+len(truncated) <= consoleFrameTotalLimit {
+						if _, writeErr := os.Stdout.Write(truncated); writeErr == nil {
+							consoleBytes += len(truncated)
+						}
+					}
+				}
+				return
+			}
+			if _, writeErr := os.Stdout.Write(frame); writeErr == nil {
+				consoleBytes += len(frame)
+			}
+		})
+	}
 	if !nodeReadOnlyOperation(op) {
 		release, lockErr := lockFile(filepath.Join(nodeBase(), "node.lock"), true)
 		if lockErr != nil {
@@ -143,12 +175,16 @@ func nodeCommand(args []string) error {
 		info = metrics
 		payload = nil
 	}
+	if streamConsole {
+		consoleMu.Lock()
+		defer consoleMu.Unlock()
+	}
 	return nodeFrameResponse(os.Stdout, info, payload)
 }
 
 func nodeReadOnlyOperation(op string) bool {
 	switch op {
-	case "doctor", "fleet-probe", "fleet-status", "fleet-result", "fleet-enqueue", "fleet-workflow-status", "fleet-workflow-result", "fleet-workflow-submit", "fleet-workflow-retry", "fleet-workflow-control":
+	case "doctor", "fleet-probe", "fleet-status", "fleet-result", "fleet-enqueue", "fleet-workflow-status", "fleet-workflow-result", "fleet-workflow-submit", "fleet-workflow-retry", "fleet-workflow-control", "fleet-workflow-console":
 		return true
 	default:
 		return false

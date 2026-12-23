@@ -412,6 +412,15 @@ func serveLocal(once bool) error {
 	if err != nil {
 		return err
 	}
+	if !once {
+		stop := make(chan struct{})
+		defer close(stop)
+		go monitorLoop(stop)
+	} else if isUnlocked() {
+		if err := monitorTick(time.Now().Unix()); err != nil {
+			return err
+		}
+	}
 	previous := ""
 	var stamp time.Time
 	for {

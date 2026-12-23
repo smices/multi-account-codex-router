@@ -39,6 +39,7 @@
     post,
     reload,
     focusTask,
+    showWorkflows,
   }: {
     token: string;
     focusedTab: string;
@@ -47,6 +48,7 @@
     page: number;
     post: <T>(path: string, payload: object) => Promise<T>;
     reload: () => Promise<void>;
+    showWorkflows: () => void;
     focusTask: (key: string, project: string) => void;
   } = $props();
   let dialog: HTMLDialogElement;
@@ -152,6 +154,12 @@
     }
   }
   const batch = $derived(action === 'collaborate');
+  let trackExecution = $state(true);
+  const canTrack = $derived(
+    data.encrypted && data.workflowNodes?.length === 2 &&
+      (batch || action === 'fleet' || action === 'fleet-manual'),
+  );
+  const track = $derived(canTrack && trackExecution);
 
   const projects = $derived(
     extra && !data.projects.some((p) => p.id === extra?.id) ? [...data.projects, extra] : data.projects,
@@ -230,6 +238,7 @@
     directory = goals = '';
     phase = 'cancelled';
     mode = 'parallel';
+    trackExecution = true;
     gemini = false;
     project =
       (kind === 'purge'
@@ -289,8 +298,23 @@
       if (!plan) {
         title = title.trim().replace(/[\r\n\t]+/g, ' ');
         if (needsProject && directory.trim()) throw new Error('请先点击“使用路径”，核对项目后再预览。');
-        const payload =
-          action === 'web-resume'
+        const steps = batch
+          ? goals.split(/\r?\n/).map((v) => v.trim()).filter(Boolean)
+          : [title];
+        if (track && batch && steps.length < 2) throw new Error('请填写至少两项协作任务。');
+        const payload = track ? {
+          action: 'workflow-submit',
+          project,
+          workflow: {
+            executor: 'fleet',
+            mode: batch ? mode : 'parallel',
+            limit: batch && mode === 'parallel' ? 2 : 1,
+            developer: action === 'fleet' ? '' : developer,
+            reviewer: action === 'fleet' ? '' : reviewer,
+            rotate: batch,
+            steps: steps.map((goal) => ({goal})),
+          },
+        } : action === 'web-resume'
             ? { action, target, settings: { model, effort, speed } }
             : action === 'web-terminal-stop' || action === 'web-terminal-close'
               ? { action, target }
@@ -333,7 +357,8 @@
       historyOpen = false;
       if (action === 'web-terminal' || action === 'web-resume') showTerminal(result.id);
       await reload();
-      if (page >= 4 && page <= 6) void loadRemote(page);
+      if (track) showWorkflows();
+      else if (page >= 4 && page <= 6) void loadRemote(page);
     } catch (e) {
       error = explain(e);
       if (plan) {
@@ -442,6 +467,7 @@
     提交检出到独立工作区，开发和审核在不同机器上完成。所有子任务通过后，可联合验证，再接收候选分支。
   </p>
   <div class="controls-row work-actions">
+    <Button variant="outline" onclick={showWorkflows}>查看工作流与实时控制台</Button>
     <Button onclick={() => open('collaborate')}><Network data-icon="inline-start" />同项目协作</Button>
     <Button variant="outline" onclick={() => open('fleet')}>
       <Plus data-icon="inline-start" />双机任务
@@ -897,8 +923,15 @@
           向两台已登记的机器发送合成示例仓库，验证开发与审核流程。不使用当前项目，不调用模型。
         </p>
       {:else if hapi}<small>只转发上方文字，不同步仓库。目标会话可以调用模型并按其授权操作文件。</small>
-      {:else if action === 'fleet' || action === 'fleet-manual' || batch}<small>
-          向两台机器发送提交历史、执行仓库脚本并调用模型。{action === 'fleet-manual' || batch
+      {:else if action === 'fleet' || action === 'fleet-manual' || batch}
+        {#if canTrack}
+          <label class="controls-row">
+            <input type="checkbox" bind:checked={trackExecution} />
+            通过常驻双机工作流执行，支持实时控制台、回放和联合验收
+          </label>
+        {/if}
+        <small>
+          向两台机器发送提交历史、执行仓库脚本并调用模型。{!track && (action === 'fleet-manual' || batch)
             ? '本机工作台需保持运行。'
             : '队列接收成功后由常驻节点接管。'}
         </small>

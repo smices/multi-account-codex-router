@@ -148,7 +148,7 @@ func (w *workflow) recheckLegacy(dir string) error {
 
 // Join just the requested heads, never the caller's checkout. The resulting
 // bundle is also the actual input consumed by downstream development.
-func (w *workflow) combine(dir string, needs []int, final bool) (string, []byte, error) {
+func (w *workflow) combine(dir string, needs []int, final bool, emitters ...consoleEmit) (string, []byte, error) {
 	if len(needs) == 0 {
 		b, e := workflowBundle(dir, "source", w.Digest)
 		return w.Base, b, e
@@ -208,7 +208,7 @@ func (w *workflow) combine(dir string, needs []int, final bool) (string, []byte,
 				return "", nil, fmt.Errorf("最终联合验证依赖环境与第 %d 项候选阶段不一致（锁文件、准备脚本或工具链版本不同）", i+1)
 			}
 		}
-		if e = nodeVerify(repo, "full"); e != nil {
+		if e = nodeVerify(repo, "full", emitters...); e != nil {
 			return "", nil, errors.New("联合完整验证失败，请核对各项组合后再重验")
 		}
 		verifiedDeps, verifyFingerprintErr := nodeEnvironmentFingerprint(repo, w.Spec.Offline, method)
@@ -246,7 +246,7 @@ func (w *workflow) input(dir string, i int) ([]byte, error) {
 	j.Parent, j.Source = tip, clusterChecksum(b)
 	return b, nil
 }
-func (w *workflow) integrate(dir string) error {
+func (w *workflow) integrate(dir string, emitters ...consoleEmit) error {
 	w.SHA, w.Checksum, w.Verified = "", "", 0
 	if w.Spec.Mode == "audit" {
 		w.SHA, w.Verified = w.Base, time.Now().Unix()
@@ -258,7 +258,7 @@ func (w *workflow) integrate(dir string) error {
 	for i := len(w.Jobs); i > 0; i-- {
 		needs = append(needs, i)
 	}
-	sha, b, e := w.combine(dir, needs, true)
+	sha, b, e := w.combine(dir, needs, true, emitters...)
 	if e != nil {
 		return e
 	}
@@ -278,19 +278,10 @@ func (w *workflow) artifact(n int) (string, string, string, error) {
 	}
 	return "", "", "", errors.New("尚未取得有效验收结果")
 }
-func (w *workflow) receive(dir string, n int) error {
-	if w.Spec.Offline {
-		return errors.New("离线演练不可导入")
-	}
-	name, sha, sum, e := w.artifact(n)
+func (w *workflow) resultBundle(dir string, n int) ([]byte, error) {
+	name, _, sum, e := w.artifact(n)
 	if e != nil {
-		return e
-	}
-	if !gitRevision.MatchString(sha) {
-		return errors.New("候选版本无效")
-	}
-	if head, err := nodeGitText(w.Root, "rev-parse", "HEAD"); err != nil || head != w.Base {
-		return errors.New("项目基准变化，请在原基准重新接收")
+		return nil, e
 	}
 	var b []byte
 	if w.Spec.Executor == "fleet" {
@@ -299,10 +290,34 @@ func (w *workflow) receive(dir string, n int) error {
 		b, e = workflowBundle(dir, name, sum)
 	}
 	if e != nil {
-		return e
+		return nil, e
 	}
 	if clusterChecksum(b) != sum {
-		return errors.New("接收内容校验失败")
+		return nil, errors.New("接收内容校验失败")
+	}
+	return b, nil
+}
+func (w *workflow) receive(dir string, n int) error {
+	if w.Spec.Offline {
+		return errors.New("离线演练不可导入")
+	}
+	name, sha, _, e := w.artifact(n)
+	if e != nil {
+		return e
+	}
+	if !gitRevision.MatchString(sha) {
+		return errors.New("候选版本无效")
+	}
+	if w.Spec.Inspection {
+		if err := w.checkProjectSource(); err != nil {
+			return err
+		}
+	} else if head, err := nodeGitText(w.Root, "rev-parse", "HEAD"); err != nil || head != w.Base {
+		return errors.New("项目基准变化，请在原基准重新接收")
+	}
+	b, e := w.resultBundle(dir, n)
+	if e != nil {
+		return e
 	}
 	f, e := os.CreateTemp("", "router-receive-*.bundle")
 	if e != nil {

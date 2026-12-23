@@ -19,19 +19,31 @@ type workflowStep struct {
 	Criteria []string `json:"criteria,omitempty"`
 }
 type workflowSpec struct {
-	Mode      string         `json:"mode"`
-	Executor  string         `json:"executor"`
-	Steps     []workflowStep `json:"steps"`
-	Limit     int            `json:"limit"`
-	Offline   bool           `json:"offline"`
-	Dev       int            `json:"dev,omitempty"`
-	Review    int            `json:"review,omitempty"`
-	Developer string         `json:"developer,omitempty"`
-	Reviewer  string         `json:"reviewer,omitempty"`
-	Distinct  bool           `json:"distinct,omitempty"`
+	Rotate           bool           `json:"rotate,omitempty"`
+	Inspection       bool           `json:"inspection,omitempty"`
+	InspectionOrigin string         `json:"inspectionOrigin,omitempty"`
+	Mode             string         `json:"mode"`
+	Executor         string         `json:"executor"`
+	Steps            []workflowStep `json:"steps"`
+	Limit            int            `json:"limit"`
+	Offline          bool           `json:"offline"`
+	Dev              int            `json:"dev,omitempty"`
+	Review           int            `json:"review,omitempty"`
+	Developer        string         `json:"developer,omitempty"`
+	Reviewer         string         `json:"reviewer,omitempty"`
+	Distinct         bool           `json:"distinct,omitempty"`
 }
 
 func (s *workflowSpec) normalize() error {
+	if s.Rotate && (s.Executor != "fleet" || s.Developer == "" || s.Reviewer == "" || len(s.Steps) < 2) {
+		return errors.New("轮换角色需要两台指定节点和至少两步任务")
+	}
+	if (!s.Inspection && s.InspectionOrigin != "") || (s.Inspection && !sha256Pattern.MatchString(s.InspectionOrigin)) {
+		return errors.New("巡检的远程仓库标识无效")
+	}
+	if s.Inspection && (len(s.Steps) != 1 || s.Offline || s.Mode != "parallel" || s.Limit != 1) {
+		return errors.New("巡检仅执行单个检查任务")
+	}
 	if s.Executor == "" {
 		s.Executor = "local"
 	}
@@ -171,26 +183,29 @@ type workflowJob struct {
 	Feedback  []string          `json:"feedback,omitempty"`
 }
 type workflow struct {
-	Withdrawn bool          `json:"withdrawn,omitempty"`
-	Legacy    bool          `json:"legacy,omitempty"`
-	Pending   string        `json:"pending,omitempty"`
-	ID        string        `json:"id"`
-	Spec      workflowSpec  `json:"spec"`
-	Jobs      []workflowJob `json:"jobs"`
-	Root      string        `json:"root,omitempty"`
-	Release   string        `json:"release"`
-	Binding   string        `json:"binding,omitempty"`
-	Base      string        `json:"base"`
-	Digest    string        `json:"digest"`
-	Created   int64         `json:"created"`
-	Updated   int64         `json:"updated"`
-	Next      int64         `json:"next,omitempty"`
-	Phase     string        `json:"phase"`
-	Reason    string        `json:"reason,omitempty"`
-	SHA       string        `json:"sha,omitempty"`
-	Checksum  string        `json:"checksum,omitempty"`
-	Verified  int64         `json:"verified,omitempty"`
-	Imported  bool          `json:"imported,omitempty"`
+	ConsoleKey    string `json:"consoleKey,omitempty"`
+	ConsoleLost   bool   `json:"consoleLost,omitempty"`
+	consoleSecret string
+	Withdrawn     bool          `json:"withdrawn,omitempty"`
+	Legacy        bool          `json:"legacy,omitempty"`
+	Pending       string        `json:"pending,omitempty"`
+	ID            string        `json:"id"`
+	Spec          workflowSpec  `json:"spec"`
+	Jobs          []workflowJob `json:"jobs"`
+	Root          string        `json:"root,omitempty"`
+	Release       string        `json:"release"`
+	Binding       string        `json:"binding,omitempty"`
+	Base          string        `json:"base"`
+	Digest        string        `json:"digest"`
+	Created       int64         `json:"created"`
+	Updated       int64         `json:"updated"`
+	Next          int64         `json:"next,omitempty"`
+	Phase         string        `json:"phase"`
+	Reason        string        `json:"reason,omitempty"`
+	SHA           string        `json:"sha,omitempty"`
+	Checksum      string        `json:"checksum,omitempty"`
+	Verified      int64         `json:"verified,omitempty"`
+	Imported      bool          `json:"imported,omitempty"`
 }
 type workflowStore struct{ pair M }
 
@@ -215,6 +230,9 @@ func (s workflowStore) save(w *workflow) error {
 	if s.pair != nil {
 		return writeMap(name, m)
 	}
+	if w.consoleSecret != "" {
+		m["consoleSecret"] = w.consoleSecret
+	}
 	return vaultWrite(name, m)
 }
 func (s workflowStore) read(id string) (*workflow, error) {
@@ -234,6 +252,9 @@ func (s workflowStore) read(id string) (*workflow, error) {
 	}
 	w, e := decodeWorkflow(id, m["workflow"])
 	if e == nil {
+		if s.pair == nil {
+			w.consoleSecret = str(m["consoleSecret"])
+		}
 		w.Pending = s.pending(w)
 	}
 	return w, e
@@ -291,6 +312,9 @@ func (s workflowStore) list() ([]*workflow, error) {
 			key, e := recordName(filepath.Join(s.folder(id), "state.json"))
 			if e != nil || key != k {
 				return errors.New("工作流索引无效")
+			}
+			if s.pair == nil {
+				w.consoleSecret = str(m["consoleSecret"])
 			}
 			w.Pending = s.pending(w)
 			rows = append(rows, w)

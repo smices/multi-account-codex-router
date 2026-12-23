@@ -9,6 +9,7 @@ import (
 	"reflect"
 	"sort"
 	"strings"
+	"sync"
 	"testing"
 )
 
@@ -385,6 +386,17 @@ func TestWebBatchFakePeer(t *testing.T) {
 	if _, err := io.ReadFull(reader, body); err != nil {
 		_ = nodeFrameResponse(os.Stdout, M{"error": "test body invalid"}, nil)
 		os.Exit(0)
+	}
+	if request["console_stream"] == true && (request["op"] == "develop" || request["op"] == "review") {
+		delete(request, "console_stream")
+		var mu sync.Mutex
+		request["_console"] = consoleEmit(func(event M) {
+			mu.Lock()
+			defer mu.Unlock()
+			if nodeFrameConsoleEvent(os.Stdout, event) != nil {
+				os.Exit(2)
+			}
+		})
 	}
 	info, payload, err := nodeHandle(request, body, false)
 	if err != nil {

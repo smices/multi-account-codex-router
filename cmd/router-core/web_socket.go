@@ -99,6 +99,24 @@ func (w *workbench) terminalSocket(out http.ResponseWriter, r *http.Request) {
 			fail(first.ID, -32004, errTerminalMissing.Error())
 			return
 		}
+	case "workflow.watch", "task.watch":
+		var a struct {
+			Token  string
+			Target string
+			After  int64
+		}
+		if !parseTerminalJSON(first.Params, &a) || a.After < 0 || a.After > 1<<53-1 || !w.authorized(a.Token) || !w.canControl(a.Token) {
+			fail(first.ID, -32001, "需要重新配对")
+			return
+		}
+		if first.Method == "workflow.watch" && !fleetID.MatchString(a.Target) || !isUnlocked() {
+			fail(first.ID, -32004, "工作流不可用")
+			return
+		}
+		if ack(first.ID) {
+			w.workflowWatchSocket(ctx, c, a.Token, a.Target, a.After, first.Method == "task.watch", send, fail)
+		}
+		return
 	case "session.watch":
 		var a struct {
 			Token  string `json:"token"`

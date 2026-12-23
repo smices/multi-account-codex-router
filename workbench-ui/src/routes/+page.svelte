@@ -32,6 +32,7 @@
   import RecoveryCenter from '$lib/RecoveryCenter.svelte';
   import WorkflowPanel from '$lib/WorkflowPanel.svelte';
   import Controls from '$lib/Controls.svelte';
+  import WorkflowConsole from '$lib/WorkflowConsole.svelte';
   import TaskAttempts from '$lib/TaskAttempts.svelte';
   import ProgressView from '$lib/ProgressView.svelte';
   import { labels, type State } from '$lib/operations';
@@ -80,6 +81,9 @@
     ),
   );
   const selected = $derived(tasks.find((t) => t.id === current) ?? tasks[0]);
+  let consoleTask = $state('');
+  const watchedTask = $derived(consoleTask ? data?.tasks.find((t) => t.consoleTarget === consoleTask) : undefined);
+  const taskPhase = $derived(watchedTask?.group === 'running' ? 'running' : (watchedTask?.phase ?? ''));
   const accounts = $derived((data?.accounts ?? []).filter((a) => matches(a.alias + ' #' + a.id)));
   let taskDetail: HTMLElement | undefined = $state();
   const help = $derived(selected?.recovery);
@@ -95,6 +99,7 @@
     navigate(7);
   }
   function navigate(i: number) {
+    consoleTask = '';
     page = i;
     if (i >= 4 && i <= 6) void controls.loadRemote(i);
     if (i === 7 && focusedTab.startsWith('watch:')) void controls.loadRemote(6);
@@ -318,7 +323,7 @@
     <section class="content">
       <h1>工作流看板</h1>
       {#if message}<p class="error" role="alert">{message}</p>{/if}
-      <WorkflowPanel {data} {post} reload={refresh} />
+      <WorkflowPanel {data} {post} reload={refresh} {token} />
       <h2>本机任务 <Badge variant="secondary">{data.tasks.length}</Badge></h2>
       <div class="panel">
         {#each data.tasks as task (task.projectId + '-' + task.id)}
@@ -442,6 +447,7 @@
             {focusTask}
             {focusedTab}
             {showTerminal}
+            showWorkflows={() => navigate(8)}
             {token}
             reload={refresh}
           />{/key}
@@ -455,6 +461,25 @@
               </b>
               <Button variant="outline" size="sm" onclick={() => navigate(8)}>查看工作流</Button>
             </div>
+          {/if}
+          {#if watchedTask && !data.readOnly}
+            {#key consoleTask}
+              <WorkflowConsole
+                {token}
+                taskTarget={consoleTask}
+                workflow={{
+                  id: watchedTask.id, phase: taskPhase, project: watchedTask.project, projectId: watchedTask.projectId,
+                  base: watchedTask.base, created: watchedTask.progress?.started ?? 0,
+                  updated: watchedTask.progress?.updated ?? 0, compatible: true,
+                  spec: { executor: 'local', mode: 'single', limit: 1, offline: false, steps: [{goal: watchedTask.title}] },
+                  jobs: [{phase: taskPhase, progress: watchedTask.progress, tokens: watchedTask.progress?.tokens ?? undefined}],
+                }}
+                step={1}
+                readOnly={false}
+                close={() => (consoleTask = '')}
+                onEnded={() => { if (taskPhase === 'running') void refresh(); }}
+              />
+            {/key}
           {/if}
           <div class="stats">
             {#each groups as group (group.id)}
@@ -654,6 +679,12 @@
                 {#if selected.waitingReason}<p class="diagnosis">
                     <b>等待调度</b>　{selected.waitingReason}
                   </p>{/if}
+                {#if selected.consoleTarget && !data.readOnly && (selected.group === 'running' || selected.progress?.started)}
+                  <Button variant="outline" size="sm" onclick={() => {
+                    consoleTask = selected.consoleTarget ?? '';
+                    tick().then(() => document.querySelector('.workflow-console')?.scrollIntoView({block:'start'}));
+                  }}><Terminal size={15}/>{selected.group === 'running' ? '实时控制台' : '执行回放'}</Button>
+                {/if}
                 <ProgressView progress={selected.progress} />
                 <TaskAttempts task={selected} />
                 <h4>验收条件</h4>
@@ -720,7 +751,7 @@
             }}
           />
         {:else if page === 8}
-          <WorkflowPanel bind:this={workflows} {data} {post} reload={refresh} />
+          <WorkflowPanel bind:this={workflows} {data} {post} reload={refresh} {token} />
         {:else if page === 3}
           <section class="panel detail" bind:this={taskDetail}>
             <h2><Monitor size={18} /> 本机服务</h2>

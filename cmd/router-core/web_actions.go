@@ -20,6 +20,7 @@ import (
 // A paired client can specify business operations and opaque targets only.
 // It cannot supply a working directory, program, environment or argument vector.
 type webRequest struct {
+	Monitor   monitorSpec    `json:"monitor"`
 	Workflow  workflowSpec   `json:"workflow"`
 	Step      int            `json:"step"`
 	Gemini    bool           `json:"gemini"`
@@ -95,12 +96,22 @@ func (w *workbench) projectFromDirectory(path string) (M, error) {
 
 func (w *workbench) addControls(state M) {
 	w.workflowState(state)
+	if isUnlocked() {
+		if rows, e := monitorViews(w); e == nil {
+			state["monitors"] = rows
+		} else {
+			state["monitorError"] = true
+		}
+	}
 	current, _ := repoTop()
 	state["project"] = w.rememberProject(current)
 	state["canGemini"] = geminiReady()
 	state["canPick"] = runtime.GOOS == "darwin"
 	for _, t := range state["tasks"].([]M) {
 		t["projectId"] = w.rememberProject(str(t["localRoot"]))
+		if _, key, ok := strings.Cut(str(t["id"]), "-"); ok && decimalID(key) && str(t["projectId"]) != "" {
+			t["consoleTarget"] = str(t["projectId"]) + ":" + key
+		}
 		delete(t, "localRoot")
 	}
 	w.mu.Lock()
@@ -122,6 +133,8 @@ func webOperation(r webRequest) (string, func() (string, error), error) {
 		return "", nil, errors.New("当前操作不接受会话列表")
 	}
 	switch r.Action {
+	case "monitor-add", "monitor-pause", "monitor-resume", "monitor-delete", "monitor-check":
+		return monitorPlan(strings.TrimPrefix(r.Action, "monitor-"), r.Target, r.Monitor)
 	case "workflow-submit":
 		return workflowSubmitPlan(r.Workflow)
 	case "workflow-receive", "workflow-advance", "workflow-retry", "workflow-resend", "workflow-pause", "workflow-resume", "workflow-cancel", "workflow-delete", "workflow-upgrade":
@@ -199,6 +212,14 @@ func (w *workbench) prepare(token string, r webRequest) (*webPlan, string, error
 		w.mu.Unlock()
 		if root == "" {
 			return nil, "", errors.New("请先选择已登记的 Git 项目")
+		}
+		if r.Action == "monitor-pause" || r.Action == "monitor-delete" {
+			summary, p.run, e = monitorManage(strings.TrimPrefix(r.Action, "monitor-"), r.Target, root)
+			if e != nil {
+				return nil, "", e
+			}
+			p.until = time.Now().Add(2 * time.Minute)
+			return p, summary, nil
 		}
 		if top, err := gitAt(root, "rev-parse", "--show-toplevel"); err != nil || top != root {
 			return nil, "", errors.New("项目目录已变化或不可访问，请重新选择")

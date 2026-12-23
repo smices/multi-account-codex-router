@@ -76,6 +76,7 @@ export type CodexOverview = {
   detection_unavailable?: boolean;
 };
 export type Task = {
+  consoleTarget?: string;
   waitingReason?: string;
   attempts?: {
     id: number;
@@ -178,7 +179,14 @@ export type Workflow = {
   };
   jobs: WorkflowJob[];
 };
+export type MonitorRule = {
+  id: string; project: string; projectId: string; active: string; lastRun: string;
+  next: number; checked: number; paused: boolean; status: string;
+  spec: { goal: string; branch: string; minutes: number; executor: string; issues: boolean; push: boolean };
+};
 export type State = {
+  monitors?: MonitorRule[];
+  monitorError?: boolean;
   readOnly?: boolean;
   workflows?: Workflow[];
   workflowNodes?: string[];
@@ -227,6 +235,11 @@ export type Hub = {
   peers: { id: string; machine: string; project: string; busy: boolean }[];
 };
 export const labels: Record<string, string> = {
+  'monitor-add': '新建定时巡检',
+  'monitor-pause': '暂停巡检',
+  'monitor-resume': '恢复巡检',
+  'monitor-delete': '删除巡检规则',
+  'monitor-check': '立即检查',
   'workflow-submit': '提交工作流',
   'workflow-resend': '按原编号补送',
   'workflow-retry': '重试工作流',

@@ -137,7 +137,10 @@ func fleetRecorded(req M, body []byte) (M, []byte, error) {
 	defer unlock()
 	receipt := filepath.Join(dir, "result.json")
 	file := filepath.Join(dir, "body")
-	canonical, e := json.Marshal(req)
+	canonicalReq := maps.Clone(req)
+	delete(canonicalReq, "_console")
+	delete(canonicalReq, "console_stream")
+	canonical, e := json.Marshal(canonicalReq)
 	if e != nil {
 		return nil, nil, e
 	}

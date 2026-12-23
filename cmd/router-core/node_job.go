@@ -104,6 +104,10 @@ func nodeCheckout(repo string, bundle []byte, sha string) error {
 }
 
 func nodeProjectCommand(repo string, args []string, timeout time.Duration, network bool, verifyEnv ...string) error {
+	return nodeProjectCommandWithConsole(repo, args, timeout, network, nil, verifyEnv...)
+}
+
+func nodeProjectCommandWithConsole(repo string, args []string, timeout time.Duration, network bool, emit consoleEmit, verifyEnv ...string) error {
 	tmp, err := os.MkdirTemp("", "router-project-*")
 	if err != nil {
 		return errors.New("无法创建项目临时目录")
@@ -170,6 +174,12 @@ func nodeProjectCommand(repo string, args []string, timeout time.Duration, netwo
 	// (potentially credentials, absolute paths or code) in a task receipt.
 	var diagnostic flowFailureCapture
 	cmd.Stdout, cmd.Stderr = io.Discard, &diagnostic
+	if emit != nil {
+		output := &consoleOutputWriter{emit: emit}
+		defer output.flush()
+		cmd.Stdout = output
+		cmd.Stderr = io.MultiWriter(&diagnostic, output)
+	}
 	if err := cmd.Run(); err != nil {
 		if ctx.Err() != nil {
 			return errors.New("项目命令超时或失败")
@@ -341,11 +351,26 @@ func nodeRequireClean(repo string) error {
 	return nil
 }
 
-func nodeVerify(repo, level string) error {
-	return nodeVerifyStage(repo, level, false)
+func nodeVerify(repo, level string, emitters ...consoleEmit) error {
+	return nodeVerifyStage(repo, level, false, emitters...)
 }
 
-func nodeVerifyStage(repo, level string, more bool) error {
+func nodeVerifyStage(repo, level string, more bool, emitters ...consoleEmit) (verifyErr error) {
+	emit := consoleEmitter(emitters)
+	if emit != nil {
+		consoleSend(emit, M{"kind": "check", "text": level + " verification started"})
+	}
+	defer func() {
+		if emit == nil {
+			return
+		}
+		if verifyErr != nil {
+			consoleSend(emit, M{"kind": "check", "text": level + " verification failed"})
+			consoleSend(emit, M{"kind": "error", "text": verifyErr.Error()})
+		} else {
+			consoleSend(emit, M{"kind": "check", "text": level + " verification passed"})
+		}
+	}()
 	entry := filepath.Join(repo, "scripts", "verify")
 	st, err := os.Lstat(entry)
 	if err != nil || !st.Mode().IsRegular() || st.Mode()&os.ModeSymlink != 0 || st.Mode()&0111 == 0 {
@@ -362,7 +387,7 @@ func nodeVerifyStage(repo, level string, more bool) error {
 	if more {
 		env = []string{"ROUTER_NODE_MORE_CHECKS=1"}
 	}
-	if err = nodeProjectCommand(repo, []string{entry, level}, 10*time.Minute, false, env...); err != nil {
+	if err = nodeProjectCommandWithConsole(repo, []string{entry, level}, 10*time.Minute, false, emit, env...); err != nil {
 		return fmt.Errorf("%s 验证失败：%w", level, err)
 	}
 	return nil
@@ -429,11 +454,13 @@ func nodeJobAt(req M, blob []byte, workspace string) (M, []byte, error) {
 // supply an account path.
 func nodeJobAs(req M, blob []byte, workspace, account string) (info M, payload []byte, jobErr error) {
 	var usage M
+	emit := consoleSink(req)
 	// A successful model call can still fail the subsequent content guard,
 	// validation or Git checks. Preserve only measurements, never a candidate.
 	defer func() {
 		if jobErr != nil {
 			info, payload = nodeFailedUsage(usage), nil
+			consoleSend(emit, M{"kind": "error", "text": jobErr.Error()})
 		}
 	}()
 	token := str(req["job"])
@@ -475,6 +502,7 @@ func nodeJobAs(req M, blob []byte, workspace, account string) (info M, payload [
 		} else if base != sha {
 			return nil, nil, errors.New("开发基准不一致")
 		}
+		consoleSend(emit, M{"kind": "status", "text": "Preparing development workspace"})
 		method, e := nodePrepare(repo, offline)
 		if e != nil {
 			return nil, nil, e
@@ -489,6 +517,7 @@ func nodeJobAs(req M, blob []byte, workspace, account string) (info M, payload [
 			}
 		}
 		if offline {
+			consoleSend(emit, M{"kind": "status", "text": "Running offline development fixture"})
 			if e = os.WriteFile(filepath.Join(repo, "fixture.txt"), []byte("ready\n"), 0600); e != nil {
 				return nil, nil, e
 			}
@@ -498,8 +527,9 @@ func nodeJobAs(req M, blob []byte, workspace, account string) (info M, payload [
 				}
 			}
 		} else {
+			consoleSend(emit, M{"kind": "status", "text": "Starting development model"})
 			goal := "仅修改当前任务项目文件，保留验证入口。禁止提交、部署、推送和访问凭据。测试脱敏时仅用普通占位文本，不要写入凭据格式的样例。\n" + str(req["goal"])
-			if usage, e = nodeRunModel(repo, goal, false, time.Now().Add(20*time.Minute), account); e != nil {
+			if usage, e = nodeRunModelCriteria(repo, goal, false, time.Now().Add(20*time.Minute), account, nil, emit); e != nil {
 				return nil, nil, e
 			}
 		}
@@ -518,27 +548,43 @@ func nodeJobAs(req M, blob []byte, workspace, account string) (info M, payload [
 		if e != nil || changed {
 			return nil, nil, errors.New("依赖或验证入口已修改，需人工审核")
 		}
-		if e = nodeInspectChanges(repo); e != nil {
-			return nil, nil, e
+		allowNoChange := req["allowNoChange"] == true && !revision
+		cachedChanges := true
+		if allowNoChange {
+			cachedChanges, e = nodeConsoleHasCachedChanges(repo)
+			if e != nil {
+				return nil, nil, errors.New("无法检查候选改动")
+			}
+		}
+		if cachedChanges {
+			if e = nodeInspectChanges(repo); e != nil {
+				return nil, nil, e
+			}
 		}
 		before, e := nodeFingerprint(repo)
 		if e != nil {
 			return nil, nil, e
 		}
-		if e = nodeVerify(repo, "quick"); e != nil {
+		if e = nodeVerify(repo, "quick", emit); e != nil {
 			return nil, nil, e
 		}
 		after, e := nodeFingerprint(repo)
 		if e != nil || before != after {
 			return nil, nil, errors.New("验证改变了文件")
 		}
-		if _, e = nodeGit(repo, "commit", "-qm", "Candidate "+token); e != nil {
+		commitArgs := []string{"commit"}
+		if allowNoChange && !cachedChanges {
+			commitArgs = append(commitArgs, "--allow-empty")
+		}
+		commitArgs = append(commitArgs, "-qm", "Candidate "+token)
+		if _, e = nodeGit(repo, commitArgs...); e != nil {
 			return nil, nil, e
 		}
 		candidate, e := nodeGitText(repo, "rev-parse", "HEAD")
 		if e != nil || candidate == base {
 			return nil, nil, errors.New("候选提交无效")
 		}
+		nodeConsoleCandidate(repo, base, candidate, emit)
 		bundle, e := nodeBundle(repo)
 		if e != nil {
 			return nil, nil, e
@@ -553,6 +599,7 @@ func nodeJobAs(req M, blob []byte, workspace, account string) (info M, payload [
 	if err != nil || changed {
 		return nil, nil, errors.New("依赖或验证入口已变化")
 	}
+	consoleSend(emit, M{"kind": "status", "text": "Preparing review workspace"})
 	method, err := nodePrepare(repo, offline)
 	if err != nil {
 		return nil, nil, err
@@ -580,25 +627,27 @@ func nodeJobAs(req M, blob []byte, workspace, account string) (info M, payload [
 	if err != nil {
 		return nil, nil, err
 	}
-	if err = nodeVerify(repo, "full"); err != nil {
+	if err = nodeVerify(repo, "full", emit); err != nil {
 		return nil, nil, err
 	}
 	var report M
 	if offline {
+		consoleSend(emit, M{"kind": "status", "text": "Running offline review fixture"})
 		data, e := os.ReadFile(filepath.Join(repo, "fixture.txt"))
 		if e != nil || string(data) != "ready\n" {
 			return nil, nil, errors.New("演练断言失败")
 		}
 		report = M{"pass": true, "findings": []any{}}
 	} else {
+		consoleSend(emit, M{"kind": "status", "text": "Starting review"})
 		criteria := workflowCriteria(req["criteria"])
 		prompt := nodeWorkflowReviewPrompt(str(req["goal"]), criteria)
 		deadline := time.Now().Add(20 * time.Minute)
 		reviewer := str(req["reviewer"])
 		if account == "" {
-			report, err = nodeAuditCriteria(repo, prompt, reviewer, deadline, criteria)
+			report, err = nodeAuditCriteria(repo, prompt, reviewer, deadline, criteria, emit)
 		} else if reviewer == "" || reviewer == "codex" {
-			report, err = nodeRunModelCriteria(repo, prompt, true, deadline, account, criteria)
+			report, err = nodeRunModelCriteria(repo, prompt, true, deadline, account, criteria, emit)
 		} else {
 			return nil, nil, errors.New("本机指定账号仅支持 Codex 审核")
 		}
@@ -622,18 +671,20 @@ func nodeJobAs(req M, blob []byte, workspace, account string) (info M, payload [
 		checks = nodeWorkflowSyntheticChecks(criteria, sha, "离线演练 fixture.txt 为 ready，候选完整验证成功")
 		passed = true
 	}
+	nodeConsoleReview(emit, passed, findings)
 	details := nodeSanitized(findings)
 	return addNodeUsage(nil, report, M{"sha": sha, "full": true, "deps": deps, "passed": passed,
 		"findings": len(findings), "details": details, "checks": checks}), nil, nil
 }
 
-func nodeAudit(repo, prompt, reviewer string, deadline time.Time) (M, error) {
-	return nodeAuditCriteria(repo, prompt, reviewer, deadline, nil)
+func nodeAudit(repo, prompt, reviewer string, deadline time.Time, emitters ...consoleEmit) (M, error) {
+	return nodeAuditCriteria(repo, prompt, reviewer, deadline, nil, emitters...)
 }
 
-func nodeAuditCriteria(repo, prompt, reviewer string, deadline time.Time, criteria []string) (M, error) {
+func nodeAuditCriteria(repo, prompt, reviewer string, deadline time.Time, criteria []string, emitters ...consoleEmit) (M, error) {
+	emit := consoleEmitter(emitters)
 	if reviewer == "" || reviewer == "codex" {
-		return nodeRunModelCriteria(repo, prompt, true, deadline, "", criteria)
+		return nodeRunModelCriteria(repo, prompt, true, deadline, "", criteria, emit)
 	}
 	if !regexp.MustCompile(`^deepseek/[A-Za-z0-9._-]+$`).MatchString(reviewer) {
 		return nil, errors.New("不支持的审核模型")
@@ -723,11 +774,17 @@ func nodeSanitized(findings []any) []any {
 	return result
 }
 
-func nodeRunModel(repo, prompt string, review bool, deadline time.Time, account string) (M, error) {
-	return nodeRunModelCriteria(repo, prompt, review, deadline, account, nil)
+func nodeRunModel(repo, prompt string, review bool, deadline time.Time, account string, emitters ...consoleEmit) (M, error) {
+	return nodeRunModelCriteria(repo, prompt, review, deadline, account, nil, emitters...)
 }
 
-func nodeRunModelCriteria(repo, prompt string, review bool, deadline time.Time, account string, criteria []string) (M, error) {
+func nodeRunModelCriteria(repo, prompt string, review bool, deadline time.Time, account string, criteria []string, emitters ...consoleEmit) (result M, runErr error) {
+	emit := consoleEmitter(emitters)
+	defer func() {
+		if runErr != nil {
+			consoleSend(emit, M{"kind": "error", "text": runErr.Error()})
+		}
+	}()
 	if time.Now().After(deadline) {
 		return nil, errors.New("超出任务时限")
 	}
@@ -764,7 +821,7 @@ func nodeRunModelCriteria(repo, prompt string, review bool, deadline time.Time, 
 		cmd.Env = setEnv(os.Environ(), "CODEX_HOME", account)
 	}
 	cmd.Stdin = strings.NewReader(prompt)
-	usage := new(nodeUsageWriter)
+	usage := &nodeUsageWriter{emit: emit}
 	failure := new(flowFailureCapture)
 	jsonWriter, stderrWriter := flowFailureWriter(failure)
 	cmd.Stdout, cmd.Stderr = io.MultiWriter(usage, jsonWriter), stderrWriter
@@ -793,12 +850,12 @@ func nodeRunModelCriteria(repo, prompt string, review bool, deadline time.Time, 
 	if err != nil {
 		return nil, err
 	}
-	var result M
-	if json.Unmarshal(data, &result) != nil || result == nil {
+	var reviewResult M
+	if json.Unmarshal(data, &reviewResult) != nil || reviewResult == nil {
 		return nil, errors.New("审查格式异常")
 	}
-	delete(result, "tokens")
-	delete(result, "input")
-	delete(result, "output")
-	return addNodeUsage(nil, counts, result), nil
+	delete(reviewResult, "tokens")
+	delete(reviewResult, "input")
+	delete(reviewResult, "output")
+	return addNodeUsage(nil, counts, reviewResult), nil
 }
