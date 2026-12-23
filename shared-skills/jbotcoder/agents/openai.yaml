@@ -1,0 +1,4 @@
+interface:
+  display_name: "JBotCoder"
+  short_description: "用 Codex Router 编排本机或双机开发、交叉审核与验收"
+  default_prompt: "使用 $jbotcoder 为当前项目规划双机并行开发和交叉审核，先预览分工与验收条件。"

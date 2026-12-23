@@ -182,7 +182,7 @@ codex.sh deck upgrade --apply
 - `codex.sh skills list [关键词]` 浏览和筛选本机共享目录中的顶层条目。隐藏目录和系统 Skills 不参与管理。
 - `skills check` 检查各登记账号的共享链接。`skills link` 仅补齐缺失链接，遇到现有独立目录或其他链接会保留。`account sync-shared` 对其他共享项也只补缺失链接。
 - `skills disable NAME` 将条目移到相邻停用目录，`skills enable NAME` 恢复。符号链接只移动链接本身。所有已链接的本机账号都会受影响，其他来源的同名 Skill 可能仍可用。
-- `skills install NAME` 仅链接本仓库自带的 Skill。安装前检查其来源和内容，不覆盖同名项。
+- `skills install NAME` 将程序内置的 Skill 复制到共享目录。已有同名项时保留原内容。
 - `skills repair NAME DIR` 将失效链接改到含有 SKILL.md 的同名目录。`skills repair-all DIR` 预览父目录内的同名匹配项，明确加 `--apply` 后才修改。旧链接逐项备份，未匹配项保留。若原盘只是暂时未挂载，建议先恢复挂载。
 
 修改后请在新会话确认加载结果。同步集群程序不包含账号数据、凭据和个人 Skills。
@@ -317,11 +317,21 @@ codex.sh metrics
 
 `shared-skills/` 用于存放可跨账号、跨电脑复用的 Skill 源码，每个 Skill 独立成目录，以 `SKILL.md` 为入口。
 
+- [jbotcoder](shared-skills/jbotcoder/SKILL.md) 用于在 Codex 对话中安排本机或双机工作流。控制端运行一次 `~/codex.sh skills install jbotcoder`，在项目里新开 Codex 会话后输入 `$jbotcoder` 和任务要求。
+
+  ```text
+  $jbotcoder 双机并行修复导出和列表分页，各自补测试，交叉审核。先给我看分工，不派单。
+  $jbotcoder 按刚才的计划执行，验收通过后接收本地候选分支，不合并、不推送。
+  $jbotcoder 查看本项目的工作流进度，列出阻塞原因、处理建议和已报告用量。
+  ```
+
+  正式双机派单会向登记节点传输任务要求和当前提交可达的 Git 历史，并调用配置的模型。只需在控制端安装这项 Skill。执行节点需已配对，并具备可用的 Codex 登录和项目工具链。自动生成的候选与合并提交使用 `JBotCoder` 署名，个人 Git 配置保持不变。更多操作见[工作流说明](docs/workbench.md#工作流与恢复中心)。
+
 - [install-office-2024-ltsc](shared-skills/install-office-2024-ltsc/SKILL.md)：在 macOS 上安装、激活和验证 Office LTSC 2024 的 Word、Excel、PowerPoint，排除自动更新组件。后续版本另建 Skill，保留这一版。
 
 - [webauto](shared-skills/webauto/SKILL.md) 是统一网页自动化入口。Lightpanda 用于普通网页读取，Obscura 按需用于公开单页截图，ego-lite 用于高级交互、登录和视觉验收。
 
-需要启用时，将选定的 Skill 目录复制或链接到路由器的 `shared/skills/`，先处理同名目录冲突。仓库安装器当前不会自动部署这些 Skill，也不会因此安装 Office。
+按需使用 `~/codex.sh skills install NAME` 安装。更新 Router 程序不会自动替换已安装的 Skill。
 
 ## 可移植 Astra/Sol/Luna preset
 

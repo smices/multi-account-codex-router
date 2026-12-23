@@ -348,7 +348,7 @@ var routerTopics = []helpTopic{
 			{"link", "只补齐各账号中缺失的共享 Skill 链接。", ""},
 			{"enable NAME", "恢复已停用的共享 Skill。", ""},
 			{"disable NAME", "停用共享 Skill，已链接的本机账号都会受影响。", ""},
-			{"install NAME", "链接本仓库内置 Skill，不覆盖同名内容。", ""},
+			{"install NAME", "将内置 Skill 安装到本机共享目录，保留已有同名项。", "skills install jbotcoder"},
 			{"repair NAME DIR", "将失效 Skill 链接修复到含同名 SKILL.md 的目录，并备份旧链接。", ""},
 			{"repair-all DIR [--apply] [--digest DIGEST] [--expected NAME...]", "先预览匹配的失效链接；加 --apply 后修复，可附预览摘要和预期名称复核。", ""},
 		},

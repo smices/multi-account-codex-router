@@ -60,3 +60,28 @@ func TestSkills(t *testing.T) {
 		t.Fatal(rows, e)
 	}
 }
+
+func TestJBotCoderSkillInstall(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("CODEX_ROUTER_DISABLE_SHARED", "")
+	t.Setenv("CODEX_ROUTER_SHARED_PATHS", "skills")
+	const name = "jbotcoder"
+	_, err := skillChange("install", name, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Join(skillsDir(), name)
+	if !validSkillTarget(dir, name) || !regular(filepath.Join(dir, "agents", "openai.yaml")) {
+		t.Fatal("incomplete embedded skill")
+	}
+	entry := filepath.Join(dir, "SKILL.md")
+	if err := os.WriteFile(entry, []byte("personal instructions"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := skillChange("install", name, ""); err == nil {
+		t.Fatal("install accepted an existing skill")
+	}
+	if b, err := os.ReadFile(entry); err != nil || string(b) != "personal instructions" {
+		t.Fatal("overwrote personal instructions")
+	}
+}
