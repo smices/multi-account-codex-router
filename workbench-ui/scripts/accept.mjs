@@ -354,6 +354,24 @@ try {
     assert.equal(await view.locator('.entries li').count(), count);
     assert.deepEqual(errors, []);
     console.log('Verified real WebSocket output, independent review and replay.');
+  } else if (process.argv[3] === 'joint-advance') {
+    await navigate('工作流');
+    const final = page.getByRole('region', { name: '本机独立终审' });
+    await btn('立即终审', final).waitFor();
+    await ready('joint manual final');
+    const buttonBox = await btn('立即终审', final).boundingBox();
+    assert(buttonBox && buttonBox.y + buttonBox.height <= page.viewportSize().height);
+    assert.equal(await page.getByText(/核对下方失败阶段/).count(), 0);
+    assert.equal(await btn('刷新常驻节点回执').count(), 0);
+    await shot('joint-advance');
+    const preview = await response('preview', () => btn('立即终审', final).click());
+    assert.equal(preview.payload.action, 'workflow-advance');
+    assert.match(preview.result.summary, /本机调度器.*一次/);
+    assert.match(preview.result.summary, /内存压力严重/);
+    await response('confirm', () => btn('确认立即终审', open).click());
+    await final.getByText(/已申请立即终审/).waitFor();
+    assert.equal(await btn('立即终审', final).count(), 0);
+    assert.deepEqual(errors, []);
   } else if (process.argv[3] === 'joint') {
     if (!process.env.ROUTER_JOINT_FIXTURE)
       throw Error('Set ROUTER_JOINT_FIXTURE to the aggregate project fixture path');

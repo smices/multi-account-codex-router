@@ -240,6 +240,13 @@ func workflowControlPlan(action, id string, step int) (string, func() (string, e
 			summary += " 本项仅通过了独立审核，不代表组合验证通过。"
 		}
 	case "workflow-advance":
+		if w.Spec.Joint {
+			if step != 0 || !w.canAdvanceFinal() {
+				return "", nil, errors.New("仅能立即终审同版本、因内存警告等待且尚未启动终审的候选")
+			}
+			summary += fmt.Sprintf("立即终审候选 %.12s。本机调度器将在两分钟内尝试一次，允许在内存警告时继续。CPU 过载、内存压力严重或无法确认时仍会等待。不修改自动调度策略，不自动接收、合并或推送。", w.SHA)
+			break
+		}
 		if w.Spec.Executor == "fleet" || !w.active() {
 			return "", nil, errors.New("此工作流无法手动推进，请刷新状态")
 		}
@@ -292,6 +299,23 @@ func workflowControlPlan(action, id string, step int) (string, func() (string, e
 				}
 			}
 		case "workflow-advance":
+			if cur.Spec.Joint {
+				if !cur.canAdvanceFinal() {
+					return "", errors.New("候选或终审状态已变化，请重新预览")
+				}
+				if err = cur.validateJointSource(); err != nil {
+					return "", err
+				}
+				if reason := jointImmediateWait(); reason != "" {
+					return "", errors.New(reason)
+				}
+				cur.Final.AdvanceUntil = time.Now().Unix() + jointAdvanceSeconds
+				cur.finalStatus("final_pending", "已申请立即终审，等待本机调度器核对资源")
+				if err = s.save(cur); err != nil {
+					return "", err
+				}
+				return "已登记本次终审。请查看工作流进度。", nil
+			}
 			err = s.runLocked(cur)
 			if err == nil {
 				return "本轮已处理，请查看工作流内的步骤状态。", nil
@@ -373,6 +397,7 @@ func workflowView(w *workflow) M {
 	delete(m, "checksum")
 	if f := obj(m["final"]); f != nil {
 		delete(f, "checksum")
+		delete(f, "advanceUntil")
 		f["reason"] = webFleetSafeText(str(f["reason"]), 180)
 		for i, val := range list(f["feedback"]) {
 			list(f["feedback"])[i] = webFleetSafeText(str(val), 240)
@@ -414,7 +439,10 @@ func workflowView(w *workflow) M {
 	}
 	m["reason"] = webFleetSafeText(w.Reason, 200)
 	m["compatible"] = w.Release == workflowLocalRelease()
-	if w.waitingForJointUpgrade() && w.Release != workflowLocalRelease() {
+	if w.canAdvanceFinal() {
+		m["canAdvanceFinal"] = true
+	}
+	if w.awaitingFirstJointReview() && w.Release != workflowLocalRelease() {
 		m["upgradePendingFinal"] = true
 		m["reason"] = "程序已更新，请先升级工作流，再恢复组合验证和本机终审"
 	}

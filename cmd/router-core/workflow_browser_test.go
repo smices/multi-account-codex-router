@@ -63,6 +63,22 @@ func TestWorkbenchBrowser(t *testing.T) {
 			t.Fatal("preview dispatched a joint workflow")
 		}
 	})
+	t.Run("joint-advance", func(t *testing.T) {
+		_, _ = jointTestProject(t)
+		if bundle != nil {
+			wfCheck(t, installUIBundle(bundle))
+		}
+		w := pendingJointFixture(t)
+		prev := jointImmediateWait
+		jointImmediateWait = func() string { return "" }
+		t.Cleanup(func() { jointImmediateWait = prev })
+		testVisit(t, "joint-advance")
+		cur, err := (workflowStore{}).read(w.ID)
+		wfCheck(t, err)
+		if cur.Final.AdvanceUntil == 0 || cur.Final.Started != 0 || cur.Phase != "final_pending" {
+			t.Fatal("confirmation must request a single scheduler attempt only")
+		}
+	})
 	t.Run("standard", func(t *testing.T) {
 		root := wfStart(t)
 		bare := filepath.Join(t.TempDir(), "monitor.git")

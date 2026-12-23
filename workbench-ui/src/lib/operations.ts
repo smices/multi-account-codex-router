@@ -171,6 +171,7 @@ export type Workflow = {
   imported?: boolean;
   compatible: boolean;
   upgradePendingFinal?: boolean;
+  canAdvanceFinal?: boolean;
   final?: {
     phase: string;
     reason?: string;

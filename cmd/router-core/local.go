@@ -119,17 +119,44 @@ func hostLoad() float64 {
 	}
 	return value / float64(runtime.NumCPU())
 }
-func waitResource() string {
-	if hostLoad() > 1.5 {
+
+const memoryWarningWait = "等待内存压力下降"
+
+func hostMemoryPressure() int {
+	if runtime.GOOS != "darwin" {
+		return 1
+	}
+	b, err := exec.Command("/usr/sbin/sysctl", "-n", "kern.memorystatus_vm_pressure_level").Output()
+	if err != nil {
+		return 0
+	}
+	return num(strings.TrimSpace(string(b)))
+}
+
+func resourceWaitReason(load float64, level int, immediate bool) string {
+	if load > 1.5 {
 		return "等待 CPU 负载下降"
 	}
-	if runtime.GOOS == "darwin" {
-		b, e := exec.Command("/usr/sbin/sysctl", "-n", "kern.memorystatus_vm_pressure_level").Output()
-		if e == nil && num(strings.TrimSpace(string(b))) > 1 {
-			return "等待内存压力下降"
+	// Darwin exposes the dispatch memory pressure flags. Only a confirmed
+	// controller review can proceed under the warning flag (2).
+	switch level {
+	case 1:
+		return ""
+	case 2:
+		if !immediate {
+			return memoryWarningWait
+		}
+	case 4:
+		return "内存压力严重，等待系统恢复"
+	default:
+		if immediate || level > 1 {
+			return "无法确认内存压力，等待系统恢复"
 		}
 	}
 	return ""
+}
+func waitResource() string {
+	return resourceWaitReason(hostLoad(), hostMemoryPressure(), false)
 }
 func held(path string) bool {
 	f, e := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW, 0)

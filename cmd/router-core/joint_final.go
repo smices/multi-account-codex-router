@@ -10,24 +10,43 @@ import (
 )
 
 const jointReturnLimit = 2
+const jointAdvanceSeconds = 120
+
+var jointImmediateWait = func() string {
+	return resourceWaitReason(hostLoad(), hostMemoryPressure(), true)
+}
 
 // Final is controller-owned. A "passed" receipt from the pair is only a
 // nomination for final review. Never accept final evidence from an RPC.
 type jointFinal struct {
-	Files     map[string]int    `json:"files,omitempty"`
-	Phase     string            `json:"phase"`
-	SHA       string            `json:"sha"`
-	Checksum  string            `json:"checksum"`
-	Round     int               `json:"round"`
-	Reason    string            `json:"reason,omitempty"`
-	Tokens    int               `json:"tokens,omitempty"`
-	Feedback  []string          `json:"feedback,omitempty"`
-	Branches  map[string]string `json:"branches,omitempty"`
-	Returning bool              `json:"returning,omitempty"`
-	Seq       int64             `json:"seq,omitempty"`
-	Started   int64             `json:"started,omitempty"`
-	Ended     int64             `json:"ended,omitempty"`
-	Checks    []workflowCheck   `json:"checks,omitempty"`
+	AdvanceUntil int64             `json:"advanceUntil,omitempty"`
+	Files        map[string]int    `json:"files,omitempty"`
+	Phase        string            `json:"phase"`
+	SHA          string            `json:"sha"`
+	Checksum     string            `json:"checksum"`
+	Round        int               `json:"round"`
+	Reason       string            `json:"reason,omitempty"`
+	Tokens       int               `json:"tokens,omitempty"`
+	Feedback     []string          `json:"feedback,omitempty"`
+	Branches     map[string]string `json:"branches,omitempty"`
+	Returning    bool              `json:"returning,omitempty"`
+	Seq          int64             `json:"seq,omitempty"`
+	Started      int64             `json:"started,omitempty"`
+	Ended        int64             `json:"ended,omitempty"`
+	Checks       []workflowCheck   `json:"checks,omitempty"`
+}
+
+func (w *workflow) canAdvanceFinal() bool {
+	return w.awaitingFirstJointReview() && w.Release == workflowLocalRelease() &&
+		w.Reason == memoryWarningWait && w.Final.AdvanceUntil == 0
+}
+
+// The grant belongs only to this encrypted local receipt, never the pair.
+// Consume it on the scheduler's next attempt, including a failed admission.
+func (w *workflow) takeFinalAdvance(now int64) bool {
+	until := w.Final.AdvanceUntil
+	w.Final.AdvanceUntil = 0
+	return until > now && until <= now+jointAdvanceSeconds && w.awaitingFirstJointReview()
 }
 
 func (w *workflow) jointApproved() bool {
@@ -54,6 +73,9 @@ func (w *workflow) attachRemote(remote *workflow) error {
 	return nil
 }
 func (w *workflow) finalStatus(phase, reason string) {
+	if phase != "final_pending" {
+		w.Final.AdvanceUntil = 0
+	}
 	w.Phase, w.Reason = phase, reason
 	w.Final.Phase, w.Final.Reason = phase, reason
 }
@@ -163,9 +185,23 @@ func (s workflowStore) runJointFinal(id string) error {
 	if e != nil || !ok || a.Paused || !hasAuth(a) {
 		return s.blockFinal(w, errors.New("本机默认账号不可用，请核对登录后重试终审"))
 	}
-	if reason := localWaitResource(); reason != "" {
+	check := localWaitResource
+	hadRequest := f.AdvanceUntil != 0
+	if w.takeFinalAdvance(time.Now().Unix()) {
+		check = jointImmediateWait
+	}
+	if reason := check(); reason != "" {
+		if !hadRequest && w.Reason == reason {
+			return nil
+		}
 		w.finalStatus("final_pending", reason)
 		return s.save(w)
+	}
+	if hadRequest {
+		w.finalStatus("final_pending", "正在核对本机终审候选")
+		if err = s.save(w); err != nil {
+			return err
+		}
 	}
 	defer keepAwake()()
 	// Fetching inside the reviewer is distinct from user-facing receive.
@@ -178,6 +214,11 @@ func (s workflowStore) runJointFinal(id string) error {
 		return s.blockFinal(w, e)
 	}
 	defer os.RemoveAll(tmp)
+	// The transfer may take time. Reassess before running any project code.
+	if reason := check(); reason != "" {
+		w.finalStatus("final_pending", reason)
+		return s.save(w)
+	}
 	f.Started, f.Ended = time.Now().Unix(), 0
 	f.Files, f.Feedback, f.Checks = nil, nil, nil
 	w.finalStatus("final_running", "本机正在运行完整验证和独立终审")

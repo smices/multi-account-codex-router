@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func jointTestProject(t *testing.T) (string, workflowStore) {
@@ -231,6 +232,32 @@ esac
 	if second.SHA == first.SHA {
 		t.Fatal("unchanged candidate")
 	}
+	// Automatic dispatch must stop at warning. A confirmed one-time request
+	// is still checked for critical pressure at execution, then consumed.
+	localWaitResource = func() string { return memoryWarningWait }
+	oldImmediate := jointImmediateWait
+	t.Cleanup(func() { jointImmediateWait = oldImmediate })
+	jointImmediateWait = func() string { return resourceWaitReason(0.5, 2, true) }
+	_, e = local.tick()
+	wfCheck(t, e)
+	cur, e := local.read(w.ID)
+	wfCheck(t, e)
+	if !cur.canAdvanceFinal() || cur.Final.Started != 0 {
+		t.Fatal("automatic review ignored memory warning")
+	}
+	controlTest(t, w.ID, "advance")
+	jointImmediateWait = func() string { return resourceWaitReason(0.5, 4, true) }
+	_, e = local.tick()
+	wfCheck(t, e)
+	cur, e = local.read(w.ID)
+	wfCheck(t, e)
+	if cur.Final.Started != 0 || cur.Final.AdvanceUntil != 0 || cur.Phase != "final_pending" || cur.canAdvanceFinal() {
+		t.Fatal("critical pressure must stop the review and consume the request")
+	}
+	jointImmediateWait = func() string { return resourceWaitReason(0.5, 2, true) }
+	_, e = local.tick()
+	wfCheck(t, e)
+	controlTest(t, w.ID, "advance")
 	_, e = local.tick()
 	wfCheck(t, e)
 	wfCheck(t, workflowRefresh(w.ID))
@@ -320,5 +347,77 @@ func TestWorkflowJointFinalEvidenceGates(t *testing.T) {
 	w.Checksum = digest("changed")
 	if w.jointApproved() {
 		t.Fatal("approval survived change")
+	}
+}
+
+func pendingJointFixture(t *testing.T) *workflow {
+	t.Helper()
+	w := wfSubmit(t, workflowSpec{Joint: true, Steps: []workflowStep{{Goal: "test pending controller review"}}})
+	j := &w.Jobs[0]
+	w.SHA, w.Checksum, w.Verified = strings.Repeat("c", 40), strings.Repeat("d", 64), time.Now().Unix()
+	j.Developer, j.Reviewer, j.Phase, j.Parent, j.SHA = w.Spec.Developer, w.Spec.Reviewer, "passed", w.Base, w.SHA
+	w.Final = &jointFinal{SHA: w.SHA, Checksum: w.Checksum, Round: 1}
+	w.finalStatus("final_pending", memoryWarningWait)
+	wfCheck(t, (workflowStore{}).save(w))
+	return w
+}
+
+func TestWorkflowJointManualApproval(t *testing.T) {
+	jointTestProject(t)
+	w := pendingJointFixture(t)
+	old := jointImmediateWait
+	t.Cleanup(func() { jointImmediateWait = old })
+	jointImmediateWait = func() string { return resourceWaitReason(1.8, 2, true) }
+	summary, run, e := workflowControlPlan("workflow-advance", w.ID, 0)
+	wfCheck(t, e)
+	if !strings.Contains(summary, w.SHA[:12]) || !strings.Contains(summary, "内存压力严重") || workflowView(w)["canAdvanceFinal"] != true {
+		t.Fatal("incomplete one-time review preview")
+	}
+	if _, e = run(); e == nil {
+		t.Fatal("high CPU accepted")
+	}
+	jointImmediateWait = func() string { return "" }
+	if _, _, e = workflowControlPlan("workflow-advance", w.ID, 1); e == nil {
+		t.Fatal("step advance allowed")
+	}
+	_, run, e = workflowControlPlan("workflow-advance", w.ID, 0)
+	wfCheck(t, e)
+	s := workflowStore{}
+	cur, e := s.read(w.ID)
+	wfCheck(t, e)
+	if cur.Final.AdvanceUntil != 0 {
+		t.Fatal("preview granted permission")
+	}
+	controlTest(t, w.ID, "advance")
+	if _, e = run(); e == nil {
+		t.Fatal("replayed prior confirmation")
+	}
+	if _, _, e = workflowControlPlan("workflow-advance", w.ID, 0); e == nil {
+		t.Fatal("issued duplicate grant")
+	}
+	cur, e = s.read(w.ID)
+	wfCheck(t, e)
+	if cur.Final.AdvanceUntil <= 0 || cur.takeFinalAdvance(cur.Final.AdvanceUntil) {
+		t.Fatal("expired grant accepted")
+	}
+	cur.Final.AdvanceUntil = time.Now().Unix() + 10
+	cur.Final.SHA = strings.Repeat("d", 40)
+	if cur.takeFinalAdvance(time.Now().Unix()) {
+		t.Fatal("grant usable with another candidate")
+	}
+}
+
+func TestJointReviewResourceGate(t *testing.T) {
+	for _, tc := range []struct {
+		load            float64
+		pressure        int
+		manual, allowed bool
+	}{
+		{0.5, 1, false, true}, {0.5, 1, true, true}, {0.5, 2, false, false}, {0.5, 2, true, true},
+		{0.5, 4, false, false}, {0.5, 4, true, false}, {1.51, 2, true, false}, {0.5, 0, true, false}, {0.5, 3, true, false},
+	} {
+		if (resourceWaitReason(tc.load, tc.pressure, tc.manual) == "") != tc.allowed {
+			t.Fatalf("wrong admission: %+v", tc)
+		}
 	}
 }

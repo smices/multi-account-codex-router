@@ -265,7 +265,7 @@ var routerTopics = []helpTopic{
 			{"rehearse [local|fleet] [--execute]", "用示例仓库演练分叉与汇合，不调用模型。", "workflow rehearse local"},
 			{"status [ID]", "列出本地记录，指定编号时核对常驻节点并输出 JSON。", "workflow status"},
 			{"status ID --summary", "按步骤查看开发、审核及每次尝试的阶段、插件报告的 Token 和 Codex 耗时。离线演练不调用模型。", "workflow status 0123456789abcdef --summary"},
-			{"advance ID [--execute]", "无常驻服务时推进一轮本机或混合工作流。", ""},
+			{"advance ID [--execute]", "推进本机或混合工作流，或为因内存警告等待的联合候选申请一次立即终审。", ""},
 			{"pause ID [--execute]", "在当前并行步骤结束后暂停，保留候选与执行记录。", ""},
 			{"resume ID [--execute]", "恢复暂停的工作流。老版本候选可能需先重新验收。", ""},
 			{"cancel ID [--execute]", "结束调度，保留记录供核对。取消后不能恢复。", ""},

@@ -183,6 +183,7 @@
     selectedRepos = $state<string[]>([]);
   type Goal = { goal: string; needs: number[]; key: number; criteriaText: string };
   let steps = $state<Goal[]>([]);
+  let immediateReview = $state(false);
   let action = $state('workflow-submit'),
     plan = $state<{ id: string; summary: string }>(),
     pending = $state(false),
@@ -341,6 +342,7 @@
   async function operate(w: Workflow, kind: string, step = 0) {
     if (data.readOnly || pending) return;
     action = kind;
+    immediateReview = kind === 'workflow-advance' && !!w.spec.joint;
     plan = undefined;
     problem = '';
     modal.showModal();
@@ -637,7 +639,7 @@
         <h2>
           <GitBranch size={18} />{active.project} · {active.spec.offline
             ? '离线演练'
-            : modes[active.spec.mode]?.[0]}
+            : active.spec.joint ? '联合开发' : modes[active.spec.mode]?.[0]}
         </h2>
         <b class={{ done: active.phase === 'passed', attention: group(active) === 'attention' }}>
           {status[active.phase] || active.phase}
@@ -649,7 +651,7 @@
       <small>
         工作流 {active.id} · 基准 {active.base.slice(0, 10)} · 更新于 {time(active.updated)}
       </small>
-      {#if active.reason}<div class="diagnosis">
+      {#if active.reason && !active.final}<div class="diagnosis">
           <b>{active.reason}</b>
           <p>
             {active.phase === 'unconfirmed'
@@ -683,7 +685,7 @@
       {#if active.storageBytes !== undefined && canDelete}<small>
           本机可清理的 Git 包约 {formatBytes(active.storageBytes)}。
         </small>{/if}
-      {#if active.spec.executor === 'fleet' && !active.withdrawn && !data.readOnly}
+      {#if active.spec.executor === 'fleet' && !active.withdrawn && !data.readOnly && !active.final}
         <p class="refresh-meta" aria-live="polite">
           {#if fetchingId === active.id}正在核对常驻节点回执…
           {:else if refreshState[active.id]?.error}
@@ -708,6 +710,39 @@
             12,
           )} · {time(active.verified)}
         </p>{/if}
+      {#if active.spec.joint && active.final}
+        <section class="joint-final" aria-label="本机独立终审">
+          <h3>本机独立终审 · {status[active.final.phase] || active.final.phase}</h3>
+          {#if active.reason || active.final.reason}
+            <p class="attention">{active.reason || active.final.reason}</p>
+          {/if}
+          {#if !data.readOnly && active.canAdvanceFinal && !active.pending && active.compatible && active.phase === 'final_pending'}
+            <p>恢复正常后会自动终审。也可只为这次终审放行内存警告。内存压力严重或 CPU 过载时仍会等待。</p>
+            <Button size="sm" disabled={pending} onclick={() => operate(active, 'workflow-advance')}>
+              立即终审
+            </Button>
+          {/if}
+          <p>
+            {#if active.final.sha}提交 {active.final.sha.slice(0, 12)} · {/if}
+            {#if active.final.round !== undefined}第 {active.final.round} 轮 · {/if}
+            {active.final.tokens?.toLocaleString() ?? '未上报'} Token
+          </p>
+          {#if active.final.started && active.final.ended && active.final.ended >= active.final.started}
+            <small>本轮终审用时 {active.final.ended - active.final.started} 秒</small>
+          {/if}
+          {#each active.final.checks ?? [] as check (check.criterion)}
+            <p>{checkStatus[check.status]} · {check.criterion} · {check.evidence}</p>
+          {/each}
+          {#if active.final.branches && Object.keys(active.final.branches).length}
+            <div class="joint-branches">
+              {#each Object.entries(active.final.branches) as [name, sha] (name)}
+                <small>{name} · router/workflow-{active.id} · {sha.slice(0, 12)}</small>
+              {/each}
+            </div>
+          {/if}
+          {#each active.final.feedback ?? [] as feedback, index (index)}<p>{feedback}</p>{/each}
+        </section>
+      {/if}
       {#if active.spec.joint && active.spec.plan?.repos?.length}
         <section class="joint-repos" aria-label="联合开发仓库范围">
           <h3>识别到的仓库</h3>
@@ -732,36 +767,11 @@
           {/each}
         </section>
       {/if}
-      {#if active.spec.joint && active.final}
-        <section class="joint-final" aria-label="本机独立终审">
-          <h3>本机独立终审 · {status['final_' + active.final.phase] || status[active.final.phase] || active.final.phase}</h3>
-          {#if active.final.reason}<p class="attention">{active.final.reason}</p>{/if}
-          <p>
-            {#if active.final.sha}提交 {active.final.sha.slice(0, 12)} · {/if}
-            {#if active.final.round !== undefined}第 {active.final.round} 轮 · {/if}
-            {active.final.tokens?.toLocaleString() ?? '未上报'} Token
-          </p>
-          {#if active.final.started && active.final.ended && active.final.ended >= active.final.started}
-            <small>本轮终审用时 {active.final.ended - active.final.started} 秒</small>
-          {/if}
-          {#each active.final.checks ?? [] as check (check.criterion)}
-            <p>{checkStatus[check.status]} · {check.criterion} · {check.evidence}</p>
-          {/each}
-          {#if active.final.branches && Object.keys(active.final.branches).length}
-            <div class="joint-branches">
-              {#each Object.entries(active.final.branches) as [name, sha] (name)}
-                <small>{name} · router/workflow-{active.id} · {sha.slice(0, 12)}</small>
-              {/each}
-            </div>
-          {/if}
-          {#each active.final.feedback ?? [] as feedback, index (index)}<p>{feedback}</p>{/each}
-        </section>
-      {/if}
       <div class="controls-row actions">
         <Button variant="outline" size="sm" onclick={() => showConsole(active)}>
           <ScrollText size={15} />{isTerminal(active) ? '执行回放' : '实时控制台'}
         </Button>
-        {#if active.spec.executor === 'fleet' && !active.withdrawn && !data.readOnly}
+        {#if active.spec.executor === 'fleet' && !active.withdrawn && !data.readOnly && !active.final}
           <Button
             variant="outline"
             size="sm"
@@ -770,7 +780,7 @@
           >
             <RefreshCw size={15} />{fetchingId === active.id ? '核对中…' : '刷新常驻节点回执'}
           </Button>
-        {:else if !data.readOnly && live && !active.pending && active.compatible && !data.scheduler}
+        {:else if !data.readOnly && live && active.spec.executor !== 'fleet' && !active.pending && active.compatible && !data.scheduler}
           <Button size="sm" onclick={() => operate(active, 'workflow-advance')}>
             执行下一阶段
           </Button>
@@ -1017,7 +1027,7 @@
           ? '确认操作'
           : creating
             ? ['选择项目和模板', '填写任务与依赖', '分配执行资源'][page]
-            : labels[action]}
+            : immediateReview && action === 'workflow-advance' ? '立即终审' : labels[action]}
       </h2>
       <Button
         type="button"
@@ -1319,7 +1329,7 @@
             {pending
               ? '处理中…'
               : plan
-                ? '确认' + labels[action]
+                ? '确认' + (immediateReview && action === 'workflow-advance' ? '立即终审' : labels[action])
                 : page === 2
                   ? '预览操作'
                   : '下一步'}<ArrowRight size={16} />
@@ -1456,6 +1466,9 @@
     padding: 14px;
     border: 1px solid var(--hairline);
     border-radius: var(--radius);
+  }
+  .joint-final :global(button) {
+    margin-block: 8px;
   }
   .joint-repos h3,
   .joint-final h3 {

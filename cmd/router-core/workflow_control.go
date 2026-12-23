@@ -34,7 +34,7 @@ func (w *workflow) jointUpgradeCandidate() bool {
 		gitRevision.MatchString(w.SHA) && sha256Pattern.MatchString(w.Checksum)
 }
 
-func (w *workflow) waitingForJointUpgrade() bool {
+func (w *workflow) awaitingFirstJointReview() bool {
 	f := w.Final
 	return w.Phase == "final_pending" && f != nil && f.Phase == w.Phase &&
 		f.Started == 0 && f.Ended == 0 && !f.Returning && f.SHA == w.SHA &&
@@ -56,7 +56,7 @@ func workflowTransition(w *workflow, action string) error {
 	case "delete":
 		ok = w.Phase == "final_blocked" || w.Phase == "passed" || w.Phase == "cancelled" || w.Phase == "blocked"
 	case "upgrade":
-		ok = w.Release != clusterRelease() && (w.Phase == "queued" || w.Phase == "waiting" || w.Phase == "blocked" || w.Phase == "paused" || w.waitingForJointUpgrade())
+		ok = w.Release != clusterRelease() && (w.Phase == "queued" || w.Phase == "waiting" || w.Phase == "blocked" || w.Phase == "paused" || w.awaitingFirstJointReview())
 	}
 	if !ok {
 		return errors.New("当前状态不能执行此操作，请刷新状态并核对程序版本")
@@ -233,7 +233,7 @@ func workflowChangePlan(w *workflow, action string) (string, func() (string, err
 	if action == "cancel" && w.Phase == "unconfirmed" {
 		desc = "先按原编号核对常驻节点。尚未收到时撤销派单并释放本机暂存包。已经接收时只同步进度，请核对后再确认取消。无法连接时保留原记录。"
 	}
-	if action == "upgrade" && w.waitingForJointUpgrade() {
+	if action == "upgrade" && w.awaitingFirstJointReview() {
 		desc += " 保留双机已审核的提交，恢复后重新运行组合验证，再由本机终审。"
 	}
 	if action == "resume" && w.Legacy {
@@ -301,7 +301,7 @@ func (s workflowStore) changeRemote(w *workflow, action, version string) (*workf
 			current.finalStatus("cancelled", "已停止本机终审")
 			return current, s.save(current)
 		}
-		if action == "delete" || action == "upgrade" && current.waitingForJointUpgrade() {
+		if action == "delete" || action == "upgrade" && current.awaitingFirstJointReview() {
 			// The pair still holds the approved candidate, without controller-local evidence.
 			remote := *current
 			remote.Phase, remote.Reason, remote.Final = "passed", "", nil
