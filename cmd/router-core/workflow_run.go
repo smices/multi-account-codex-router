@@ -196,6 +196,9 @@ func (w *workflow) stage(dir string, i int, c workflowCapacity) (*workflowUnit, 
 	u.req = M{"job": j.Receipt, "base": j.Parent, "sha": sha, "release": w.Release, "goal": w.Spec.Steps[i].Goal, "criteria": append([]string(nil), w.Spec.Steps[i].Criteria...), "chain": true, "offline": w.Spec.Offline, "reviewer": "codex", "receipt": true}
 	if w.Spec.Joint {
 		u.req["jointPlan"] = w.Spec.Plan
+		if u.op == "review" {
+			u.req["goal"] = w.jointReviewGoal(sha)
+		}
 		if w.Spec.FinalPolicy != nil {
 			u.req["jointScope"] = w.ID
 			if w.Broker != nil && u.op == "review" {

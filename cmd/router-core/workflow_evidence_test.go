@@ -7,6 +7,22 @@ import (
 	"testing"
 )
 
+func TestWorkflowCriteriaEvidenceJointQuick(t *testing.T) {
+	sha := strings.Repeat("a", 40)
+	w := workflow{
+		Spec: workflowSpec{Joint: true, Steps: []workflowStep{{Goal: "check the change"}}},
+		Jobs: []workflowJob{{SHA: sha, Checksum: strings.Repeat("b", 64), Deps: "env-v1:" + strings.Repeat("c", 64)}},
+	}
+	goal := w.Spec.Steps[0].Goal
+	if !strings.Contains(w.jointReviewGoal(sha), "开发端 "+sha[:12]) || w.jointReviewGoal(strings.Repeat("d", 40)) != goal {
+		t.Fatal("quick receipt was not bound to the candidate")
+	}
+	w.Jobs[0].Deps = ""
+	if w.jointReviewGoal(sha) != goal {
+		t.Fatal("missing dependency proof was accepted")
+	}
+}
+
 func TestWorkflowCriteriaEvidenceIsExplicitAndSHAForBound(t *testing.T) {
 	sha := "0123456789012345678901234567890123456789"
 	criteria := []string{"The result bundle exists", "The full verifier passes"}
