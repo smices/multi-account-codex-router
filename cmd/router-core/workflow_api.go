@@ -209,7 +209,9 @@ func workflowControlPlan(action, id string, step int) (string, func() (string, e
 		}
 		summary += "保留已通过的步骤，重试未通过的步骤或联合验证。"
 		for i, j := range w.Jobs {
-			if j.Revise {
+			if w.Spec.Joint && j.incompleteReview() {
+				summary += fmt.Sprintf("第 %d 项有未核实条件，将保留候选 %.12s，重新只读审核全部条件。", i+1, j.SHA)
+			} else if j.Revise {
 				summary += fmt.Sprintf("第 %d 项将由开发方根据审查意见整改，再独立审核。", i+1)
 			}
 		}

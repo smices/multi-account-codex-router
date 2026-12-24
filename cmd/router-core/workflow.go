@@ -419,6 +419,27 @@ func (w *workflow) ready(i int) bool {
 	}
 	return true
 }
+
+// An unfinished review needs another read of the same commit. A failed
+// criterion, a final-review return or a different candidate still needs work.
+func (j *workflowJob) incompleteReview() bool {
+	if len(j.Attempts) == 0 || !gitRevision.MatchString(j.SHA) {
+		return false
+	}
+	last := j.Attempts[len(j.Attempts)-1]
+	if last.Stage != "review" || last.Status != "failed" || last.SHA != j.SHA {
+		return false
+	}
+	incomplete := false
+	for _, c := range j.Checks {
+		if c.SHA != j.SHA || c.Status != "passed" && c.Status != "unverified" {
+			return false
+		}
+		incomplete = incomplete || c.Status == "unverified"
+	}
+	return incomplete
+}
+
 func (w *workflow) retry() error {
 	if w.Phase != "blocked" {
 		return errors.New("只能重试阻塞的工作流")
@@ -426,6 +447,9 @@ func (w *workflow) retry() error {
 	for i := range w.Jobs {
 		j := &w.Jobs[i]
 		if j.Phase == "blocked" || j.Phase == "skipped" {
+			if w.Spec.Joint && j.Revise && j.incompleteReview() {
+				j.Revise = false
+			}
 			j.Phase = "queued"
 			if j.SHA != "" && !j.Revise {
 				j.Phase = "candidate"

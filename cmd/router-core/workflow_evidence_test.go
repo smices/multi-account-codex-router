@@ -23,6 +23,38 @@ func TestWorkflowCriteriaEvidenceJointQuick(t *testing.T) {
 	}
 }
 
+func TestWorkflowCriteriaEvidenceRetryUnfinishedJointReview(t *testing.T) {
+	sha := strings.Repeat("a", 40)
+	deps := "env-v1:" + digest("env")
+	for _, status := range []string{"passed", "failed", "unverified"} {
+		t.Run(status, func(t *testing.T) {
+			w := workflow{Phase: "running",
+				Spec: workflowSpec{Joint: true, Steps: []workflowStep{{Goal: "review", Criteria: []string{"first", "second"}}}},
+				Jobs: []workflowJob{{SHA: sha, Phase: "running", Deps: deps, Receipt: "old", ReviewReturns: jointReturnLimit,
+					Attempts: []workflowEvent{{Stage: "review", Status: "running"}}}}}
+			j := &w.Jobs[0]
+			checks := []workflowCheck{
+				{Criterion: "first", Status: status, SHA: sha, Evidence: "first check"},
+				{Criterion: "second", Status: "unverified", SHA: sha, Evidence: "missing evidence"},
+			}
+			w.finish(t.TempDir(), &workflowUnit{op: "review", info: M{"sha": sha, "full": true, "deps": deps, "passed": false, "checks": checks}})
+			if j.Phase != "blocked" || j.Revise != (status == "failed") || j.Receipt != "" {
+				t.Fatalf("unexpected decision %s revise=%v", j.Phase, j.Revise)
+			}
+			w.Phase, j.Revise = "blocked", true // an existing rejection saved by the previous release
+			wfCheck(t, w.retry())
+			if j.SHA != sha || (status == "failed" && (!j.Revise || j.Phase != "queued")) ||
+				(status != "failed" && (j.Revise || j.Phase != "candidate")) {
+				t.Fatal("retry selected the wrong stage")
+			}
+			j.Attempts[0].Status = "passed"
+			if j.incompleteReview() {
+				t.Fatal("misclassified a later final return")
+			}
+		})
+	}
+}
+
 func TestWorkflowCriteriaEvidenceIsExplicitAndSHAForBound(t *testing.T) {
 	sha := "0123456789012345678901234567890123456789"
 	criteria := []string{"The result bundle exists", "The full verifier passes"}

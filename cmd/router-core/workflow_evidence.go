@@ -45,7 +45,7 @@ func nodeWorkflowReviewPrompt(goal string, criteria []string) string {
 	if len(criteria) == 0 {
 		return prompt
 	}
-	return prompt + "\n\n还必须逐条评估下面的结构化验收条件。每条只输出 passed、failed 或 unverified，并提供基于当前候选的简短证据；无法从代码或验证结果确认时必须是 unverified。不要合并条件，也不要遗漏条件：\n" + mustJSON(criteria)
+	return prompt + "\n\n逐条查阅相关实现、调用方和测试断言。可以只读检索整个快照，按条件分批核对，不要在只看完部分文件时提前结束。有具体缺陷时标为 failed 并指出位置。每条只输出 passed、failed 或 unverified，并提供基于当前候选的简短证据；无法从代码或验证结果确认时必须是 unverified。不要合并条件，也不要遗漏条件：\n" + mustJSON(criteria)
 }
 
 func nodeWorkflowReviewSchema(criteria []string) M {
