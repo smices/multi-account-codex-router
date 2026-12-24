@@ -184,6 +184,8 @@ func nodeCommand(args []string) error {
 
 func nodeReadOnlyOperation(op string) bool {
 	switch op {
+	case "fleet-service":
+		return true
 	case "doctor", "fleet-probe", "fleet-status", "fleet-result", "fleet-enqueue", "fleet-workflow-status", "fleet-workflow-result", "fleet-workflow-submit", "fleet-workflow-retry", "fleet-workflow-control", "fleet-workflow-console", "fleet-workflow-heartbeat", "fleet-workflow-claim", "fleet-workflow-report":
 		return true
 	default:

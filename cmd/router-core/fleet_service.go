@@ -108,7 +108,7 @@ func fleetInstall(pair M) error {
 	if e := installService(fleetLabel, peerBinary(), "fleet"); e != nil {
 		return e
 	}
-	return serviceReady(fleetDir("service.lock"))
+	return checkFleetService(str(pair["primary"]), clusterRelease(), true)
 }
 func fleetCall(pair M, name, op string, fields M, blob []byte) (M, []byte, error) {
 	args := []string{peerBinary(), "node", "--peer"}
@@ -347,6 +347,8 @@ func fleetControl(req M, blob []byte) (M, []byte, error) {
 	case "fleet-status":
 		v, e := fleetHistory()
 		return v, nil, e
+	case "fleet-service", "fleet-start":
+		return M{}, nil, checkFleetService(str(req["primary"]), str(req["release"]), req["op"] == "fleet-start")
 	case "fleet-enqueue":
 		return M{}, nil, enqueueFleet(req, blob)
 	case "fleet-install":
@@ -541,6 +543,46 @@ func fleetPass(pair M, job M) error {
 	}
 	return runFleetStep(job, pair, nodes)
 }
+
+// The current binary can change while the old scheduler still owns the lock.
+// Never interrupt a running job or recreate the pair and its credentials.
+func checkFleetService(primary, revision string, start bool) error {
+	pair, err := readMap(fleetDir("pair.json"))
+	if err != nil || primary == "" || pair["primary"] != primary || revision == "" || revision != clusterRelease() {
+		return errors.New("常驻调度器登记或程序版本不一致")
+	}
+	lock := fleetDir("service.lock")
+	deadline := time.Now().Add(20 * time.Second)
+	requested := false
+	for {
+		running := held(lock)
+		if running {
+			instance, err := readMap(fleetDir("instance.json"))
+			if err == nil && instance["release"] == revision && held(lock) {
+				return nil
+			}
+		} else if start && !requested {
+			target := launchDomain() + "/" + fleetLabel
+			if launchService("print", target) != nil {
+				if err := installService(fleetLabel, peerBinary(), "fleet"); err != nil {
+					return err
+				}
+			}
+			if !held(lock) && launchService("kickstart", target) != nil && !held(lock) {
+				return errors.New("无法唤起已登记的常驻调度服务，请检查登录会话")
+			}
+			requested = true
+		}
+		if !start || time.Now().After(deadline) {
+			if running {
+				return errors.New("常驻调度服务尚未切换版本，请等待当前任务结束")
+			}
+			return errors.New("常驻调度服务未运行，请检查启动项并执行 cluster sync --apply")
+		}
+		time.Sleep(250 * time.Millisecond)
+	}
+}
+
 func serveFleet() error {
 	pair, e := readMap(fleetDir("pair.json"))
 	if e != nil {
@@ -551,7 +593,7 @@ func serveFleet() error {
 		return e
 	}
 	defer release()
-	if e = writeMap(fleetDir("instance.json"), M{"run": randomHex(6), "started": nowSecs()}); e != nil {
+	if e = writeMap(fleetDir("instance.json"), M{"run": randomHex(6), "started": nowSecs(), "release": clusterRelease()}); e != nil {
 		return e
 	}
 	started, e := os.Stat(selfPath())

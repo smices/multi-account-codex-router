@@ -43,6 +43,38 @@ printf '%s\n' '{"type":"turn.completed","usage":{"input_tokens":17,"output_token
 	}
 }
 
+func TestNodeFleetServiceRequiresMatchingProcess(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	release := clusterRelease()
+	wfCheck(t, os.MkdirAll(fleetDir(), 0700))
+	wfCheck(t, writeMap(fleetDir("pair.json"), M{"primary": "a", "secondary": "b"}))
+	req := M{"op": "fleet-service", "primary": "a", "release": release}
+	check := func(ok bool) {
+		t.Helper()
+		_, _, err := nodeHandle(req, nil, false)
+		if (err == nil) != ok {
+			t.Fatalf("unexpected readiness: %v", err)
+		}
+	}
+	check(false)
+	unlock, err := lockFile(fleetDir("service.lock"), true)
+	wfCheck(t, err)
+	wfCheck(t, writeMap(fleetDir("instance.json"), M{"release": "old"}))
+	check(false)
+	wfCheck(t, writeMap(fleetDir("instance.json"), M{"release": release}))
+	check(true)
+	req["op"] = "fleet-start"
+	check(true)
+	if _, _, err := nodeHandle(req, nil, true); err == nil {
+		t.Fatal("execution-only peer allowed to start scheduler")
+	}
+	unlock()
+	req["primary"] = "b"
+	check(false)
+	req["primary"], req["op"] = "a", "fleet-service"
+	check(false)
+}
+
 func TestNodeBuildToolsProbe(t *testing.T) {
 	h := t.TempDir()
 	t.Setenv("HOME", h)

@@ -446,8 +446,31 @@ func clusterStatusCommand(action string, args []string) error {
 			}
 		}
 	}
-	_, err = clusterPreflight(names, action == "sync" && *apply, false, "codex", nil)
-	return err
+	sync := action == "sync" && *apply
+	release, err := clusterPreflight(names, sync, false, "codex", nil)
+	if err != nil {
+		return err
+	}
+	cfg, err := readMap(dataPath("cluster", "scheduler.json"))
+	if os.IsNotExist(err) {
+		return nil // Direct execution without a persistent pair.
+	}
+	primary := str(cfg["primary"])
+	if err != nil || primary == "" {
+		return errors.New("调度节点配置异常")
+	}
+	if !contains(names, primary) && *node != "" {
+		return nil
+	}
+	op := "fleet-service"
+	if sync {
+		op = "fleet-start"
+	}
+	if _, _, err = clusterRPC(primary, op, M{"release": release, "primary": primary}, nil); err != nil {
+		return err
+	}
+	fmt.Println(primary, "常驻调度服务运行中，版本一致")
+	return nil
 }
 
 func clusterNodeNames() ([]string, error) {
