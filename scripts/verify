@@ -13,8 +13,12 @@ esac
 command -v go >/dev/null 2>&1 || { printf 'Go 1.24 or newer is required for verification.\n' >&2; exit 1; }
 if [[ "${ROUTER_NODE_SANDBOX:-}" == 1 ]]; then
   [[ "$level" != release ]] || { echo 'Release checks require the controller' >&2; exit 1; }
-  export GOMODCACHE="$PWD/.git/router-verify-mod"
-  [[ -d .git && ! -L .git && ! -L "$GOMODCACHE" && -f "$GOMODCACHE/.router-ready" ]] ||
+  git_dir="$PWD/.git"
+  if [[ ! -e .git && ! -L .git && "${GOMODCACHE:-}" == "${PWD%/*}/.git/joint-cache/go" ]]; then
+    git_dir="${PWD%/*}/.git"
+  fi
+  export GOMODCACHE="$git_dir/router-verify-mod"
+  [[ -d "$git_dir" && ! -L "$git_dir" && ! -L "$GOMODCACHE" && -f "$GOMODCACHE/.router-ready" ]] ||
     { echo 'Run scripts/agent-setup in a fresh node checkout first' >&2; exit 1; }
   # Legacy receipt rechecks run quick and full on the same checkout.
   if [[ "$level" != quick || "${ROUTER_NODE_MORE_CHECKS:-}" != 1 ]]; then

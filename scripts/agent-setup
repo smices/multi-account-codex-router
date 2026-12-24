@@ -7,8 +7,13 @@ command -v go >/dev/null 2>&1 || { echo 'Missing Go toolchain' >&2; exit 1; }
 # Node setup and verification use different temporary homes. Keep downloads
 # inside this checkout, outside the candidate tree and the user's Go cache.
 if [[ "${ROUTER_NODE_SANDBOX:-}" == 1 ]]; then
-  [[ -d .git && ! -L .git ]] || { echo 'A private checkout is required' >&2; exit 1; }
-  export GOMODCACHE="$PWD/.git/router-verify-mod"
+  # The joint wrapper runs each project one level below its private checkout.
+  git_dir="$PWD/.git"
+  if [[ ! -e .git && ! -L .git && "${GOMODCACHE:-}" == "${PWD%/*}/.git/joint-cache/go" ]]; then
+    git_dir="${PWD%/*}/.git"
+  fi
+  [[ -d "$git_dir" && ! -L "$git_dir" ]] || { echo 'A private checkout is required' >&2; exit 1; }
+  export GOMODCACHE="$git_dir/router-verify-mod"
   mkdir -m 700 "$GOMODCACHE"
   trap 'rm -rf -- "$GOMODCACHE"' EXIT
   export GOFLAGS=-modcacherw
