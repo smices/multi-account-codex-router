@@ -182,6 +182,9 @@ func (w *workflow) jointReviewGoal(sha string) string {
 }
 
 func jointInstructions(p *jointPlan) string {
+	if !p.Aggregate && len(p.Repos) == 1 && !p.Repos[0].ReadOnly {
+		return "这是单仓库快照。只可修改 " + p.Repos[0].Name + " 目录内任务允许的文件，验证入口只读。核对仓内接口、调用方和任务明确要求的外部契约。不要再次派单。\n"
+	}
 	var names []string
 	for _, r := range p.Repos {
 		if !r.ReadOnly {

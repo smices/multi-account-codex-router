@@ -7,6 +7,21 @@ import (
 	"testing"
 )
 
+func TestJointInstructionsMatchSnapshotScope(t *testing.T) {
+	plan := &jointPlan{Repos: []jointRepo{{Name: "service"}}}
+	w := &workflow{Spec: workflowSpec{Joint: true, Plan: plan, Steps: []workflowStep{{Goal: "check service"}}}}
+	goal := jointInstructions(plan) + str(w.finalReq("test")["goal"])
+	if strings.Contains(goal, "跨仓") || !strings.Contains(goal, "单仓库") || !strings.Contains(goal, "check service") {
+		t.Fatal("single repository review scope does not match the plan")
+	}
+	plan.Aggregate = true
+	plan.Repos = append(plan.Repos, jointRepo{Name: "other", ReadOnly: true})
+	goal = jointInstructions(plan) + w.jointFinalGoal()
+	if !strings.Contains(goal, "跨仓库接口") || strings.Contains(goal, "other") {
+		t.Fatal("aggregate must retain cross-project checks and honor read-only inputs")
+	}
+}
+
 func TestJointTagHandoff(t *testing.T) {
 	root := filepath.Join(t.TempDir(), "service")
 	original := jointSourceFixtureRepo(t, root, map[string]jointSourceFixtureFile{

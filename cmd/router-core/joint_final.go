@@ -245,7 +245,7 @@ func (s workflowStore) runJointFinal(id string) error {
 	}
 	step := w.Spec.Steps[0]
 	req := M{"op": "review", "job": randomHex(8), "base": w.Base, "sha": w.SHA, "reviewer": "codex", "jointPlan": w.Spec.Plan,
-		"goal": "你是独立终审员。按原始需求检查所有候选的跨仓接口、调用方、依赖和集成测试。\n" + w.jointReviewGoal(w.SHA), "criteria": step.Criteria}
+		"goal": w.jointFinalGoal(), "criteria": step.Criteria}
 	w.attachReviewTag(req)
 	if emit := journal.sink(1, "final", str(req["job"]), "本机"); emit != nil {
 		req["_console"] = emit
@@ -266,7 +266,7 @@ func (s workflowStore) runJointFinal(id string) error {
 	}
 	changes, err := jointDiff(filepath.Join(tmp, "RouterTasks", str(req["job"])+"-review"), w.Base, w.SHA)
 	if err != nil {
-		return s.blockFinal(w, errors.New("无法核对终审版本的跨仓改动"))
+		return s.blockFinal(w, errors.New("无法核对终审版本的改动"))
 	}
 	f.Files = make(map[string]int)
 	for _, change := range changes {
@@ -284,6 +284,11 @@ func (s workflowStore) runJointFinal(id string) error {
 	}
 	return nil
 }
+
+func (w *workflow) jointFinalGoal() string {
+	return "你是独立终审员。按原始需求和快照范围检查候选的接口、调用方、依赖和集成测试。只读审核，不得再次派单。\n" + w.jointReviewGoal(w.SHA)
+}
+
 func (w *workflow) acceptFinalReport(info M) error {
 	f := w.Final
 	if info["sha"] != f.SHA || w.SHA != f.SHA || w.Checksum != f.Checksum || info["full"] != true || !workflowDependencyFingerprintValid(w.Jobs[0].Deps) || info["deps"] != w.Jobs[0].Deps {
@@ -319,7 +324,7 @@ func (w *workflow) acceptFinalReport(info M) error {
 		return errors.New("终审仍未通过，已停止自动整改，请查看终审意见")
 	}
 	if len(f.Feedback) == 0 {
-		f.Feedback = []string{"终审未通过，请逐项核对需求、跨仓接口和测试。"}
+		f.Feedback = []string{"终审未通过，请逐项核对需求、相关接口和测试。"}
 	}
 	f.Returning = true
 	w.finalStatus("final_pending", "终审未通过，正在退回开发整改")
