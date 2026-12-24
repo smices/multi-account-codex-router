@@ -89,6 +89,8 @@ esac
 input=$(cat)
 case " $* " in
  *" read-only "*)
+  tip=$(git rev-parse HEAD | cut -c1-12)
+  case "$input" in *"开发端 $tip"*"scripts/verify quick"*"审核端 $tip"*"scripts/verify full"*) ;; *) exit 81;; esac
   case "$input" in *独立终审员*)
    test "$CODEX_HOME" = "$HOME/.codex-router/account-3"
    if [ "$EXPECT_MODEL" = yes ]; then

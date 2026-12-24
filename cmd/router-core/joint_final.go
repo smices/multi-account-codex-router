@@ -241,7 +241,7 @@ func (s workflowStore) runJointFinal(id string) error {
 	}
 	step := w.Spec.Steps[0]
 	req := M{"op": "review", "job": randomHex(8), "base": w.Base, "sha": w.SHA, "reviewer": "codex", "jointPlan": w.Spec.Plan,
-		"goal": "你是独立终审员。按原始需求检查所有候选的跨仓接口、调用方、依赖和集成测试。\n" + step.Goal, "criteria": step.Criteria}
+		"goal": "你是独立终审员。按原始需求检查所有候选的跨仓接口、调用方、依赖和集成测试。\n" + w.jointReviewGoal(w.SHA), "criteria": step.Criteria}
 	if emit := journal.sink(1, "final", str(req["job"]), "本机"); emit != nil {
 		req["_console"] = emit
 		emit(M{"kind": "status", "text": "本机开始终审"})

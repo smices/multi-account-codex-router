@@ -165,6 +165,20 @@ func submitJoint(spec workflowSpec, submission workflowSubmission) (string, func
 	}, nil
 }
 
+// finish records the job SHA and bundle only after accepting a quick receipt.
+// Reuse that receipt for the same candidate at both review stages.
+func (w *workflow) jointReviewGoal(sha string) string {
+	goal := w.Spec.Steps[0].Goal
+	if !w.Spec.Joint || w.Spec.Offline || len(w.Jobs) != 1 || !gitRevision.MatchString(sha) {
+		return goal
+	}
+	j := &w.Jobs[0]
+	if j.SHA != sha || !sha256Pattern.MatchString(j.Checksum) || !workflowDependencyFingerprintPattern.MatchString(j.Deps) {
+		return goal
+	}
+	return goal + fmt.Sprintf("\nRouter 已核对开发端 %.12s 的回执，候选内容通过了 scripts/verify quick。", sha)
+}
+
 func jointInstructions(p *jointPlan) string {
 	var names []string
 	for _, r := range p.Repos {
