@@ -2,11 +2,14 @@ package main
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"path"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strings"
+	"time"
 )
 
 // Setup and verification use different ephemeral homes. Cache downloads in
@@ -15,6 +18,39 @@ const jointCacheEnvironment = `export GOMODCACHE="$PWD/.git/joint-cache/go" GOTO
 export CARGO_HOME="$PWD/.git/joint-cache/cargo" CARGO_TARGET_DIR="$PWD/.git/joint-cache/target"
 export PYTHONDONTWRITEBYTECODE=1
 `
+
+// A successful full script may skip its race branch inside the sandbox.
+// Recognize only a standalone, whole-module check. Never evaluate script text.
+var jointGoRaceCommand = regexp.MustCompile(`(?m)^[ \t]*(CGO_ENABLED=1[ \t]+)?go[ \t]+test[ \t]+-race([ \t]+(-mod=readonly|-count=1))*[ \t]+\./\.\.\.[ \t]*$`)
+
+func jointVerifyGoRace(repo, sha string, plan *jointPlan, emit consoleEmit) (string, error) {
+	if plan == nil || plan.Aggregate || len(plan.Repos) != 1 || plan.Repos[0].ReadOnly {
+		return "", nil
+	}
+	name := plan.Repos[0].Name
+	if !jointNamePattern.MatchString(name) || !gitRevision.MatchString(sha) {
+		return "", errors.New("联合验证目标无效")
+	}
+	if !regular(filepath.Join(repo, name, "go.mod")) || !regular(filepath.Join(repo, name, "scripts/verify")) {
+		return "", nil
+	}
+	script, err := nodeGitRaw(repo, "show", sha+":"+name+"/scripts/verify")
+	if err != nil {
+		return "", err
+	}
+	if !strings.Contains(string(script), "ROUTER_NODE_SANDBOX") || !jointGoRaceCommand.Match(script) {
+		return "", nil
+	}
+	const check = "go test -race -mod=readonly -count=1 ./..."
+	cmd := jointCacheEnvironment + "cd " + jointShellQuote(name) + "\nCGO_ENABLED=1 GOWORK=off GOPROXY=off " + check
+	consoleSend(emit, M{"kind": "check", "text": "Go race verification started"})
+	if err = nodeProjectCommandWithConsole(repo, []string{"/bin/sh", "-ec", cmd}, 10*time.Minute, false, emit); err != nil {
+		return "", fmt.Errorf("Go 竞态检测失败：%w", err)
+	}
+	proof := fmt.Sprintf("Router 已在候选 %.12s 的隔离环境中单独执行 %s，退出码为 0。", sha, check)
+	consoleSend(emit, M{"kind": "check", "text": proof})
+	return proof, nil
+}
 
 func jointWriteSetup(root string, repos []jointRepo) error {
 	var script strings.Builder

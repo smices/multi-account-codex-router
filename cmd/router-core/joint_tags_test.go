@@ -22,6 +22,39 @@ func TestJointInstructionsMatchSnapshotScope(t *testing.T) {
 	}
 }
 
+func TestJointGoRaceProofRequiresExecution(t *testing.T) {
+	for _, other := range []string{"# go test -race ./...", "go test ./...", "go test -race ./pkg", "go test -race ./... || true"} {
+		if jointGoRaceCommand.MatchString(other) {
+			t.Fatalf("unexpected race opt-in %q", other)
+		}
+	}
+	repo := t.TempDir()
+	sha := jointSourceFixtureRepo(t, repo, map[string]jointSourceFixtureFile{
+		"service/go.mod":         {"module example.test/service\n", 0644},
+		"service/scripts/verify": {"#!/bin/sh\nif [ -z \"$ROUTER_NODE_SANDBOX\" ]; then\n CGO_ENABLED=1 go test -race -mod=readonly -count=1 ./...\nfi\n", 0755},
+	})
+	plan := &jointPlan{Repos: []jointRepo{{Name: "service"}}}
+	bin := t.TempDir()
+	t.Setenv("PATH", bin+":"+os.Getenv("PATH"))
+	goTool := filepath.Join(bin, "go")
+	wfCheck(t, os.WriteFile(goTool, []byte("#!/bin/sh\nexit 1\n"), 0755))
+	if proof, err := jointVerifyGoRace(repo, sha, plan, nil); err == nil || proof != "" {
+		t.Fatal("reported race success without passing the command")
+	}
+	wfCheck(t, os.WriteFile(goTool, []byte(`#!/bin/sh
+test "$*" = 'test -race -mod=readonly -count=1 ./...' && test "$GOPROXY" = off && test "$CGO_ENABLED" = 1 && test -f go.mod
+`), 0755))
+	proof, err := jointVerifyGoRace(repo, sha, plan, nil)
+	wfCheck(t, err)
+	if !strings.Contains(proof, sha[:12]) || !strings.Contains(proof, "go test -race") {
+		t.Fatal("race result not bound to the candidate")
+	}
+	plan.Aggregate = true
+	if proof, err = jointVerifyGoRace(repo, sha, plan, nil); err != nil || proof != "" {
+		t.Fatal("single-module receipt applied to an aggregate")
+	}
+}
+
 func TestJointTagHandoff(t *testing.T) {
 	root := filepath.Join(t.TempDir(), "service")
 	original := jointSourceFixtureRepo(t, root, map[string]jointSourceFixtureFile{

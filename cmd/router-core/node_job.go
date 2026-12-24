@@ -698,11 +698,15 @@ func nodeJobAs(req M, blob []byte, workspace, account string) (info M, payload [
 		}
 		report = M{"pass": true, "findings": []any{}}
 	} else {
+		raceProof, e := jointVerifyGoRace(repo, sha, joint, emit)
+		if e != nil {
+			return nil, nil, e
+		}
 		consoleSend(emit, M{"kind": "status", "text": "Starting review"})
 		criteria := workflowCriteria(req["criteria"])
 		goal := str(req["goal"])
 		if joint != nil {
-			goal += fmt.Sprintf("\nRouter 已在审核端 %.12s 上运行 scripts/verify full，退出码为 0。验证仅覆盖隔离环境中的项目脚本，仍需逐项审查改动。", sha)
+			goal += fmt.Sprintf("\nRouter 已在审核端 %.12s 上运行 scripts/verify full，退出码为 0。%s验证仅覆盖隔离环境中的项目检查，仍需逐项审查改动。", sha, raceProof)
 		}
 		prompt := nodeWorkflowReviewPrompt(goal, criteria)
 		deadline := time.Now().Add(20 * time.Minute)
