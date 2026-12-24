@@ -45,12 +45,20 @@ func workflowSummaryRole(node string, account int, spec workflowSpec) string {
 
 func workflowSummary(w *workflow) string {
 	var out strings.Builder
+	realCandidate := !w.Spec.Offline && w.Spec.Mode != "audit"
 	kind := "真实工作流"
 	if w.Spec.Offline {
 		kind = "离线演练（未调用 Codex）"
 	}
 	fmt.Fprintf(&out, "%s %s · %s · %s\n", kind, w.ID, w.Spec.Executor, workflowSummaryLabel(w.Phase))
 	if w.Spec.Joint {
+		if !w.Spec.Offline {
+			if w.Imported {
+				out.WriteString("联合开发 · 已接收至本地\n")
+			} else {
+				out.WriteString("联合开发 · 尚未接收至本地\n")
+			}
+		}
 		for _, repo := range w.Spec.Plan.Repos {
 			fmt.Fprintf(&out, "  %s · %.12s · %s\n", webFleetSafeText(repo.Name, 100), repo.Base, webFleetSafeText(repo.Verify, 100))
 		}
@@ -64,10 +72,16 @@ func workflowSummary(w *workflow) string {
 			}
 			fmt.Fprintf(&out, "%s · 第 %d 轮 · %s · %s\n", label, w.Final.Round, workflowSummaryLabel(w.Phase), webFleetSafeText(w.Final.Reason, 140))
 			for _, r := range w.Spec.Plan.Repos {
-				if n := w.Final.Files[r.Name]; n > 0 {
-					fmt.Fprintf(&out, "  %s · %d 个文件", webFleetSafeText(r.Name, 100), n)
-					if tip := w.Final.Branches[r.Name]; gitRevision.MatchString(tip) {
-						fmt.Fprintf(&out, " · 候选 %.12s", tip)
+				n := w.Final.Files[r.Name]
+				tip := w.Final.Branches[r.Name]
+				localCandidate := realCandidate && w.Imported && gitRevision.MatchString(tip)
+				if n > 0 || localCandidate {
+					fmt.Fprintf(&out, "  %s", webFleetSafeText(r.Name, 100))
+					if n > 0 {
+						fmt.Fprintf(&out, " · %d 个文件", n)
+					}
+					if localCandidate {
+						fmt.Fprintf(&out, " · 本地候选 SHA %.12s", tip)
 					}
 					fmt.Fprintln(&out)
 				}
@@ -83,7 +97,11 @@ func workflowSummary(w *workflow) string {
 			dev = "不适用"
 		}
 		review := workflowSummaryRole(cmp.Or(j.Reviewer, w.Spec.Reviewer), cmp.Or(j.Review, w.Spec.Review), w.Spec)
-		fmt.Fprintf(&out, "步骤 %d · %s · 开发 %s · 审核 %s\n", i+1, workflowSummaryLabel(j.Phase), dev, review)
+		fmt.Fprintf(&out, "步骤 %d · %s · 开发 %s · 审核 %s", i+1, workflowSummaryLabel(j.Phase), dev, review)
+		if realCandidate && gitRevision.MatchString(j.SHA) {
+			fmt.Fprintf(&out, " · 节点候选 SHA %.12s", j.SHA)
+		}
+		out.WriteByte('\n')
 		if len(j.Attempts) == 0 {
 			out.WriteString("  暂无尝试记录\n")
 		}

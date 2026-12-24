@@ -96,3 +96,51 @@ func TestWorkflowSummaryStatus(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestWorkflowSummaryCandidates(t *testing.T) {
+	nodeSHA := strings.Repeat("a", 40)
+	localSHA := strings.Repeat("b", 40)
+	returnedSHA := strings.Repeat("c", 40)
+	otherLocalSHA := strings.Repeat("d", 40)
+	w := &workflow{
+		Phase: "passed",
+		Spec: workflowSpec{Executor: "fleet", Joint: true, Mode: "parallel",
+			Plan: &jointPlan{Repos: []jointRepo{{Name: "api"}, {Name: "client"}, {Name: "worker"}}}},
+		Jobs: []workflowJob{
+			{Phase: "passed", SHA: nodeSHA},
+			{Phase: "blocked", Revise: true, SHA: returnedSHA, Attempts: []workflowEvent{{Stage: "review", Status: "failed"}}},
+			{Phase: "queued"},
+			{Phase: "candidate", SHA: "invalid candidate"},
+		},
+		Final: &jointFinal{Round: 1, Files: map[string]int{"api": 2},
+			Branches: map[string]string{"api": localSHA, "client": "invalid local candidate", "worker": otherLocalSHA}},
+	}
+	for _, imported := range []bool{false, true} {
+		w.Imported = imported
+		got := workflowSummary(w)
+		for _, want := range []string{"步骤 1 · passed · 开发 待分配 · 审核 待分配 · 节点候选 SHA " + nodeSHA[:12], "步骤 2 · blocked · 开发 待分配 · 审核 待分配 · 节点候选 SHA " + returnedSHA[:12], "步骤 3 · queued · 开发 待分配 · 审核 待分配\n", "步骤 4 · candidate · 开发 待分配 · 审核 待分配\n", "尝试 1 · 审核 (review) · failed · 插件报告 Token 未报告 · Codex 耗时 未报告", "本机终审 · 第 1 轮", "api · 2 个文件"} {
+			if !strings.Contains(got, want) {
+				t.Fatalf("缺少 %q\n%s", want, got)
+			}
+		}
+		if strings.Contains(got, "api · 2 个文件 · 本地候选 SHA "+localSHA[:12]) != imported ||
+			strings.Contains(got, "worker · 本地候选 SHA "+otherLocalSHA[:12]) != imported ||
+			strings.Count(got, "节点候选 SHA") != 2 ||
+			strings.Count(got, "本地候选 SHA") != map[bool]int{false: 0, true: 2}[imported] ||
+			strings.Contains(got, "已接收至本地") != imported ||
+			strings.Contains(got, "尚未接收至本地") == imported {
+			t.Fatal(got)
+		}
+		for _, unexpected := range []string{nodeSHA, localSHA, returnedSHA, otherLocalSHA, "invalid", "节点候选 SHA " + localSHA[:12], "本地候选 SHA " + nodeSHA[:12]} {
+			if strings.Contains(got, unexpected) {
+				t.Fatalf("意外输出 %q\n%s", unexpected, got)
+			}
+		}
+	}
+	for _, spec := range []workflowSpec{{Mode: "audit", Joint: true, Plan: w.Spec.Plan}, {Offline: true, Joint: true, Plan: w.Spec.Plan}} {
+		w.Spec = spec
+		if got := workflowSummary(w); strings.Contains(got, "候选 SHA") {
+			t.Fatal(got)
+		}
+	}
+}
