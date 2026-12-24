@@ -169,7 +169,14 @@ func (w *workflow) combine(dir string, needs []int, final bool, emitters ...cons
 			if err != nil {
 				return "", nil, err
 			}
-			if e = nodeCheckout(repo, b, j.SHA); e != nil {
+			if w.Spec.Plan != nil && w.Spec.Plan.Tagged {
+				if e = nodeCheckoutTag(repo, b, j.SHA, "develop", j.SHA, ""); e == nil {
+					e = importJointReceipt(repo, "review", j.SHA, j.Deps, j.GitReview)
+				}
+			} else {
+				e = nodeCheckout(repo, b, j.SHA)
+			}
+			if e != nil {
 				return "", nil, e
 			}
 		} else if e = workflowFetch(repo, dir, n, j); e != nil {
@@ -227,7 +234,11 @@ func (w *workflow) combine(dir string, needs []int, final bool, emitters ...cons
 			return "", nil, errors.New("联合验证期间提交发生变化")
 		}
 	}
-	b, e := nodeBundle(repo)
+	var refs []string
+	if w.Spec.Plan != nil && w.Spec.Plan.Tagged {
+		refs = []string{jointTag("review", tip)}
+	}
+	b, e := nodeBundle(repo, refs...)
 	return tip, b, e
 }
 func (w *workflow) input(dir string, i int) ([]byte, error) {
@@ -325,10 +336,13 @@ func (w *workflow) receive(dir string, n int) error {
 			return err
 		}
 		plan, err := discoverJoint(w.Root, w.Spec.Selected)
+		if err == nil && w.Spec.Plan != nil {
+			plan.Tagged = w.Spec.Plan.Tagged
+		}
 		if err != nil || mustJSON(plan) != mustJSON(w.Spec.Plan) {
 			return errors.New("工作区已变化，请重新预览")
 		}
-		refs, err := jointReceive(w.Root, w.ID, w.Base, sha, b, plan)
+		refs, err := jointReceive(w.Root, w.ID, w.Base, sha, b, plan, w)
 		if err != nil {
 			return err
 		}

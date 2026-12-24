@@ -45,8 +45,10 @@ func probeJointAccount(req M) M {
 
 func (w *workflow) finalReq(nonce string) M {
 	step := w.Spec.Steps[0]
-	return M{"job": nonce, "op": "review", "base": w.Base, "sha": w.SHA, "release": w.Release, "reviewer": "codex", "receipt": true, "jointPlan": w.Spec.Plan, "collectJoint": true,
+	req := M{"job": nonce, "op": "review", "base": w.Base, "sha": w.SHA, "release": w.Release, "reviewer": "codex", "receipt": true, "jointPlan": w.Spec.Plan, "collectJoint": true,
 		"goal": "你是独立终审员。核对原始目标、所有候选的跨仓接口和集成测试。只读审核，不得再次派单。\n" + w.jointReviewGoal(w.SHA), "criteria": step.Criteria}
+	w.attachReviewTag(req)
+	return req
 }
 
 func (s workflowStore) reviewJournal(w *workflow, req M, host string) *consoleJournal {

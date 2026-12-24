@@ -61,6 +61,9 @@ func nodeGitText(repo string, args ...string) (string, error) {
 }
 
 func nodeCheckout(repo string, bundle []byte, sha string) error {
+	return nodeCheckoutTag(repo, bundle, sha, "", "", "")
+}
+func nodeCheckoutTag(repo string, bundle []byte, sha, stage, target, deps string) error {
 	if !regexp.MustCompile(`^[0-9a-f]{40}$`).MatchString(sha) || len(bundle) > nodePacketLimit {
 		return errors.New("无效提交或代码包过大")
 	}
@@ -92,12 +95,26 @@ func nodeCheckout(repo string, bundle []byte, sha string) error {
 	if _, err = nodeGit(repo, "bundle", "verify", archivePath); err != nil {
 		return err
 	}
-	if _, err = nodeGit(repo, "fetch", "--no-tags", archivePath, "HEAD"); err != nil {
+	args := []string{"fetch", "--no-tags", archivePath, "HEAD"}
+	if stage != "" {
+		if stage != "source" && stage != "develop" && stage != "review" {
+			return errJointTag
+		}
+		ref := jointTag(stage, sha)
+		args = append(args, ref+":"+ref)
+	}
+	if _, err = nodeGit(repo, args...); err != nil {
+		if stage != "" {
+			return errJointTag
+		}
 		return err
 	}
 	got, err := nodeGitText(repo, "rev-parse", "FETCH_HEAD")
 	if err != nil || got != sha {
 		return errors.New("检出版本不符")
+	}
+	if stage != "" {
+		return checkoutJointTag(repo, stage, sha, target, deps)
 	}
 	_, err = nodeGit(repo, "checkout", "--detach", sha)
 	return err
@@ -121,6 +138,8 @@ func nodeProjectCommandWithConsole(repo string, args []string, timeout time.Dura
 	}
 	env = append(env, "HOME="+tmp, "TMPDIR="+tmp, "CI=1", "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL=/dev/null", "GIT_TERMINAL_PROMPT=0")
 	if network && len(args) > 0 && filepath.Base(args[0]) == "agent-setup" {
+		// Go otherwise leaves read-only directories in the disposable module cache.
+		env = append(env, "GOFLAGS=-modcacherw")
 		proxy, e := localModuleProxy(repo, tmp)
 		if e != nil {
 			return e
@@ -424,14 +443,17 @@ func nodeProtectedChanged(repo, from string) (bool, error) {
 	return len(b) != 0, err
 }
 
-func nodeBundle(repo string) ([]byte, error) {
+func nodeBundle(repo string, tags ...string) ([]byte, error) {
+	return nodeBundleRefs(repo, append([]string{"HEAD"}, tags...)...)
+}
+func nodeBundleRefs(repo string, refs ...string) ([]byte, error) {
 	tmp, err := os.MkdirTemp("", "router-bundle-*")
 	if err != nil {
 		return nil, err
 	}
 	defer os.RemoveAll(tmp)
 	path := filepath.Join(tmp, "job.bundle")
-	if _, err = nodeGit(repo, "bundle", "create", path, "HEAD"); err != nil {
+	if _, err = nodeGit(repo, append([]string{"bundle", "create", path}, refs...)...); err != nil {
 		return nil, err
 	}
 	st, err := os.Stat(path)
@@ -487,9 +509,6 @@ func nodeJobAs(req M, blob []byte, workspace, account string) (info M, payload [
 		return nil, nil, errors.New("任务目录已占用")
 	}
 	sha := str(req["sha"])
-	if err = nodeCheckout(repo, blob, sha); err != nil {
-		return nil, nil, err
-	}
 	base := str(req["base"])
 	if !regexp.MustCompile(`^[0-9a-f]{40}$`).MatchString(base) {
 		return nil, nil, errors.New("无效基准")
@@ -500,6 +519,21 @@ func nodeJobAs(req M, blob []byte, workspace, account string) (info M, payload [
 		if unpackRow(req["jointPlan"], joint) != nil || len(joint.Repos) == 0 {
 			return nil, nil, errors.New("联合开发清单无效")
 		}
+	}
+	stage, target, proof := "", sha, ""
+	if joint != nil && joint.Tagged {
+		stage = "develop"
+		if op == "develop" && req["revision"] != true {
+			stage = "source"
+		}
+		if req["jointFinal"] == true && op == "review" {
+			stage, target, proof = "review", str(req["reviewCommit"]), str(req["reviewDeps"])
+		}
+	}
+	if err = nodeCheckoutTag(repo, blob, sha, stage, target, proof); err != nil {
+		return nil, nil, err
+	}
+	if joint != nil {
 		if sha != base {
 			if err = jointGuard(repo, base, sha, joint); err != nil {
 				return nil, nil, err
@@ -610,7 +644,7 @@ func nodeJobAs(req M, blob []byte, workspace, account string) (info M, payload [
 			return nil, nil, errors.New("候选提交无效")
 		}
 		nodeConsoleCandidate(repo, base, candidate, emit)
-		bundle, e := nodeBundle(repo)
+		bundle, e := jointCodeBundle(repo, "develop", candidate, joint != nil && joint.Tagged)
 		if e != nil {
 			return nil, nil, e
 		}
@@ -704,6 +738,17 @@ func nodeJobAs(req M, blob []byte, workspace, account string) (info M, payload [
 	details := nodeSanitized(findings)
 	result := addNodeUsage(nil, report, M{"sha": sha, "full": true, "deps": deps, "passed": passed,
 		"findings": len(findings), "details": details, "checks": checks})
+	if joint != nil && joint.Tagged && passed {
+		role := "review"
+		if req["jointFinal"] == true {
+			role = "final"
+		}
+		receipt, e := makeJointReceipt(repo, role, sha, deps)
+		if e != nil {
+			return nil, nil, e
+		}
+		result["gitReceipt"] = receipt
+	}
 	if joint != nil && req["collectJoint"] == true {
 		changes, e := jointDiff(repo, base, sha)
 		if e != nil {

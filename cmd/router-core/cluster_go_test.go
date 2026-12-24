@@ -47,6 +47,22 @@ func TestNodeGoPackageRoundTrip(t *testing.T) {
 	if string(got) != "module example.test/Demo\n" {
 		t.Fatal("corrupt package")
 	}
+	joint := t.TempDir()
+	for _, dir := range []string{".git", "scripts", "service"} {
+		wfCheck(t, os.Mkdir(filepath.Join(joint, dir), 0700))
+	}
+	for _, name := range []string{"go.mod", "go.sum"} {
+		body, e := os.ReadFile(filepath.Join(repo, name))
+		wfCheck(t, e)
+		wfCheck(t, os.WriteFile(filepath.Join(joint, "service", name), body, 0600))
+	}
+	if proxy, e := localModuleProxy(joint, t.TempDir()); e != nil || proxy == "" {
+		t.Fatal("missing single-project joint proxy", e)
+	}
+	wfCheck(t, os.Mkdir(filepath.Join(joint, "other"), 0700))
+	if proxy, e := localModuleProxy(joint, t.TempDir()); e != nil || proxy != "" {
+		t.Fatal("single-project proxy leaked to an aggregate")
+	}
 	wfCheck(t, os.WriteFile(filepath.Join(repo, "go.mod"), []byte("module changed\n"), 0600))
 	if proxy, e := localModuleProxy(repo, t.TempDir()); proxy != "" || e != nil {
 		t.Fatal("cache served for a different project")

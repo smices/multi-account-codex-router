@@ -406,6 +406,7 @@ func workflowView(w *workflow) M {
 	delete(m, "checksum")
 	if f := obj(m["final"]); f != nil {
 		delete(f, "checksum")
+		delete(f, "gitFinal")
 		delete(f, "advanceUntil")
 		f["reason"] = webFleetSafeText(str(f["reason"]), 180)
 		for i, val := range list(f["feedback"]) {
@@ -422,6 +423,7 @@ func workflowView(w *workflow) M {
 	}
 	for i, v := range list(m["jobs"]) {
 		job := obj(v)
+		delete(job, "gitReview")
 		j := w.Jobs[i]
 		if j.Phase == "running" && len(j.Attempts) > 0 {
 			a := j.Attempts[len(j.Attempts)-1]

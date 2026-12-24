@@ -42,6 +42,7 @@ type jointModule struct {
 }
 
 type jointPlan struct {
+	Tagged    bool        `json:"tagged,omitempty"`
 	Repos     []jointRepo `json:"repos"`
 	Aggregate bool        `json:"aggregate"`
 	Blockers  []string    `json:"blockers,omitempty"`
@@ -537,7 +538,7 @@ func jointSource(root string, plan *jointPlan) (string, []byte, error) {
 			return "", nil, err
 		}
 	}
-	bundle, err := nodeBundle(tmp)
+	bundle, err := jointCodeBundle(tmp, "source", sha, plan.Tagged)
 	if err != nil {
 		return "", nil, err
 	}

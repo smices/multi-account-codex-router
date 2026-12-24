@@ -19,6 +19,7 @@ var jointImmediateWait = func() string {
 // Strict workflows own final evidence locally. A transferable workflow
 // accepts a decision only from its original scheduler for the same candidate.
 type jointFinal struct {
+	GitFinal     *jointGitReceipt  `json:"gitFinal,omitempty"`
 	Node         string            `json:"node,omitempty"`
 	Account      int               `json:"account,omitempty"`
 	Model        string            `json:"model,omitempty"`
@@ -53,6 +54,9 @@ func (w *workflow) takeFinalAdvance(now int64) bool {
 }
 
 func (w *workflow) jointApproved() bool {
+	if w.Spec.Plan != nil && w.Spec.Plan.Tagged && (len(w.Jobs) != 1 || !w.Jobs[0].GitReview.valid() || w.Final == nil || !w.Final.GitFinal.valid()) {
+		return false
+	}
 	return (w.Spec.FinalPolicy == nil || w.validBrokerApproval()) && w.Final != nil && w.Phase == "passed" && w.Final.Phase == "passed" && w.Final.SHA == w.SHA && w.Final.Checksum == w.Checksum && w.Final.Ended > 0 && w.Verified > 0
 }
 func (w *workflow) attachRemote(remote *workflow) error {
@@ -242,6 +246,7 @@ func (s workflowStore) runJointFinal(id string) error {
 	step := w.Spec.Steps[0]
 	req := M{"op": "review", "job": randomHex(8), "base": w.Base, "sha": w.SHA, "reviewer": "codex", "jointPlan": w.Spec.Plan,
 		"goal": "你是独立终审员。按原始需求检查所有候选的跨仓接口、调用方、依赖和集成测试。\n" + w.jointReviewGoal(w.SHA), "criteria": step.Criteria}
+	w.attachReviewTag(req)
 	if emit := journal.sink(1, "final", str(req["job"]), "本机"); emit != nil {
 		req["_console"] = emit
 		emit(M{"kind": "status", "text": "本机开始终审"})
@@ -300,6 +305,13 @@ func (w *workflow) acceptFinalReport(info M) error {
 	}
 	f.Feedback = workflowFeedback(workflowStoredFindings(info["details"]), f.Checks)
 	if passed {
+		if w.Spec.Plan != nil && w.Spec.Plan.Tagged {
+			receipt, err := readJointReceipt(info["gitReceipt"])
+			if err != nil {
+				return err
+			}
+			f.GitFinal = receipt
+		}
 		w.finalStatus("passed", "")
 		return nil
 	}

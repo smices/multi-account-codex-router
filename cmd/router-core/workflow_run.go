@@ -316,6 +316,7 @@ func (w *workflow) finish(dir string, u *workflowUnit) {
 			}
 			if e = atomicWrite(filepath.Join(dir, stepFile(u.i+1)+".bundle"), u.body, 0600); e == nil {
 				j.Revise = false
+				j.GitReview = nil
 				j.Checks, j.Findings, j.Feedback = nil, nil, nil
 				j.SHA, j.Deps, j.Checksum, j.Phase = tip, str(u.info["deps"]), clusterChecksum(u.body), "candidate"
 			}
@@ -368,6 +369,11 @@ func (w *workflow) finish(dir string, u *workflowUnit) {
 					e = fmt.Errorf("%w，重试将先整改再审核", e)
 				}
 				break
+			}
+			if w.Spec.Plan != nil && w.Spec.Plan.Tagged {
+				if j.GitReview, e = readJointReceipt(u.info["gitReceipt"]); e != nil {
+					break
+				}
 			}
 			j.Revise = false
 			j.Phase = "passed"

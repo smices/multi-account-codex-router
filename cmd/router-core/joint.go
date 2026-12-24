@@ -34,6 +34,7 @@ func (w *workflow) validateJointSource() error {
 	if err != nil {
 		return err
 	}
+	plan.Tagged = w.Spec.Plan.Tagged
 	if mustJSON(plan) != mustJSON(w.Spec.Plan) {
 		return errors.New("仓库、链接目标、基准或验证方式已变化，请重新预览联合开发")
 	}
@@ -70,6 +71,7 @@ func submitJoint(spec workflowSpec, submission workflowSubmission) (string, func
 	if e != nil {
 		return "", nil, e
 	}
+	plan.Tagged = true
 	spec.Plan = plan
 	if e = spec.normalize(); e != nil {
 		return "", nil, e
@@ -127,7 +129,7 @@ func submitJoint(spec workflowSpec, submission workflowSubmission) (string, func
 	for _, c := range spec.Steps[0].Criteria {
 		fmt.Fprintln(&text, "·", webFleetSafeText(c, 500))
 	}
-	text.WriteString("确认后向两台节点发送上列仓库的已提交快照和任务要求。准备依赖、执行项目脚本并调用模型，模型可能收到项目内容。审核和终审各最多自动退回两次。终审通过后仍须单独接收候选分支，不自动合并或推送。")
+	text.WriteString("确认后向两台节点发送上列仓库的已提交快照和任务要求。各阶段用 Git 标签交接，审核和终审单独提交回执。准备依赖、执行项目脚本并调用模型，模型可能收到项目内容。审核和终审各最多自动退回两次。终审通过后仍须单独接收候选分支，不自动合并或推送。")
 	return text.String(), func() (string, error) {
 		if !isUnlocked() {
 			return "", errLocked

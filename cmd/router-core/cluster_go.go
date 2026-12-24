@@ -178,6 +178,27 @@ func installModulePackage(key string, body []byte) (M, []byte, error) {
 
 func localModuleProxy(repo, tmp string) (string, error) {
 	key, _, e := moduleKey(repo)
+	if e != nil && !existsEntry(filepath.Join(repo, "go.mod")) {
+		// A joint checkout wraps its project one level below the setup script.
+		// Never use a single project's proxy for an aggregate.
+		dirs, err := os.ReadDir(repo)
+		if err != nil {
+			return "", err
+		}
+		var project string
+		for _, dir := range dirs {
+			if dir.Name() == ".git" || dir.Name() == "scripts" {
+				continue
+			}
+			if !dir.IsDir() || project != "" {
+				return "", nil
+			}
+			project = filepath.Join(repo, dir.Name())
+		}
+		if project != "" {
+			key, _, e = moduleKey(project)
+		}
+	}
 	if e != nil {
 		return "", nil
 	}

@@ -25,12 +25,13 @@ type jointChangedPath struct {
 }
 
 type jointReceiveRepo struct {
-	plan       jointRepo
-	path       string
-	tree       string
-	nativeTree string
-	commit     string
-	exists     bool
+	plan          jointRepo
+	path          string
+	tree          string
+	nativeTree    string
+	commit        string
+	exists        bool
+	tags, created map[string]string
 }
 
 // jointGuard checks every changed endpoint in a synthetic snapshot diff. It
@@ -261,7 +262,7 @@ func jointProtectedPath(rel string) bool {
 
 // jointReceive imports reviewed subtrees as per-repository commits. It writes
 // candidate objects and refs only; it never checks out, merges or pushes them.
-func jointReceive(root, id, base, tip string, bundle []byte, p *jointPlan) (map[string]string, error) {
+func jointReceive(root, id, base, tip string, bundle []byte, p *jointPlan, approvals ...*workflow) (map[string]string, error) {
 	if !jointID.MatchString(id) || !jointSHA.MatchString(base) || !jointSHA.MatchString(tip) || p == nil || len(bundle) == 0 || len(bundle) > nodePacketLimit {
 		return nil, errors.New("联合候选接收参数无效")
 	}
@@ -282,7 +283,22 @@ func jointReceive(root, id, base, tip string, bundle []byte, p *jointPlan) (map[
 	}
 	defer os.RemoveAll(tmp)
 	synthetic := filepath.Join(tmp, "snapshot")
-	if err = nodeCheckout(synthetic, bundle, tip); err != nil {
+	if p.Tagged {
+		if len(approvals) != 1 || approvals[0] == nil || approvals[0].ID != id || approvals[0].SHA != tip || approvals[0].Base != base || !approvals[0].jointApproved() || len(approvals[0].Jobs) != 1 {
+			return nil, errJointTag
+		}
+		w := approvals[0]
+		j := w.Jobs[0]
+		if w.Spec.Plan == nil || mustJSON(p) != mustJSON(w.Spec.Plan) || clusterChecksum(bundle) != w.Checksum || j.SHA != tip || j.Parent != base || j.Phase != "passed" || !j.GitReview.valid() {
+			return nil, errJointTag
+		}
+		if err = nodeCheckoutTag(synthetic, bundle, tip, "review", j.GitReview.Commit, j.Deps); err != nil {
+			return nil, err
+		}
+		if err = importJointReceipt(synthetic, "final", tip, j.Deps, w.Final.GitFinal); err != nil {
+			return nil, err
+		}
+	} else if err = nodeCheckout(synthetic, bundle, tip); err != nil {
 		return nil, errors.New("联合候选 bundle 无效")
 	}
 	if got, e := nodeGitText(synthetic, "rev-parse", "HEAD"); e != nil || got != tip {
@@ -380,6 +396,14 @@ func jointReceive(root, id, base, tip string, bundle []byte, p *jointPlan) (map[
 		}
 	}
 
+	if p.Tagged {
+		for i := range items {
+			if err = jointHandoffRefs(synthetic, tmp, &items[i], approvals[0]); err != nil {
+				return nil, err
+			}
+		}
+	}
+
 	// Recheck all source state immediately before the first ref mutation.
 	for _, item := range items {
 		if err = jointCheckRepo(item.path, item.plan); err != nil {
@@ -396,14 +420,9 @@ func jointReceive(root, id, base, tip string, bundle []byte, p *jointPlan) (map[
 
 	result := make(map[string]string, len(items))
 	created := make([]jointReceiveRepo, 0, len(items))
-	zero := strings.Repeat("0", 40)
 	for _, item := range items {
-		if item.exists {
-			result[item.plan.Name] = item.commit
-			continue
-		}
-		if _, err = nodeGit(item.path, "update-ref", ref, item.commit, zero); err != nil {
-			rollback := jointRollback(created, ref)
+		if err = jointPublishRefs(&item, ref); err != nil {
+			rollback := jointRollback(created)
 			if rollback != nil {
 				return nil, fmt.Errorf("创建候选分支失败，部分本次分支回滚失败: %w", rollback)
 			}
@@ -772,11 +791,18 @@ func jointImportTree(synthetic, target, tree, id string, index int, tmp string) 
 	return nil
 }
 
-func jointRollback(created []jointReceiveRepo, ref string) error {
+func jointRollback(created []jointReceiveRepo) error {
 	var failures []string
 	for i := len(created) - 1; i >= 0; i-- {
 		item := created[i]
-		if _, err := nodeGit(item.path, "update-ref", "-d", ref, item.commit); err != nil {
+		if len(item.created) == 0 {
+			continue
+		}
+		var batch strings.Builder
+		for ref, sha := range item.created {
+			fmt.Fprintf(&batch, "delete %s %s\n", ref, sha)
+		}
+		if _, err := jointGitInput(item.path, []byte(batch.String()), "update-ref", "--no-deref", "--stdin"); err != nil {
 			failures = append(failures, item.plan.Name)
 		}
 	}

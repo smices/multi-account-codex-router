@@ -51,10 +51,16 @@ func workflowSummary(w *workflow) string {
 		kind = "离线演练（未调用 Codex）"
 	}
 	fmt.Fprintf(&out, "%s %s · %s · %s\n", kind, w.ID, w.Spec.Executor, workflowSummaryLabel(w.Phase))
-	if w.Spec.Joint {
+	if w.Spec.Joint && w.Spec.Plan != nil {
 		if !w.Spec.Offline {
 			if w.Imported {
 				out.WriteString("联合开发 · 已接收至本地\n")
+				if w.Spec.Plan.Tagged && jointID.MatchString(w.ID) {
+					fmt.Fprintf(&out, "  本地 Git 标签 · jbot/%s/base · jbot/%s/accepted\n", w.ID, w.ID)
+					if !w.Spec.Plan.Aggregate {
+						fmt.Fprintf(&out, "  交接标签 · jbot/%s/{source,develop,review,final}\n", w.ID)
+					}
+				}
 			} else {
 				out.WriteString("联合开发 · 尚未接收至本地\n")
 			}

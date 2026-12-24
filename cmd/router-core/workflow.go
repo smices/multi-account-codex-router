@@ -177,6 +177,7 @@ type workflowEvent struct {
 	CodexEndedMs   int64             `json:"codexEndedMs,omitempty"`
 }
 type workflowJob struct {
+	GitReview     *jointGitReceipt  `json:"gitReview,omitempty"`
 	ReviewReturns int               `json:"reviewReturns,omitempty"`
 	FinalReturns  int               `json:"finalReturns,omitempty"`
 	Findings      []workflowFinding `json:"findings,omitempty"`
