@@ -16,9 +16,12 @@ var jointImmediateWait = func() string {
 	return resourceWaitReason(hostLoad(), hostMemoryPressure(), true)
 }
 
-// Final is controller-owned. A "passed" receipt from the pair is only a
-// nomination for final review. Never accept final evidence from an RPC.
+// Strict workflows own final evidence locally. A transferable workflow
+// accepts a decision only from its original scheduler for the same candidate.
 type jointFinal struct {
+	Node         string            `json:"node,omitempty"`
+	Account      int               `json:"account,omitempty"`
+	Model        string            `json:"model,omitempty"`
 	AdvanceUntil int64             `json:"advanceUntil,omitempty"`
 	Files        map[string]int    `json:"files,omitempty"`
 	Phase        string            `json:"phase"`
@@ -37,7 +40,7 @@ type jointFinal struct {
 }
 
 func (w *workflow) canAdvanceFinal() bool {
-	return w.awaitingFirstJointReview() && w.Release == workflowLocalRelease() &&
+	return (w.Spec.FinalPolicy == nil || w.Spec.FinalPolicy.Mode == "auto") && w.awaitingFirstJointReview() && w.Release == workflowLocalRelease() &&
 		w.Reason == memoryWarningWait && w.Final.AdvanceUntil == 0
 }
 
@@ -50,9 +53,12 @@ func (w *workflow) takeFinalAdvance(now int64) bool {
 }
 
 func (w *workflow) jointApproved() bool {
-	return w.Final != nil && w.Phase == "passed" && w.Final.Phase == "passed" && w.Final.SHA == w.SHA && w.Final.Checksum == w.Checksum && w.Final.Ended > 0 && w.Verified > 0
+	return (w.Spec.FinalPolicy == nil || w.validBrokerApproval()) && w.Final != nil && w.Phase == "passed" && w.Final.Phase == "passed" && w.Final.SHA == w.SHA && w.Final.Checksum == w.Checksum && w.Final.Ended > 0 && w.Verified > 0
 }
 func (w *workflow) attachRemote(remote *workflow) error {
+	if w.Spec.FinalPolicy != nil {
+		return w.attachBroker(remote)
+	}
 	if remote.Final != nil {
 		return errors.New("节点不可提供本机终审结果")
 	}
@@ -100,7 +106,7 @@ func (w *workflow) returnCandidate(req M) error {
 	w.JointSeq = int64(seq)
 	j := &w.Jobs[0]
 	j.FinalReturns++
-	j.Revise, j.Feedback, j.Phase, j.Reason, j.Receipt = true, feedback, "queued", "本机终审退回整改", ""
+	j.Revise, j.Feedback, j.Phase, j.Reason, j.Receipt = true, feedback, "queued", "终审退回整改", ""
 	w.Phase, w.Reason, w.Next, w.Verified, w.SHA, w.Checksum = "queued", "", 0, 0, "", ""
 	return nil
 }
@@ -149,6 +155,9 @@ func (s workflowStore) runJointFinal(id string) error {
 	}
 	if s.pair != nil || !w.Spec.Joint || w.Release != clusterRelease() {
 		return nil
+	}
+	if w.Spec.FinalPolicy != nil {
+		return s.tickControllerFinal(w)
 	}
 	if w.Final == nil {
 		if !w.active() && w.Phase != "unconfirmed" {

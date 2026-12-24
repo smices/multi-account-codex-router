@@ -443,6 +443,7 @@ func serveLocal(once bool) error {
 		stop := make(chan struct{})
 		defer close(stop)
 		go monitorLoop(stop)
+		go controllerHeartbeatLoop(stop)
 	} else if isUnlocked() {
 		if err := monitorTick(time.Now().Unix()); err != nil {
 			return err

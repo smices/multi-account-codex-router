@@ -201,7 +201,7 @@ func workflowControlPlan(action, id string, step int) (string, func() (string, e
 		summary += "使用原编号、基准和任务内容补送。常驻队列已有相同记录时只取回执。"
 	case "workflow-retry":
 		if w.Spec.Joint && w.Final != nil && w.Phase == "final_blocked" && w.Release == clusterRelease() {
-			summary += "按已确认的候选版本重试本机终审或继续退回整改。"
+			summary += "按已确认的候选版本重试终审。请先确认原进程已停止，本次可能再次消耗模型额度。"
 			break
 		}
 		if w.Phase != "blocked" || w.Release != clusterRelease() {
@@ -321,7 +321,12 @@ func workflowControlPlan(action, id string, step int) (string, func() (string, e
 				return "本轮已处理，请查看工作流内的步骤状态。", nil
 			}
 		case "workflow-retry":
-			if cur.Spec.Joint && cur.Phase == "final_blocked" {
+			if cur.Spec.Joint && cur.Phase == "final_blocked" && cur.Spec.FinalPolicy != nil {
+				if e := cur.validateJointSource(); e != nil {
+					return "", e
+				}
+				err = cur.syncRemote(true)
+			} else if cur.Spec.Joint && cur.Phase == "final_blocked" {
 				if e := cur.validateJointSource(); e != nil {
 					return "", e
 				}
@@ -338,6 +343,9 @@ func workflowControlPlan(action, id string, step int) (string, func() (string, e
 				return "已重新入队。已通过的步骤不会重新调用模型。", nil
 			}
 		case "workflow-receive":
+			if cur.Spec.FinalPolicy != nil && !cur.jointApproved() {
+				return "", errors.New("常驻终审尚未通过")
+			}
 			if err = cur.receive(s.folder(id), step); err == nil {
 				ref := "router/workflow-" + id
 				if step > 0 {
@@ -361,7 +369,7 @@ func workflowRefresh(id string) error {
 	if e != nil {
 		return e
 	}
-	if snapshot.Spec.Executor != "fleet" || snapshot.Withdrawn || snapshot.Final != nil {
+	if snapshot.Spec.Executor != "fleet" || snapshot.Withdrawn || snapshot.Final != nil && snapshot.Spec.FinalPolicy == nil {
 		return nil
 	}
 	unlock, e := s.lock(id)
@@ -373,7 +381,7 @@ func workflowRefresh(id string) error {
 	if e != nil {
 		return e
 	}
-	if w.Spec.Executor != "fleet" || w.Final != nil {
+	if w.Spec.Executor != "fleet" || w.Final != nil && w.Spec.FinalPolicy == nil {
 		return nil
 	}
 	if e = w.syncRemote(false); e != nil {
@@ -389,6 +397,7 @@ func workflowView(w *workflow) M {
 	if unpackRow(w, &m) != nil {
 		return M{}
 	}
+	delete(m, "broker")
 	delete(m, "root")
 	delete(m, "consoleKey")
 	delete(m, "release")
@@ -444,7 +453,7 @@ func workflowView(w *workflow) M {
 	}
 	if w.awaitingFirstJointReview() && w.Release != workflowLocalRelease() {
 		m["upgradePendingFinal"] = true
-		m["reason"] = "程序已更新，请先升级工作流，再恢复组合验证和本机终审"
+		m["reason"] = "程序已更新，请先升级工作流，再恢复组合验证和终审"
 	}
 	return m
 }
@@ -510,6 +519,13 @@ func workflowCommand(a []string) error {
 	}
 	if !isUnlocked() {
 		return errLocked
+	}
+	if len(a) == 3 && a[0] == "final-accounts" {
+		options, err := jointAccountOptions(a[1], a[2])
+		if err != nil {
+			return err
+		}
+		return json.NewEncoder(os.Stdout).Encode(options)
 	}
 	if len(a) == 1 && a[0] == "discover" {
 		root, e := workflowRoot(true)

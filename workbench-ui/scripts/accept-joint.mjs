@@ -81,6 +81,19 @@ export async function verifyJoint({ page, btn, open, response, assert: check }) 
   check.equal(await open.locator('.plan').innerText(), preview.result.summary);
   await page.waitForTimeout(100);
   check.equal(confirmations, 0, 'preview must not dispatch work before explicit confirmation');
+  await btn('上一步', open).click();
+  await response('joint-accounts', () => open.getByLabel('终审策略').selectOption('auto'));
+  await open.getByLabel('节点终审模型').fill('fixture-v2');
+  const automatic = await response('preview', () => btn('预览操作', open).click());
+  check.deepEqual(automatic.payload.workflow.finalPolicy, { mode: 'auto', node: 'b', account: 0, model: 'fixture-v2' });
+  check.match(automatic.result.summary, /10 分钟/);
+  await btn('上一步', open).click();
+  await response('joint-accounts', () => open.getByLabel('终审策略').selectOption('assigned'));
+  await open.getByLabel('终审账号').selectOption({ label: '#3' });
+  const assigned = await response('preview', () => btn('预览操作', open).click());
+  check.deepEqual(assigned.payload.workflow.finalPolicy, { mode: 'assigned', node: 'b', account: 3, model: 'fixture-v2' });
+  check.match(assigned.result.summary, /指定节点终审/);
+  check.equal(confirmations, 0);
   page.off('request', onRequest);
 
   const screen = process.env.ROUTER_JOINT_SCREEN;

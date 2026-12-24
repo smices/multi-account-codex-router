@@ -19,6 +19,7 @@ type workflowStep struct {
 	Criteria []string `json:"criteria,omitempty"`
 }
 type workflowSpec struct {
+	FinalPolicy      *jointPolicy   `json:"finalPolicy,omitempty"`
 	Joint            bool           `json:"joint,omitempty"`
 	Selected         []string       `json:"selected,omitempty"`
 	Plan             *jointPlan     `json:"plan,omitempty"`
@@ -38,6 +39,9 @@ type workflowSpec struct {
 }
 
 func (s *workflowSpec) normalize() error {
+	if err := s.FinalPolicy.validate(*s); err != nil {
+		return err
+	}
 	if !s.Joint && (s.Plan != nil || len(s.Selected) > 0) {
 		return errors.New("只有联合开发可选择仓库")
 	}
@@ -196,10 +200,11 @@ type workflowJob struct {
 	Feedback      []string          `json:"feedback,omitempty"`
 }
 type workflow struct {
-	JointSeq      int64       `json:"jointSeq,omitempty"`
-	Final         *jointFinal `json:"final,omitempty"`
-	ConsoleKey    string      `json:"consoleKey,omitempty"`
-	ConsoleLost   bool        `json:"consoleLost,omitempty"`
+	Broker        *jointBroker `json:"broker,omitempty"`
+	JointSeq      int64        `json:"jointSeq,omitempty"`
+	Final         *jointFinal  `json:"final,omitempty"`
+	ConsoleKey    string       `json:"consoleKey,omitempty"`
+	ConsoleLost   bool         `json:"consoleLost,omitempty"`
 	consoleSecret string
 	Withdrawn     bool          `json:"withdrawn,omitempty"`
 	Legacy        bool          `json:"legacy,omitempty"`

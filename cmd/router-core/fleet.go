@@ -244,6 +244,16 @@ func fleetCommand(args []string) error {
 		return errors.New("fleet wizard | status | rehearse | receive | install | submit | serve")
 	}
 	switch args[0] {
+	case "finals":
+		pair, err := readMap(fleetDir("pair.json"))
+		if err != nil || str(pair["primary"]) == "" || str(pair["secondary"]) == "" {
+			return errors.New("请在常驻调度节点上查看联合终审")
+		}
+		text, err := (workflowStore{pair: pair}).fleetFinals(args[1:])
+		if err == nil {
+			fmt.Print(text)
+		}
+		return err
 	case "serve":
 		st, e := os.Stat(peerBinary())
 		if e != nil || !os.SameFile(st, mustStatSelf()) {

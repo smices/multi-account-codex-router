@@ -17,6 +17,16 @@ func workflowControlDigest(w *workflow) string {
 	copy := *w
 	// The owner and controller have different local checkout metadata.
 	copy.Root, copy.Binding, copy.Imported = "", "", false
+	if w.Spec.FinalPolicy != nil && w.Final != nil {
+		// Local import refs, admission messages and the one-shot resource
+		// grant do not change the scheduler's candidate or execution rights.
+		f := *w.Final
+		f.Branches, f.AdvanceUntil = nil, 0
+		if w.Phase == "final_pending" {
+			copy.Reason, f.Reason = "", ""
+		}
+		copy.Final = &f
+	}
 	b, _ := json.Marshal(copy)
 	return clusterChecksum(b)
 }
@@ -180,6 +190,9 @@ func (s workflowStore) change(id, action, identity, version string) (*workflow, 
 		return nil, err
 	}
 	if busy {
+		if !w.active() {
+			return nil, errors.New("终审分配中，请刷新后再操作")
+		}
 		msg := M{"identity": identity, "action": action}
 		if err = writeMap(filepath.Join(s.folder(id), "control.json"), msg); err != nil {
 			return nil, err
@@ -200,10 +213,21 @@ func (s workflowStore) change(id, action, identity, version string) (*workflow, 
 		w.Phase, w.Reason, w.Next = "queued", "", 0
 		err = s.save(w)
 	case "upgrade":
+		if w.Spec.FinalPolicy != nil && w.awaitingFirstJointReview() {
+			if _, err = workflowBundle(s.folder(id), "result", w.Checksum); err != nil {
+				return nil, err
+			}
+		}
 		if err = s.verifyUpgrade(w); err != nil {
 			return nil, err
 		}
 		w.Release = clusterRelease()
+		if w.Spec.FinalPolicy != nil {
+			w.Final = nil
+			if w.Broker != nil {
+				w.Broker.Lease = jointLease{}
+			}
+		}
 		w.Verified, w.SHA, w.Checksum = 0, "", ""
 		w.Phase, w.Reason, w.Next = "paused", "已核对版本与候选。请确认分工后恢复，未通过的步骤仍需单独重试", 0
 		err = s.save(w)
@@ -234,7 +258,7 @@ func workflowChangePlan(w *workflow, action string) (string, func() (string, err
 		desc = "先按原编号核对常驻节点。尚未收到时撤销派单并释放本机暂存包。已经接收时只同步进度，请核对后再确认取消。无法连接时保留原记录。"
 	}
 	if action == "upgrade" && w.awaitingFirstJointReview() {
-		desc += " 保留双机已审核的提交，恢复后重新运行组合验证，再由本机终审。"
+		desc += " 保留双机已审核的提交，恢复后重新运行组合验证，再按原策略终审。"
 	}
 	if action == "resume" && w.Legacy {
 		desc += " 将在临时副本检出旧候选并重新运行快速与完整验证，检查依赖环境；验证失败时继续暂停。"
@@ -296,7 +320,7 @@ func (s workflowStore) changeRemote(w *workflow, action, version string) (*workf
 	if e != nil || workflowControlDigest(current) != version {
 		return nil, errors.New("工作流已变化，请刷新后重新预览")
 	}
-	if current.Final != nil {
+	if current.Final != nil && current.Spec.FinalPolicy == nil {
 		if action == "cancel" {
 			current.finalStatus("cancelled", "已停止本机终审")
 			return current, s.save(current)
@@ -335,6 +359,9 @@ func (s workflowStore) changeRemote(w *workflow, action, version string) (*workf
 	}
 	if e != nil || remote.identity() != expected.identity() || remote.ConsoleKey != current.ConsoleKey {
 		return nil, errors.New("节点操作回执不匹配")
+	}
+	if action == "upgrade" {
+		current.Release = expected.Release
 	}
 	if err := current.attachRemote(remote); err != nil {
 		return nil, err

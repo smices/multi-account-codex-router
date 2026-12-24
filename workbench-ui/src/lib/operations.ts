@@ -173,6 +173,9 @@ export type Workflow = {
   upgradePendingFinal?: boolean;
   canAdvanceFinal?: boolean;
   final?: {
+    node?: string;
+    model?: string;
+    account?: number;
     phase: string;
     reason?: string;
     sha?: string;
@@ -191,6 +194,7 @@ export type Workflow = {
     limit: number;
     offline?: boolean;
     joint?: boolean;
+    finalPolicy?: { mode: 'auto' | 'assigned'; node: string; account: number; model?: string };
     developer?: string;
     reviewer?: string;
     plan?: {

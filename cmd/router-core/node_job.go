@@ -443,6 +443,9 @@ func nodeBundle(repo string) ([]byte, error) {
 
 func nodeJob(req M, blob []byte) (M, []byte, error) {
 	defer keepAwake()()
+	if req["jointScope"] != nil {
+		return jointNodeJob(req, blob)
+	}
 	return nodeJobAt(req, blob, nodeWorkspace())
 }
 
@@ -669,7 +672,7 @@ func nodeJobAs(req M, blob []byte, workspace, account string) (info M, payload [
 		if account == "" {
 			report, err = nodeAuditCriteria(repo, prompt, reviewer, deadline, criteria, emit)
 		} else if reviewer == "" || reviewer == "codex" {
-			report, err = nodeRunModelCriteria(repo, prompt, true, deadline, account, criteria, emit)
+			report, err = nodeRunModelWithChoice(repo, prompt, true, deadline, account, criteria, str(req["jointModel"]), emit)
 		} else {
 			return nil, nil, errors.New("本机指定账号仅支持 Codex 审核")
 		}
@@ -695,8 +698,21 @@ func nodeJobAs(req M, blob []byte, workspace, account string) (info M, payload [
 	}
 	nodeConsoleReview(emit, passed, findings)
 	details := nodeSanitized(findings)
-	return addNodeUsage(nil, report, M{"sha": sha, "full": true, "deps": deps, "passed": passed,
-		"findings": len(findings), "details": details, "checks": checks}), nil, nil
+	result := addNodeUsage(nil, report, M{"sha": sha, "full": true, "deps": deps, "passed": passed,
+		"findings": len(findings), "details": details, "checks": checks})
+	if joint != nil && req["collectJoint"] == true {
+		changes, e := jointDiff(repo, base, sha)
+		if e != nil {
+			return nil, nil, e
+		}
+		files := map[string]int{}
+		for _, change := range changes {
+			name, _, _ := strings.Cut(change.path, "/")
+			files[name]++
+		}
+		result["jointFiles"] = files
+	}
+	return result, nil, nil
 }
 
 func nodeAudit(repo, prompt, reviewer string, deadline time.Time, emitters ...consoleEmit) (M, error) {
@@ -800,7 +816,10 @@ func nodeRunModel(repo, prompt string, review bool, deadline time.Time, account 
 	return nodeRunModelCriteria(repo, prompt, review, deadline, account, nil, emitters...)
 }
 
-func nodeRunModelCriteria(repo, prompt string, review bool, deadline time.Time, account string, criteria []string, emitters ...consoleEmit) (result M, runErr error) {
+func nodeRunModelCriteria(repo, prompt string, review bool, deadline time.Time, account string, criteria []string, emitters ...consoleEmit) (M, error) {
+	return nodeRunModelWithChoice(repo, prompt, review, deadline, account, criteria, "", emitters...)
+}
+func nodeRunModelWithChoice(repo, prompt string, review bool, deadline time.Time, account string, criteria []string, model string, emitters ...consoleEmit) (result M, runErr error) {
 	emit := consoleEmitter(emitters)
 	defer func() {
 		if runErr != nil {
@@ -833,6 +852,12 @@ func nodeRunModelCriteria(repo, prompt string, review bool, deadline time.Time, 
 	}
 	if account != "" {
 		args = append([]string{"-c", `cli_auth_credentials_store="file"`}, args...)
+	}
+	if model != "" {
+		if !review || !jointModelName.MatchString(model) {
+			return nil, errors.New("无效终审模型")
+		}
+		args = append(args, "--model", model)
 	}
 	args = append(args, "-")
 	ctx, cancel := context.WithDeadline(context.Background(), deadline)

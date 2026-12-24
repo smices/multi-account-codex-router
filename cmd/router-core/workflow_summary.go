@@ -55,7 +55,14 @@ func workflowSummary(w *workflow) string {
 			fmt.Fprintf(&out, "  %s · %.12s · %s\n", webFleetSafeText(repo.Name, 100), repo.Base, webFleetSafeText(repo.Verify, 100))
 		}
 		if w.Final != nil {
-			fmt.Fprintf(&out, "本机终审 · 第 %d 轮 · %s · %s\n", w.Final.Round, workflowSummaryLabel(w.Phase), webFleetSafeText(w.Final.Reason, 140))
+			label := "本机终审"
+			if w.Spec.FinalPolicy != nil {
+				label = "常驻调度器待分配终审"
+				if w.Final.Node != "" {
+					label = webFleetSafeText(w.Final.Node, 48) + " 终审"
+				}
+			}
+			fmt.Fprintf(&out, "%s · 第 %d 轮 · %s · %s\n", label, w.Final.Round, workflowSummaryLabel(w.Phase), webFleetSafeText(w.Final.Reason, 140))
 			for _, r := range w.Spec.Plan.Repos {
 				if n := w.Final.Files[r.Name]; n > 0 {
 					fmt.Fprintf(&out, "  %s · %d 个文件", webFleetSafeText(r.Name, 100), n)

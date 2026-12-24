@@ -234,6 +234,13 @@ async function verifyPreview() {
   await response('preview', () => btn('删除规则').click());
   await response('confirm', () => btn('确认执行', open).click());
   await btn('恢复巡检').waitFor({state:'hidden'});
+  // A pending discovery must not eat a click or reset an offline template.
+  let releaseDiscovery;
+  const discoveryGate = new Promise((resolve) => { releaseDiscovery = resolve; });
+  await page.route('**/api/v1/joint-discover', async (route) => {
+    await discoveryGate;
+    await route.fallback();
+  });
   const create = btn('新建工作流');
   await create.focus();
   await page.keyboard.press('Enter');
@@ -251,6 +258,8 @@ async function verifyPreview() {
   await open.getByLabel(/离线演练/).check();
   await btn('下一步', open).click();
   await open.getByLabel('第 1 项').check();
+  releaseDiscovery();
+  await open.getByText(/第 2 步.*自定义依赖/).waitFor();
   await btn('添加任务', open).click();
   await open.getByLabel('第 2 项').check();
   const criteria = open.getByLabel(/结构化验收标准/).first();

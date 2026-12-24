@@ -88,7 +88,25 @@ func submitJoint(spec workflowSpec, submission workflowSubmission) (string, func
 	if plan.Aggregate {
 		kind = "聚合项目"
 	}
-	fmt.Fprintf(&text, "联合开发 · %s · %s\n%s 开发 → %s 独立审核 → 本机完整验证和 Codex 终审\n", kind, id, spec.Developer, spec.Reviewer)
+	fmt.Fprintf(&text, "联合开发 · %s · %s\n%s 开发 → %s 独立审核 → ", kind, id, spec.Developer, spec.Reviewer)
+	if p := spec.FinalPolicy; p != nil {
+		model := p.Model
+		if model == "" {
+			model = "账号默认模型"
+		}
+		if p.Mode == "auto" {
+			text.WriteString("本机优先，控制端失联满 10 分钟后允许接管。")
+		} else {
+			text.WriteString("指定节点终审。")
+		}
+		account := "自动选择独立账号"
+		if p.Account > 0 {
+			account = fmt.Sprintf("独立账号 #%d", p.Account)
+		}
+		fmt.Fprintf(&text, "常驻调度器授权 %s（%s，%s）完整验证并只读终审。仅执行已确认快照，离线也可调用模型。账号与开发或审核重复时不执行。\n", p.Node, account, model)
+	} else {
+		text.WriteString("本机完整验证和 Codex 终审\n")
+	}
 	for _, r := range plan.Repos {
 		role := "可修改"
 		if r.ReadOnly {
@@ -139,6 +157,9 @@ func submitJoint(spec workflowSpec, submission workflowSubmission) (string, func
 		w = newWorkflow(id, root, binding, base, spec, body)
 		if err = (workflowStore{}).dispatch(w, body); err != nil {
 			return "", err
+		}
+		if w.Spec.FinalPolicy != nil {
+			return "联合开发 " + id + " 已交给常驻调度器。可按已确认策略在控制端离线时完成终审。", nil
 		}
 		return "联合开发 " + id + " 已交给双机。请保持本机调度器可在解锁后执行终审。", nil
 	}, nil

@@ -58,6 +58,8 @@ func TestWorkbenchBrowser(t *testing.T) {
 		t.Setenv("ROUTER_JOINT_FIXTURE", dir)
 		wfCheck(t, writeMap(clusterRegistryPath(), M{"a": "worker@a.invalid", "b": "worker@b.invalid"}))
 		wfCheck(t, writeMap(dataPath("cluster", "scheduler.json"), M{"primary": "a"}))
+		wfFakeNodes(t)
+		jointAccountsFixture(t)
 		testVisit(t, "joint")
 		if rows, err := (workflowStore{}).list(); err != nil || len(rows) != 0 {
 			t.Fatal("preview dispatched a joint workflow")

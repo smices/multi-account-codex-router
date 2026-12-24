@@ -46,7 +46,11 @@ func (s workflowStore) resources(w *workflow) (workflowCapacity, error) {
 		if name == "" {
 			continue
 		}
-		n, _, e := s.call(name, "fleet-probe", M{"live": !w.Spec.Offline}, nil)
+		fields := M{"live": !w.Spec.Offline}
+		if w.Spec.FinalPolicy != nil {
+			fields["jointCheck"] = w.ID
+		}
+		n, _, e := s.call(name, "fleet-probe", fields, nil)
 		if e != nil || n == nil {
 			n = M{"online": false}
 		}
@@ -55,6 +59,11 @@ func (s workflowStore) resources(w *workflow) (workflowCapacity, error) {
 			return c, errors.New("节点版本不一致，请同步后重试")
 		}
 		c.nodes = append(c.nodes, n)
+	}
+	if w.Spec.FinalPolicy != nil {
+		if err := w.verifyJointActors(c.nodes); err != nil {
+			return c, err
+		}
 	}
 	if len(c.nodes) == 2 && fleetScore(c.nodes[0], w.Spec.Offline) < fleetScore(c.nodes[1], w.Spec.Offline) {
 		c.nodes[0], c.nodes[1] = c.nodes[1], c.nodes[0]
@@ -187,6 +196,12 @@ func (w *workflow) stage(dir string, i int, c workflowCapacity) (*workflowUnit, 
 	u.req = M{"job": j.Receipt, "base": j.Parent, "sha": sha, "release": w.Release, "goal": w.Spec.Steps[i].Goal, "criteria": append([]string(nil), w.Spec.Steps[i].Criteria...), "chain": true, "offline": w.Spec.Offline, "reviewer": "codex", "receipt": true}
 	if w.Spec.Joint {
 		u.req["jointPlan"] = w.Spec.Plan
+		if w.Spec.FinalPolicy != nil {
+			u.req["jointScope"] = w.ID
+			if w.Broker != nil && u.op == "review" {
+				u.req["jointExclude"] = w.Broker.Dev
+			}
+		}
 	}
 	if w.Spec.Inspection {
 		u.req["allowNoChange"] = true
@@ -278,6 +293,12 @@ func (w *workflow) finish(dir string, u *workflowUnit) {
 		j.Tokens += n
 	}
 	e := u.err
+	if e == nil && w.Spec.FinalPolicy != nil {
+		if w.Broker == nil {
+			w.Broker = &jointBroker{}
+		}
+		e = w.Broker.rememberActor(u.op, str(u.info["jointActor"]))
+	}
 	if e == nil {
 		switch u.op {
 		case "develop":
@@ -417,6 +438,9 @@ func (w *workflow) settle(dir string, emitters ...consoleEmit) {
 			w.Phase, w.Reason = "blocked", webActionError(e)
 		} else {
 			w.Phase = "passed"
+			if w.Spec.FinalPolicy != nil {
+				w.beginBrokerReview()
+			}
 		}
 	} else if !pending {
 		w.Phase, w.Reason = "blocked", reason

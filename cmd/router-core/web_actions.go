@@ -416,6 +416,16 @@ func (w *workbench) control(out http.ResponseWriter, r *http.Request, token stri
 			return
 		}
 		answer, e = webDirectories(req.Target)
+	case "/api/v1/joint-accounts":
+		var req struct {
+			Developer string `json:"developer"`
+			Reviewer  string `json:"reviewer"`
+		}
+		if webRead(r, out, &req) != nil || !isUnlocked() {
+			out.WriteHeader(403)
+			return
+		}
+		answer, e = jointAccountOptions(req.Developer, req.Reviewer)
 	case "/api/v1/joint-discover":
 		var req struct {
 			Project string `json:"project"`

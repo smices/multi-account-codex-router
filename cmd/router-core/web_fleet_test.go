@@ -398,7 +398,13 @@ func TestWebBatchFakePeer(t *testing.T) {
 			}
 		})
 	}
-	info, payload, err := nodeHandle(request, body, false)
+	peer := false
+	if os.Getenv("WEB_BATCH_JOINT_PAIR") == "1" {
+		// The pair's subprocesses on both machines use the restricted peer entry.
+		peer = request["op"] == "fleet-probe" || request["op"] == "develop" || request["op"] == "review"
+		localWaitResource = func() string { return "" }
+	}
+	info, payload, err := nodeHandle(request, body, peer)
 	if err != nil {
 		info, payload = M{"error": nodeError(err)}, nil
 	}

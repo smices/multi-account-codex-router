@@ -50,6 +50,9 @@ func (s workflowStore) run(id string) error {
 	return s.runLocked(w)
 }
 func (s workflowStore) runLocked(w *workflow) error {
+	if s.pair != nil && w.Spec.FinalPolicy != nil && (w.Phase == "final_pending" || w.Phase == "final_running") {
+		return s.runFleetFinal(w)
+	}
 	if stopped, err := s.stopAtBoundary(w); err != nil || stopped {
 		return err
 	}
@@ -104,6 +107,10 @@ func (s workflowStore) tick() (string, error) {
 			jointIDs = append(jointIDs, w.ID)
 			continue
 		}
+		if s.pair != nil && w.Spec.FinalPolicy != nil && w.Release == clusterRelease() && (w.Phase == "final_pending" || w.Phase == "final_running") {
+			jointIDs = append(jointIDs, w.ID)
+			continue
+		}
 		if !w.active() || s.pair == nil && w.Spec.Executor == "fleet" {
 			continue
 		}
@@ -121,7 +128,11 @@ func (s workflowStore) tick() (string, error) {
 	if len(jointIDs) > 0 {
 		// A disconnected controller receipt must not starve other projects.
 		index := (jointPollCursor.Add(1) - 1) % uint64(len(jointIDs))
-		if err := s.runJointFinal(jointIDs[index]); err != nil && !errors.Is(err, syscall.EWOULDBLOCK) {
+		run := s.runJointFinal
+		if s.pair != nil {
+			run = s.run
+		}
+		if err := run(jointIDs[index]); err != nil && !errors.Is(err, syscall.EWOULDBLOCK) {
 			return "", err
 		}
 		return "已处理一项", nil
@@ -150,6 +161,9 @@ func workflowNodeControl(req M, body []byte) (M, []byte, error) {
 		return nil, nil, errors.New("工作流编号无效")
 	}
 	op := str(req["op"])
+	if op == "fleet-workflow-heartbeat" || op == "fleet-workflow-claim" || op == "fleet-workflow-report" {
+		return s.brokerRPC(id, req, body)
+	}
 	if op == "fleet-workflow-control" {
 		return s.controlRPC(id, req)
 	}
@@ -221,7 +235,12 @@ func workflowNodeControl(req M, body []byte) (M, []byte, error) {
 		if num(req["updated"]) != int(w.Updated) {
 			return nil, nil, errors.New("工作流已发生变化，请重新预览")
 		}
-		if req["rejected"] != nil {
+		if w.Spec.FinalPolicy != nil && req["rejected"] != nil {
+			return nil, nil, errors.New("终审决定须由常驻调度器核对")
+		}
+		if w.Spec.FinalPolicy != nil && w.Phase == "final_blocked" && w.Release == clusterRelease() {
+			w.beginBrokerReview()
+		} else if req["rejected"] != nil {
 			e = w.returnCandidate(req)
 		} else {
 			e = w.retry()

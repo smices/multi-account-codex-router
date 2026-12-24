@@ -334,7 +334,16 @@ func fleetControl(req M, blob []byte) (M, []byte, error) {
 	}
 	switch str(req["op"]) {
 	case "fleet-probe":
-		return fleetProbe(req["live"] == true), nil, nil
+		if req["finalProbe"] != nil {
+			return probeJointAccount(req), nil, nil
+		}
+		info := fleetProbe(req["live"] == true)
+		if scope := str(req["jointCheck"]); fleetID.MatchString(scope) {
+			if tag, err := jointIdentity(defaultCodexHome(), scope); err == nil {
+				info["jointActor"] = tag
+			}
+		}
+		return info, nil, nil
 	case "fleet-status":
 		v, e := fleetHistory()
 		return v, nil, e

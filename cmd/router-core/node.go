@@ -184,7 +184,7 @@ func nodeCommand(args []string) error {
 
 func nodeReadOnlyOperation(op string) bool {
 	switch op {
-	case "doctor", "fleet-probe", "fleet-status", "fleet-result", "fleet-enqueue", "fleet-workflow-status", "fleet-workflow-result", "fleet-workflow-submit", "fleet-workflow-retry", "fleet-workflow-control", "fleet-workflow-console":
+	case "doctor", "fleet-probe", "fleet-status", "fleet-result", "fleet-enqueue", "fleet-workflow-status", "fleet-workflow-result", "fleet-workflow-submit", "fleet-workflow-retry", "fleet-workflow-control", "fleet-workflow-console", "fleet-workflow-heartbeat", "fleet-workflow-claim", "fleet-workflow-report":
 		return true
 	default:
 		return false
@@ -222,6 +222,9 @@ func nodeHandle(req M, body []byte, peer bool) (M, []byte, error) {
 	case "install":
 		return nodeInstall(req, body)
 	case "develop", "review":
+		if req["jointAccount"] != nil && (!peer || req["jointScope"] == nil || req["op"] != "review") || req["jointModel"] != nil && req["jointAccount"] == nil {
+			return nil, nil, errors.New("仅常驻调度器可申请独立终审账号")
+		}
 		if str(req["release"]) != clusterRelease() {
 			return nil, nil, errors.New("节点版本已变化")
 		}

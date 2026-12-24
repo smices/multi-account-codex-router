@@ -55,7 +55,7 @@ func (s workflowStore) deleteWorkflow(w *workflow) error {
 	var names []string
 	for _, entry := range files {
 		name := entry.Name()
-		if !workflowDataFile(name) && name != "control.json" {
+		if !workflowDataFile(name) && name != "control.json" && name != "controller.beat" {
 			continue
 		}
 		path := filepath.Join(dir, name)

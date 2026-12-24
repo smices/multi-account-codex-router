@@ -26,7 +26,7 @@
   } = $props();
 
   const modes: Record<string, [string, string]> = {
-    joint: ['联合开发', '自动识别当前项目和关联 Git 仓库；双机分工开发与审查后，由本机独立复核。'],
+    joint: ['联合开发', '自动识别关联仓库，双机分工开发与审核，可选择本机终审或离线接管。'],
     single: ['开发与验收', '开发、快速验证、独立审查和完整验收。'],
     audit: ['只读审计', '在本机审核原提交并运行完整验证，不创建候选分支。'],
     parallel: ['并行开发', '各任务从同一提交开始，独立审核后一起验证。'],
@@ -160,6 +160,12 @@
     dev = $state(0),
     review = $state(0),
     distinct = $state(false);
+  let finalMode = $state<'strict' | 'auto' | 'assigned'>('strict');
+  let finalAccount = $state(0);
+  let finalModel = $state('');
+  let finalAccounts = $state<number[]>([]);
+  let accountRequest = 0;
+  let accountMessage = $state('');
   let developer = $state(''),
     reviewer = $state(''),
     manual = $state(false),
@@ -183,6 +189,7 @@
     selectedRepos = $state<string[]>([]);
   type Goal = { goal: string; needs: number[]; key: number; criteriaText: string };
   let steps = $state<Goal[]>([]);
+  let templateChosen = false;
   let immediateReview = $state(false);
   let action = $state('workflow-submit'),
     plan = $state<{ id: string; summary: string }>(),
@@ -213,7 +220,31 @@
     place === 'hybrid' ? remoteRole === 'review' : place === 'fleet' && manual,
   );
   let detail = $state<HTMLElement>();
+  async function loadFinalAccounts() {
+    const request = ++accountRequest;
+    finalAccounts = [];
+    finalAccount = 0;
+    accountMessage = '';
+    if (finalMode === 'strict' || !developer || !reviewer || reviewer === developer) return;
+    accountMessage = '正在核对节点登录…';
+    try {
+      const ids = await post<number[]>('joint-accounts', { developer, reviewer });
+      if (request !== accountRequest) return;
+      finalAccounts = ids;
+      accountMessage = ids.length
+        ? '执行前会重新检查独立登录和资源状态。'
+        : '审核节点没有独立账号。可使用严格模式，或为审核节点配置其他登录。';
+    } catch (e) {
+      if (request === accountRequest) accountMessage = describe(e);
+    }
+  }
   function template(value: string) {
+    accountRequest++;
+    finalMode = 'strict';
+    finalAccounts = [];
+    finalAccount = 0;
+    finalModel = '';
+    accountMessage = '';
     mode = value;
     if (mode === 'joint') {
       place = 'fleet';
@@ -250,6 +281,7 @@
     remoteRole = 'review';
     steps = [];
     add();
+    templateChosen = false;
     template('single');
     modal.showModal();
     jointError = '';
@@ -274,8 +306,7 @@
         path ? { path: directory.trim() } : {},
       );
       directory = '';
-      project = extra.id;
-      void discoverProject(extra.id);
+      chooseProject(extra.id);
     } catch (e) {
       problem = describe(e);
     } finally {
@@ -300,6 +331,7 @@
       jointProjectId = id;
       jointAggregate = discovery.aggregate;
       jointRepos = discovery.repos ?? [];
+      if (page !== 0 || offline || templateChosen) return;
       if (discovery.aggregate) template('joint');
       else if (mode === 'joint') template('single');
     } catch (e) {
@@ -311,6 +343,7 @@
     }
   }
   function chooseProject(id: string) {
+    templateChosen = false;
     project = id;
     jointProjectId = '';
     jointError = '';
@@ -392,7 +425,7 @@
       }
     }
     if (page < 2) {
-      if (page === 0 && project && jointProjectId !== project) {
+      if (page === 0 && !offline && project && jointProjectId !== project) {
         if (jointLoading) return;
         await discoverProject(project);
         if (jointProjectId !== project && (mode === 'joint' || projects.find((p) => p.id === project)?.aggregate)) {
@@ -423,6 +456,10 @@
       return;
     }
     if (mode === 'joint') {
+      if (finalMode === 'assigned' && !finalAccounts.includes(finalAccount)) {
+        problem = '请选择一个与开发、审核登录均不同的终审账号。';
+        return;
+      }
       await preview({
         action,
         project,
@@ -440,6 +477,12 @@
           developer,
           reviewer,
           selected: jointScope === 'selected' ? selectedRepos : undefined,
+          finalPolicy: finalMode === 'strict' ? undefined : {
+            mode: finalMode,
+            node: reviewer,
+            account: finalAccount,
+            model: finalModel.trim() || undefined,
+          },
         },
       });
       return;
@@ -685,7 +728,7 @@
       {#if active.storageBytes !== undefined && canDelete}<small>
           本机可清理的 Git 包约 {formatBytes(active.storageBytes)}。
         </small>{/if}
-      {#if active.spec.executor === 'fleet' && !active.withdrawn && !data.readOnly && !active.final}
+      {#if active.spec.executor === 'fleet' && !active.withdrawn && !data.readOnly && (!active.final || !!active.spec.finalPolicy)}
         <p class="refresh-meta" aria-live="polite">
           {#if fetchingId === active.id}正在核对常驻节点回执…
           {:else if refreshState[active.id]?.error}
@@ -710,9 +753,17 @@
             12,
           )} · {time(active.verified)}
         </p>{/if}
+      {#if active.spec.finalPolicy}
+        <p>常驻调度 · {active.spec.finalPolicy.mode === 'auto' ? '本机优先，离线 10 分钟后接管' : '指定终审'} · {active.spec.finalPolicy.node}
+          · {active.spec.finalPolicy.account ? '#' + active.spec.finalPolicy.account : '自动选独立账号'}
+          · {active.spec.finalPolicy.model || '默认模型'}</p>
+      {/if}
       {#if active.spec.joint && active.final}
-        <section class="joint-final" aria-label="本机独立终审">
-          <h3>本机独立终审 · {status[active.final.phase] || active.final.phase}</h3>
+        <section class="joint-final" aria-label={active.spec.finalPolicy ? "独立终审" : "本机独立终审"}>
+          <h3>{active.spec.finalPolicy ? '独立终审' : '本机独立终审'} · {status[active.final.phase] || active.final.phase}</h3>
+          {#if active.final.node}
+            <p>执行位置 · {active.final.node} {active.final.account ? '#' + active.final.account : ''} · {active.final.model || '默认模型'}</p>
+          {/if}
           {#if active.reason || active.final.reason}
             <p class="attention">{active.reason || active.final.reason}</p>
           {/if}
@@ -771,7 +822,7 @@
         <Button variant="outline" size="sm" onclick={() => showConsole(active)}>
           <ScrollText size={15} />{isTerminal(active) ? '执行回放' : '实时控制台'}
         </Button>
-        {#if active.spec.executor === 'fleet' && !active.withdrawn && !data.readOnly && !active.final}
+        {#if active.spec.executor === 'fleet' && !active.withdrawn && !data.readOnly && (!active.final || !!active.spec.finalPolicy)}
           <Button
             variant="outline"
             size="sm"
@@ -1078,7 +1129,10 @@
             </Button>
           </div>
           <label>
-            工作流模板<select value={mode} onchange={(e) => template(e.currentTarget.value)}>
+            工作流模板<select value={mode} onchange={(e) => {
+              templateChosen = true;
+              template(e.currentTarget.value);
+            }}>
               {#each Object.entries(modes) as [key, v] (key)}<option value={key}>
                   {v[0]}
                 </option>{/each}
@@ -1206,18 +1260,52 @@
             </div>{/if}
         {:else}
           {#if mode === 'joint'}
-            <p>开发与审查交给两台常驻节点；所有仓库完成后由本机 MacBook 控制器独立最终复核。</p>
+            <p>开发与审查交给两台不同的节点。终审通过后，仍需单独接收候选分支。</p>
             {#if nodes.length < 2}<p class="error">需要至少两台已登记的常驻节点才能联合开发。</p>{/if}
             <label>
-              开发节点<select required bind:value={developer}>
+              开发节点<select required bind:value={developer} onchange={() => queueMicrotask(loadFinalAccounts)}>
                 <option value="">选择开发节点</option>{#each nodes as node (node)}<option value={node}>{node}</option>{/each}
               </select>
             </label>
             <label>
-              审查节点<select required bind:value={reviewer}>
+              审查节点<select required bind:value={reviewer} onchange={() => queueMicrotask(loadFinalAccounts)}>
                 <option value="">选择审查节点</option>{#each nodes as node (node)}<option value={node}>{node}</option>{/each}
               </select>
             </label>
+
+            <label>
+              终审策略<select bind:value={finalMode} onchange={() => queueMicrotask(loadFinalAccounts)}>
+                <option value="strict">严格 · 只在本机终审</option>
+                <option value="auto">自动 · 本机离线 10 分钟后接管</option>
+                <option value="assigned">指定 · 直接由审核节点的独立账号终审</option>
+              </select>
+            </label>
+            {#if finalMode === 'strict'}
+              <small>本机关机时，双机会保留已审核的候选，等本机上线并解锁后继续。</small>
+            {:else}
+              <div class="joint-final">
+                <b>终审节点 · {reviewer || '请选择审核节点'}</b>
+                <p>{finalMode === 'auto'
+                  ? '常驻调度器优先等待本机。心跳中断满 10 分钟后，审核节点可使用其他登录完成终审。'
+                  : '双机审核通过后直接交给指定账号，本机离线时也可继续。'}</p>
+                <label>
+                  终审账号<select bind:value={finalAccount}>
+                    <option value={0} disabled={finalMode === 'assigned'}>
+                      {finalMode === 'auto' ? '自动选择独立账号' : '请选择账号'}
+                    </option>
+                    {#each finalAccounts as id (id)}
+                      <option value={id}>#{id}</option>
+                    {/each}
+                  </select>
+                </label>
+                <small role="status">{accountMessage}</small>
+                <Button type="button" variant="outline" size="sm" onclick={loadFinalAccounts}>重新检查账号</Button>
+                <label>
+                  节点终审模型<input bind:value={finalModel} placeholder="留空使用账号默认模型" maxlength={80} />
+                </label>
+                <small>只允许使用与开发、审核均不同的登录。如果无法确认独立账号，节点会等待。已开始的终审不会自动转交。</small>
+              </div>
+            {/if}
           {:else}
           {#if mode !== 'audit'}
             <label>
@@ -1324,7 +1412,7 @@
         {/if}
         {#if plan || (creating && !data.readOnly)}<Button
             type="submit"
-            disabled={pending || data.readOnly || (creating && mode === 'joint' && page === 2 && (nodes.length < 2 || jointLoading || !!jointError || !jointRepos.length))}
+            disabled={pending || data.readOnly || (creating && page === 0 && !offline && jointLoading) || (creating && mode === 'joint' && page === 2 && (nodes.length < 2 || jointLoading || !!jointError || !jointRepos.length))}
           >
             {pending
               ? '处理中…'

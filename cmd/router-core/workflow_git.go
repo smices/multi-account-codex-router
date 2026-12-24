@@ -274,8 +274,8 @@ func (w *workflow) integrate(dir string, emitters ...consoleEmit) error {
 	return nil
 }
 func (w *workflow) artifact(n int) (string, string, string, error) {
-	if w.Spec.Joint && (n != 0 || w.Root != "" && !w.jointApproved()) {
-		return "", "", "", errors.New("联合开发只可接收本机终审通过的整组候选")
+	if w.Spec.Joint && (n != 0 || (w.Root != "" || w.Spec.FinalPolicy != nil) && !w.jointApproved()) {
+		return "", "", "", errors.New("联合开发只可接收终审通过的整组候选")
 	}
 	if n > 0 && n <= len(w.Jobs) && w.Jobs[n-1].Phase == "passed" && w.Spec.Mode != "audit" {
 		j := w.Jobs[n-1]
@@ -318,7 +318,7 @@ func (w *workflow) receive(dir string, n int) error {
 	}
 	if w.Spec.Joint {
 		if !w.jointApproved() {
-			return errors.New("本机尚未终审通过")
+			return errors.New("尚未取得终审通过回执")
 		}
 		b, err := w.resultBundle(dir, n)
 		if err != nil {

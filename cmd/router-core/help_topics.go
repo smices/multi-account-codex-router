@@ -260,8 +260,9 @@ var routerTopics = []helpTopic{
 		Summary: "在本机、混合节点或常驻双机队列中编排依赖与联合验收。",
 		Forms: []helpForm{
 			{"discover", "只读检测聚合目录、只读依赖、各仓库基准和验证方式。", "workflow discover"},
+			{"final-accounts DEV REVIEW", "查询审核节点上与两方登录不同的可选终审账号编号。只读，不检查实时额度。", ""},
 			{"joint GOAL [--execute]", "自动识别单仓或聚合项目，预览双机开发审核和本机终审。先预览再确认执行。", "workflow joint '修复查询并验证接口兼容性'"},
-			{"submit PLAN.json [--id ID] [--execute]", "预览工作流。确认后按计划运行项目脚本、模型及跨机传输。", "workflow submit plan.json"},
+			{"submit PLAN.json [--id ID] [--execute]", "预览工作流。确认后运行项目脚本、模型及跨机传输。联合计划的 finalPolicy 可选 auto（失联 10 分钟后接管）或 assigned（指定独立账号），默认只在本机终审。", "workflow submit plan.json"},
 			{"rehearse [local|fleet] [--execute]", "用示例仓库演练分叉与汇合，不调用模型。", "workflow rehearse local"},
 			{"status [ID]", "列出本地记录，指定编号时核对常驻节点并输出 JSON。", "workflow status"},
 			{"status ID --summary", "按步骤查看开发、审核及每次尝试的阶段、插件报告的 Token 和 Codex 耗时。离线演练不调用模型。", "workflow status 0123456789abcdef --summary"},
@@ -288,6 +289,7 @@ var routerTopics = []helpTopic{
 		Summary: "向常驻双机队列提交任务、查看状态并接收通过审核的结果。",
 		Forms: []helpForm{
 			{"wizard", "交互式编写并确认提交常驻队列任务。", ""},
+			{"finals [ID [cancel [--confirm VERSION]]]", "在常驻调度节点查看可转交的联合任务和终审。取消需先预览，再按提示确认。", "fleet finals"},
 			{"submit TASK [--id ID] [--execute]", "先预览待提交任务；加 --execute 后传送 Git 历史并持久化到队列。", "fleet submit \"检查导出边界条件\""},
 			{"rehearse", "提交示例仓库进行离线队列演练。", ""},
 			{"status [--json] [--live]", "查看队列和节点状态，可选 JSON 输出或读取在线额度。", "fleet status"},
